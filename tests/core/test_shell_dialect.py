@@ -1003,6 +1003,14 @@ def main():
            "typeset -a a=( one 'two words' )\n"
            "typeset -A assoc=( [x]='y z' )\n"
            "typeset empty=''\ntypeset empty=''\n", flags=zsh)
+    native("Zsh array declarations convert and print empty arrays",
+           'typeset -a indexed=(one two); typeset -A indexed; typeset -p indexed; '
+           'typeset -A assoc=([x]=one); typeset -a assoc; typeset -p assoc; '
+           'scalar=value; typeset -a scalar; typeset -p scalar; typeset -A empty; typeset -p empty',
+           "typeset -A indexed=( )\n"
+           "typeset -a assoc=(  )\n"
+           "typeset -a scalar=(  )\n"
+           "typeset -A empty=( )\n", flags=zsh)
     native("Zsh typeset -p scope and export formatting",
            'x=global; export y=exported; f() { local z=local; typeset -p x y z; }; f',
            "typeset -g x=global\nexport y=exported\ntypeset z=local\n", flags=zsh)

@@ -898,6 +898,12 @@ def main():
            "", 2, dash)
     native("dash export rejects subscript names with status 2", "export value[0]=x",
            "", 2, dash)
+    native("dash readonly listings quote values and ignore operands",
+           "readonly dash_readonly=value; readonly -p missing | grep dash_readonly",
+           "readonly dash_readonly='value'\n", flags=dash)
+    native("dash export print ignores operands",
+           "export dash_export=value; export -p missing | grep dash_export",
+           "export dash_export='value'\n", flags=dash)
     native("dash pwd keeps the logical path after its directory is removed",
            'mkdir gone; cd gone; rmdir "$PWD"; test "$(pwd)" = "$PWD"; echo status:$?',
            "status:0\n", flags=dash)

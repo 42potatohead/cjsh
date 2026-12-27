@@ -40,6 +40,7 @@
 #include "error_out.h"
 #include "exit_command.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "numeric_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -59,7 +60,9 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
         }
     };
     const bool outside_loop = !interpreter || interpreter->enclosing_loop_count() == 0;
-    if (outside_loop && !config::is_posix_mode()) {
+    const bool ksh = config::is_ksh_mode();
+    const bool zsh = config::is_zsh_mode();
+    if (outside_loop && !config::is_posix_mode() && !ksh && !zsh) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      command,
                      "only meaningful in a `for', `while', `until', or `select' loop",
@@ -67,37 +70,42 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
         return 0;
     }
     const size_t first = !config::is_posix_mode() && args.size() > 1 && args[1] == "--" ? 2 : 1;
-    // In POSIX mode, the command prefix removes the exit after a bad count. The loops then
-    // continue, as in dash, ksh, yash, and zsh.
-    const bool through_command = config::is_posix_mode() && !special_builtin_error_is_fatal();
+    const bool posix = config::is_posix_mode();
+    const bool regular = (posix || ksh) && !special_builtin_error_is_fatal();
+    const auto reject = [&](const std::string& message, int status) {
+        if (zsh) {
+            throw InterpreterError(message, InterpreterError::Kind::InputAbort);
+        }
+        print_error({ErrorType::INVALID_ARGUMENT, command, message, {}});
+        if (regular) {
+            return status;
+        }
+        leave_loops();
+        return !posix && !ksh && status == 1 ? status : cjsh_env::script_error_exit(status);
+    };
     int level = 1;
     if (args.size() > first) {
+        if (args.size() > first + 1 && zsh) {
+            print_error({ErrorType::INVALID_ARGUMENT, command, "too many arguments", {}});
+            return 1;
+        }
         const std::string& operand = args[first];
         long value = 0;
-        if (!numeric_utils::parse_long_strict(operand, value)) {
-            print_error({ErrorType::INVALID_ARGUMENT,
-                         command,
-                         operand + ": numeric argument required",
-                         {}});
-            if (through_command) {
-                return 1;
-            }
-            leave_loops();
-            // bash exits with status 2. the Oils ratchet case loop#251 expects 1 in POSIX mode.
-            return cjsh_env::script_error_exit(config::is_posix_mode() ? 1 : 2);
+        if (ksh && first == 1 && operand.size() > 1 && operand[0] == '-') {
+            return reject("invalid option: " + operand, 2);
+        }
+        if (zsh) {
+            value = static_cast<long>(
+                std::min<long long>(interpreter->evaluate_arithmetic_expression(operand), INT_MAX));
+        } else if (!numeric_utils::parse_long_strict(operand, value)) {
+            const bool status_one = ksh || config::shell_dialect() == config::ShellDialect::Posix;
+            return reject(operand + ": numeric argument required", status_one ? 1 : 2);
         }
         if (value < 1) {
-            print_error(
-                {ErrorType::INVALID_ARGUMENT, command, operand + ": loop count out of range", {}});
-            if (through_command) {
-                return 2;
-            }
-            leave_loops();
-            // dash ends the script. bash leaves the loops with status 1.
-            return config::is_posix_mode() ? cjsh_env::script_error_exit(2) : 1;
+            return reject(operand + ": loop count out of range", posix ? 2 : 1);
         }
         level = static_cast<int>(std::min<long>(value, INT_MAX));
-        if (args.size() > first + 1 && !config::is_posix_mode()) {
+        if (args.size() > first + 1 && !posix && !ksh) {
             print_error({ErrorType::INVALID_ARGUMENT, command, "too many arguments", {}});
             interpreter->drop_line();
             return 1;
@@ -105,7 +113,7 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
     }
 
     if (outside_loop) {
-        return 0;
+        return zsh ? reject(command + ": not in a loop", 1) : 0;
     }
     interpreter->control_flow_state().request_loop(
         kind, std::min(level, interpreter->enclosing_loop_count()));

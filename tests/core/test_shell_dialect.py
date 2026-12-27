@@ -82,6 +82,8 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None, arguments
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ('set -- a b c d; n=1; shift n+1; echo "$?:$*"; shift 1.8; echo "$?:$*"; shift unset_count; echo "$?:$*"',
+     '0:c d\n0:d\n0:d\n'),
     ('x=ab; p=; printf \'<%s>\\n\' "${x/$p/X}" "${x/#$p/X}" "${x/%$p/X}"; x=; printf \'<%s>\\n\' "${x//$p/X}" "${x/$p/X}"',
      '<Xab>\n<Xab>\n<abX>\n<X>\n<X>\n'),
     ('test -t wrong 2>/dev/null; echo "$?"; [ -t ]; echo "$?"', '1\n1\n'),
@@ -154,6 +156,10 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ('set -- a b; shift 1 unused; echo "$?:$*"; command shift 2 2>/dev/null; echo "$?:$*"; command shift -- 2>/dev/null; echo "$?:$*"',
+         '0:b\n2:b\n2:b\n'),
+        ('command set -o errtrace 2>/dev/null; echo "$?"; for x in a; do command break x 2>/dev/null; echo "$?"; command continue x 2>/dev/null; echo "$?"; done',
+         '2\n2\n2\n'),
         ('[ -a / ] 2>/dev/null; echo "$?"; test -N / 2>/dev/null; echo "$?"; test -e /; echo "$?"',
          '2\n2\n0\n'),
         ('[ -z -a ] ] 2>/dev/null; echo "$?"; [ -z -a -a ]; echo "$?"; test -n -a x 2>/dev/null; echo "$?"',
@@ -239,6 +245,10 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('set -- a b; shift 1 unused; echo "$?:$*"; command shift 2 2>/dev/null; echo "$?:$*"; command shift -1 2>/dev/null; echo "$?:$*"',
+         '0:b\n1:b\n2:b\n'),
+        ('for v in a; do command break x 2>/dev/null; echo "$?"; command continue 0 2>/dev/null; echo "$?"; done; break; echo ok',
+         '1\n1\nok\n'),
         ('x="/_/"; print -r -- "${x////c}" "${x//\\//c}" "${x///c}" "${x///}"',
          '/c//c_/c//c c_c c/c_c/c /_/\n'),
         ('echo "$(( + )):$(( + + ))"; i=1; echo "$((+i=42)):$i"; test + -eq 0; echo "$?"', '0:0\n42:42\n0\n'),
@@ -532,6 +542,12 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('set -- j k l; a=(a b c); b=(x y); shift a b; echo "$?:$*:${a[*]}:${b[*]}"; shift -p a; echo "$?:${a[*]}"; shift -p 2;echo "$?:$*";shift argv;echo "$?:$*"',
+         '0:j k l:b c:y\n0:b\n0:j\n0:\n'),
+        ('a=(a b c); b=(x); shift 2 a b 2>/dev/null;echo "$?:${a[*]}:${b[*]}"; shift -p 2 a b 2>/dev/null; echo "$?:${a[*]}:${b[*]}"',
+         '1:c:x\n2:c:x\n'),
+        ('a=(); a[4]=yes; shift 2 a; echo "${#a[@]}:${a[2]}"; shift -p a; echo "${#a[@]}"', '2:yes\n1\n'),
+        ('for x in x;do for y in y; do break 1+1;echo no;done;echo bad;done;echo yes', 'yes\n'),
         ('x=a/b; y=\'a\\/b\'; for p in "$x" "$y"; do print -r -- "$p" "${p//"a\\/b"/q}" "${p//\'a\\/b\'/q}" "${p//"$y"/q}" "${p//$y/q}"; done',
          'a/b q q a/b a/b\na\\/b a\\/b a\\/b q q\n'),
         ('i=5;echo $((++(i))) "$i";echo $(((i)++)) "$i"; echo $(((i)=3)) "$i";echo $(((i=7)++)) "$i"',
@@ -1037,6 +1053,22 @@ def main():
         native(f"{mode} return at script scope", "return 42; echo bad", "", 42, flags=("--dialect", mode))
     for mode in ("dash", "ksh93"):
         native(f"{mode} exit uses the first operand", "exit 7 8; echo bad", "", 7, flags=("--dialect", mode))
+    for mode, code in (("dash", 2), ("ksh93", 1), ("zsh", 1)):
+        for command in ("break", "continue"):
+            native(f"{mode} checks the count for {command}",
+                   f"for x in a; do {command} 0; done; echo bad", "", code, ("--dialect", mode))
+            native(f"{mode} checks a nonnumeric {command} count",
+                   f"for x in a; do {command} invalid; done; echo bad", "", code, ("--dialect", mode))
+        if mode != "zsh":
+            native(f"{mode} cannot shift past the end", "set -- a; shift 2; echo bad", "",
+                   code, ("--dialect", mode))
+            native(f"{mode} rejects a negative shift", "shift -1; echo bad", "", 2,
+                   ("--dialect", mode))
+    native("Zsh rejects break outside a loop", "break; echo bad", "", 1, ("--dialect=zsh",))
+    native("Zsh continues after a failed shift", 'set -- a; shift 2; echo "$?:$*"', "1:a\\n",
+           flags=("--dialect=zsh",))
+    native("dash rejects an unsupported named option", "set -o errtrace; echo bad", "", 2,
+           ("--dialect=dash",))
     native("dash rejects negative exit statuses", "exit -7", "", 2, flags=("--dialect=dash",))
     native("dash rejects an option terminator for return", "return -- 7", "", 2, flags=("--dialect=dash",))
     native("ksh93 exits with zero for a word", "exit invalid", "", flags=("--dialect=ksh93",))

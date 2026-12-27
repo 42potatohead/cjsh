@@ -54,7 +54,7 @@ void save_startup_arguments(int argc, char* argv[]);
 std::vector<std::string>& startup_args();
 
 void set_positional_parameters(const std::vector<std::string>& params);
-int shift_positional_parameters(int count = 1);
+int shift_positional_parameters(size_t count, bool from_end = false);
 const std::vector<std::string>& get_positional_parameters();
 std::string get_positional_parameter(size_t index);
 size_t get_positional_parameter_count();

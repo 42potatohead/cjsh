@@ -398,6 +398,9 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
             }
             auto requested_option = parse_shell_option(normalized_key);
             if (requested_option.has_value() && option_is_non_posix(*requested_option)) {
+                if (config::is_dash_mode()) {
+                    return report_invalid_option(option_name);
+                }
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "set",
                              "option '" + option_name + "' is not available in POSIX mode",
@@ -510,8 +513,30 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    const size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
-    if (args.size() > first + 1) {
+    const bool dash = config::is_dash_mode();
+    const bool ksh = config::is_ksh_mode();
+    const bool zsh = config::is_zsh_mode();
+    const auto reject = [&](const std::string& message, int status) {
+        if (!config::is_bash_mode() || shell->get_shell_option(ShellOption::ShiftVerbose)) {
+            print_error({ErrorType::INVALID_ARGUMENT, "shift", message, {}});
+        }
+        return ksh && special_builtin_error_is_fatal() ? cjsh_env::script_error_exit(status)
+                                                       : status;
+    };
+    size_t first = 1;
+    bool from_end = false;
+    while (zsh && first < args.size() && args[first].size() > 1 && args[first][0] == '-' &&
+           args[first].find_first_not_of('p', 1) == std::string::npos) {
+        from_end = true;
+        ++first;
+    }
+    if (!dash && first < args.size() && (args[first] == "--" || (zsh && args[first] == "-"))) {
+        ++first;
+    } else if (first < args.size() && args[first].size() > 1 && args[first][0] == '-' &&
+               (ksh || (zsh && !std::isdigit(static_cast<unsigned char>(args[first][1]))))) {
+        return reject("invalid option: " + args[first], ksh ? 2 : 1);
+    }
+    if (!dash && !ksh && !zsh && args.size() > first + 1) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "shift",
                      "too many arguments",
@@ -523,31 +548,53 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    int shift_count = 1;
-    const bool report_range =
-        !config::is_bash_mode() || shell->get_shell_option(ShellOption::ShiftVerbose);
-
-    if (args.size() > first) {
-        if (!numeric_utils::parse_int_strict(args[first], shift_count)) {
+    auto& interpreter = *shell->get_interpreter();
+    auto& variables = interpreter.get_variable_manager();
+    long long count = 1;
+    if (first < args.size() &&
+        !(zsh && (args[first] == "argv" || variables.is_indexed_array(args[first])))) {
+        int parsed = 0;
+        if (ksh || zsh) {
+            count = interpreter.evaluate_arithmetic_expression(args[first]);
+        } else if (numeric_utils::parse_int_strict(args[first], parsed)) {
+            count = parsed;
+        } else {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, "shift", "invalid shift count: " + args[first], {}});
             return 2;
         }
-        if (shift_count < 0) {
-            if (report_range) {
-                print_error({ErrorType::INVALID_ARGUMENT, "shift", "negative shift count", {}});
+        ++first;
+    }
+    if (count < 0) {
+        return reject("negative shift count", dash ? 2 : 1);
+    }
+    const auto shift_parameters = [&] {
+        if (static_cast<unsigned long long>(count) > flags::get_positional_parameter_count()) {
+            return reject("shift count out of range", dash ? 2 : 1);
+        }
+        return flags::shift_positional_parameters(static_cast<size_t>(count), from_end);
+    };
+    if (!zsh || first == args.size()) {
+        return shift_parameters();
+    }
+
+    int errors = 0;
+    for (size_t i = first; i < args.size(); ++i) {
+        const auto& name = args[i];
+        if (name == "argv") {
+            errors += shift_parameters();
+        } else if (variables.is_indexed_array(name)) {
+            const auto length = variables.get_array_length(name + "[@]").value_or(0);
+            if (static_cast<unsigned long long>(count) > length) {
+                errors += reject(name + ": shift count out of range", 1);
+                continue;
             }
-            return 1;
+            const auto values = variables.get_indexed_array_slice(
+                name, from_end ? 0 : count, static_cast<long long>(length) - count);
+            if (values && !variables.set_indexed_array_elements(name, *values)) {
+                ++errors;
+            }
         }
     }
-
-    size_t param_count = flags::get_positional_parameter_count();
-    if (shift_count > static_cast<int>(param_count)) {
-        if (report_range) {
-            print_error({ErrorType::INVALID_ARGUMENT, "shift", "shift count out of range", {}});
-        }
-        return 1;
-    }
-
-    return flags::shift_positional_parameters(shift_count);
+    return errors;
 }

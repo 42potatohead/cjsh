@@ -690,22 +690,23 @@ ScopedPositionalParameters::~ScopedPositionalParameters() {
     dash_getopts() = saved_getopts_;
 }
 
-// discard leading positional arguments without changing $0. this storage helper
-// clears the list for counts at or beyond its size; builtin policy is handled by
-// the caller before reaching this mutation.
-int shift_positional_parameters(int count) {
-    if (count < 0) {
+// Reject invalid counts before changing either the arguments or the getopts cursor.
+int shift_positional_parameters(size_t count, bool from_end) {
+    const size_t available = get_positional_parameter_count();
+    if (count > available) {
         return 1;
     }
-
     dash_getopts() = {};
-    if (static_cast<std::size_t>(count) >= get_positional_parameter_count()) {
+    if (count == available) {
         positional_parameters.clear();
         positional_offset = 0;
         return 0;
     }
-
-    positional_offset += static_cast<std::size_t>(count);
+    if (from_end) {
+        positional_parameters.resize(positional_parameters.size() - count);
+        return 0;
+    }
+    positional_offset += count;
     // compact once the dead prefix fills half the storage, so each shift is amortized O(count).
     if (positional_offset * 2 >= positional_parameters.size()) {
         compact_positional_parameters();

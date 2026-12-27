@@ -1610,6 +1610,23 @@ def main():
            'foo=; bar=; x=-foo-; print -r -- "${x//$foo$bar/bar}"; '
            'x=abc; print -r -- "${x:s/b/X/}:${x:gs/b/X/}"',
            'bar-barfbarobarobar-\naXc:aXc\n', flags=zsh)
+    native("Zsh slash pattern replacement parsing",
+           'x="/_/"; print -r -- "${x////c}" "${x//\\//c}" "${x///c}" "${x///}"; '
+           'y="slash / brace } hi"; print -r -- "${y///}" "${y//\'/\'/z}" '
+           '"${y//\\//z}"',
+           '/c//c_/c/ c_c c/c_c/ /_/\n'
+           'slash / brace } hi slash / brace } hi slash z brace } hi\n', flags=zsh)
+    native("Zsh rejects spaced indexed assignment subscripts",
+           'a[5 + 3]=', '', status=1, flags=zsh)
+    native("Zsh rejects spaced indexed append subscripts",
+           'a[5 + 3]+=', '', status=1, flags=zsh)
+    native("Zsh NOMATCH rejects unmatched patterns by default",
+           'print -r -- /cjsh_no_match_*', '', status=1, flags=zsh)
+    native("Zsh glob no-match options select literal and empty results",
+           'setopt NO_NOMATCH; print -r -- /cjsh_no_match_*; '
+           'setopt NOMATCH NULL_GLOB; print -r -- /cjsh_no_match_*; '
+           'setopt NO_NULL_GLOB NO_NOMATCH; print -r -- /cjsh_no_match_*',
+           '/cjsh_no_match_*\n\n/cjsh_no_match_*\n', flags=zsh)
     for dialect, flags in (("bash", bash), ("ksh93", ksh)):
         native(dialect + " sparse array joins skip holes",
                'a=(one); a[4]=four; printf "<%s>\\n" "${a[*]}"',

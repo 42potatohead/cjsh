@@ -790,7 +790,9 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     size_t parentheses = 0;
     size_t braces = 0;
     // In ${x////y}, the slash after // is the pattern.
-    for (size_t i = global && replacement_expr[0] == '/' ? 1 : 0; i < replacement_expr.size();
+    const size_t scan_start =
+        global && replacement_expr[0] == '/' && !config::is_zsh_mode() ? 1 : 0;
+    for (size_t i = scan_start; i < replacement_expr.size();
          ++i) {
         const char ch = replacement_expr[i];
         if (escaped) {
@@ -840,6 +842,10 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     std::string pattern = replacement_expr.substr(0, slash_pos);
     std::string replacement =
         slash_pos == std::string::npos ? std::string{} : replacement_expr.substr(slash_pos + 1);
+    if (config::is_zsh_mode() && global && pattern.find('/') != std::string::npos &&
+        pattern.find_first_of("'\"") != std::string::npos) {
+        return value;
+    }
 
     const bool patsub_enabled = !config::is_posix_mode() && shell != nullptr &&
                                 shell->get_shell_option(ShellOption::PatsubReplacement);

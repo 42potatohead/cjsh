@@ -43,7 +43,8 @@ PROFILE_RUNTIME_LINE = re.compile(r'^__LLVM_PROFILE_RT_INIT_ONCE=.*\n?', re.M)
 
 # A case passes when the result equals the default expectation of the suite, or the default
 # expectation with the values that an OK, BUG, or N-I annotation gives for the reference shell.
-REFERENCE_SHELL = {'cjsh': 'bash', 'cjsh_bash': 'bash', 'cjsh_posix': 'dash'}
+REFERENCE_SHELL = {'cjsh': 'bash', 'cjsh_bash': 'bash', 'cjsh_posix': 'dash',
+                   'cjsh_dash': 'dash', 'cjsh_ksh93': 'ksh', 'cjsh_zsh': 'zsh'}
 
 # Each entry replaces the accepted results of one case. The comment gives the evidence.
 NATIVE_AND_BASH_RESULTS = {
@@ -83,7 +84,7 @@ EXCEPTIONS = {
 
 def accepted_results(case, spec, label):
     """Return each stdout, stderr, and status combination that passes `case`."""
-    exception = EXCEPTIONS[label].get((spec, case['line']))
+    exception = EXCEPTIONS.get(label, {}).get((spec, case['line']))
     if exception is not None:
         return [{**case['expect'], **exception}]
     variants = case['variants'].get(REFERENCE_SHELL[label], {}).values()
@@ -153,7 +154,7 @@ def parse(path):
     return cases
 
 
-def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
+def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env, full_output=False):
     d = os.path.join(tmp_root, sh_label, '%s-%03d' % (spec, idx))
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
@@ -204,13 +205,29 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env):
         return 'TIMEOUT', None
     ok = any(matches(expected, status, out, err) for expected in accepted)
     # A case can expect that a signal ends the shell, as for "ulimit -f 1".
-    if status < 0 and not ok:
-        return 'CRASH', {'status': status, 'stdout': out[-300:], 'stderr': err[-300:]}
-    return ('PASS' if ok else 'FAIL'), {'status': status, 'stdout': out[-400:], 'stderr': err[-300:]}
+    verdict = 'PASS' if ok else 'CRASH' if status < 0 else 'FAIL'
+    limit = 300 if verdict == 'CRASH' else 400
+    return verdict, {'status': status, 'stdout': out if full_output else out[-limit:], 'stderr': err[-300:]}
+
+
+def run_pair(label, argv, reference, case, idx, spec, tmp_root, home, path_env):
+    # Each shell starts in a clean copy of the same directory. Some scripts print its path.
+    args = case, idx, spec, tmp_root, home, path_env
+    verdict, detail = run_case(label, argv, *args, full_output=bool(reference))
+    result = {'verdict': verdict, 'detail': detail}
+    if reference:
+        outcome, expected = run_case(label, reference, *args, full_output=True)
+        result['reference'] = {'verdict': outcome, 'detail': expected}
+        result['match'] = None
+        if outcome not in ('CRASH', 'TIMEOUT'):
+            result['match'] = verdict not in ('CRASH', 'TIMEOUT') and all(
+                detail[key] == expected[key] for key in ('status', 'stdout'))
+    return result
 
 
 def main():
     shells = json.loads(os.environ['SHELLS'])  # {"label": ["argv0", ...]}
+    reference = json.loads(os.environ.get('CJSH_OILS_REFERENCE_ARGV', 'null'))
     specs = sys.argv[1:]
     tmp_root = os.environ.get('WORK', '/tmp/cjsh-spec/work')
     home = os.path.join(tmp_root, '_home')
@@ -225,16 +242,21 @@ def main():
             spec = os.path.basename(spec_path).replace('.test.sh', '')
             for idx, case in enumerate(parse(spec_path)):
                 for label, argv in shells.items():
-                    fut = ex.submit(run_case, label, argv, case, idx, spec, tmp_root, home, path_env)
+                    fut = ex.submit(run_pair, label, argv, reference, case, idx, spec, tmp_root, home, path_env)
                     jobs.append((spec, idx, case, label, fut))
         for spec, idx, case, label, fut in jobs:
-            verdict, detail = fut.result()
             key = '%s#%d' % (spec, idx)
             r = results.setdefault(key, {'spec': spec, 'desc': case['desc'], 'line': case['line'],
                                          'code': case['code'][:600],
                                          'expect': case['expect'],
                                          'shells': {}})
-            r['shells'][label] = {'verdict': verdict, 'detail': detail}
+            r['shells'][label] = fut.result()
+    if reference:
+        for label in shells:
+            matches = [case['shells'][label]['match'] for case in results.values()]
+            skipped = matches.count(None)
+            print(f'{label} matched {matches.count(True)}/{len(matches) - skipped} cases on stdout and status. '
+                  f'The reference shell crashed or timed out in {skipped} cases.')
     json.dump(results, open(os.environ['OUT'], 'w'), indent=1)
 
 

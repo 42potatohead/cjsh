@@ -482,6 +482,18 @@ def main():
            'typeset -A a; key=foo; a["$key"]=bar; '
            'print -r -- "<${a["$key"]}>:<${a[foo]}>"',
            '<bar>:<>\n', flags=zsh)
+    native("Zsh does not expand associative keys twice",
+           "typeset -A a; key='$literal'; literal=OTHER; a[$key]=one; "
+           'print -r -- "<${a[$key]}>:<${a[$literal]}>:<${a[OTHER]}>"; typeset -p a',
+           '<one>:<>:<>\n' + "typeset -A a=( ['$literal']=one )\n", flags=zsh)
+    native("Zsh preserves quotes and backslashes in dynamic keys",
+           'typeset -A a; key=\'slash\\\\quote"tail\'; a[$key]=value; '
+           'print -r -- "<${a[$key]}>"',
+           '<value>\n', flags=zsh)
+    native("Zsh unset preserves quoted associative key text",
+           "typeset -A a; key=foo; a[foo]=value; unset 'a[$key]'; "
+           'print -r -- "<${a[foo]}>"; unset "a[$key]"; print -r -- "<${a[foo]}>"',
+           '<value>\n<>\n', flags=zsh)
     native("Zsh quoted unset indexed arrays keep one empty field",
            'print -rl -- 1 "${a[@]}" 2 ${a[@]} 3 "${a[*]}" 4 ${a[*]} 5',
            "1\n\n2\n3\n\n4\n5\n", flags=zsh)

@@ -1700,6 +1700,23 @@ c_c
     native("zsh arithmetic command returns to the caller", '((1/0)) || echo yes', "yes\n", flags=zsh)
     native("Bash indirect expansion remains value based",
            'a=foo; foo=bar; echo "${!a}"', "bar\n", flags=bash)
+    for command, operand in (("typeset", "s+=foo"), ("declare", "s+=(my array)"),
+                             ("export", "e+=foo"), ("readonly", "r+=bar")):
+        native("Zsh rejects " + command + " append declarations",
+               "s=old; e=old; r=old; " + command + " " + operand + "; echo after", "", 1, zsh)
+    native("Zsh rejects local append declarations",
+           "f() { local s+=foo; echo after-function; }; f; echo after", "", 1, zsh)
+    native("Zsh rejects expanded append declaration names",
+           's=old; suffix=; typeset "s${suffix}+=foo"; echo after', "", 1, zsh)
+    native("Zsh declare -F without names prints no functions",
+           'foo() { :; }; declare -F', "", flags=zsh)
+    native("Zsh declare -F sets the floating-point attribute",
+           'foo() { :; }; declare -F foo bar=2.75; typeset -p foo bar',
+           "typeset -F foo=0.0000000000\ntypeset -F bar=2.7500000000\n", flags=zsh)
+    native("Zsh declare -F rejects slash names",
+           'ble/foo() { :; }; declare -F ble/foo; echo after', "", 1, zsh)
+    native("Zsh rejects array append in typeset declarations",
+           "s=old; typeset s+=(new value); echo after", "", 1, zsh)
     native("Zsh rejects Bash indirect expansion", 'target=hello; value=target; echo "${!value}"',
            "", 1, zsh)
     native("Zsh rejects Bash array key expansion", 'a=(one two); echo "${!a[@]}"', "", 1, zsh)

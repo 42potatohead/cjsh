@@ -118,7 +118,7 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             opts.function_mode = true;
             return true;
         case 'F':
-            if (command_name == "typeset" && (config::is_ksh_mode() || config::is_zsh_mode())) {
+            if (config::is_zsh_mode() || (config::is_ksh_mode() && command_name == "typeset")) {
                 opts.float_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
                 return true;
             }
@@ -839,9 +839,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             variable_manager.save_local_options();
             continue;
         }
-        AssignmentOperand operand;
-        (void)parse_assignment_operand(args[i], operand, false);
-
+        const auto operand = parse_assignment_operand(args[i], command_name);
         bool append = false;
         std::string normalized_target = normalize_assignment_target(operand.name, append);
         std::string base_name = assignment_target_base_name(normalized_target);

@@ -179,9 +179,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
     auto& env_vars = cjsh_env::env_vars();
 
     for (size_t i = start_index; i < args.size(); ++i) {
-        AssignmentOperand operand;
-        (void)parse_assignment_operand(args[i], operand);
-
+        const auto operand = parse_assignment_operand(args[i], "export");
         bool append = false;
         std::string name = operand.name;
         if (!config::is_posix_mode() && operand.has_assignment && !name.empty() &&

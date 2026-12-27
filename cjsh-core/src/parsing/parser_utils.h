@@ -85,8 +85,7 @@ struct AssignmentOperand {
     bool has_assignment = false;
 };
 
-bool parse_assignment_operand(const std::string& arg, AssignmentOperand& operand,
-                              bool strip_surrounding_quotes = false);
+AssignmentOperand parse_assignment_operand(const std::string& arg, const std::string& builtin);
 std::string normalize_assignment_target(std::string target, bool& append);
 std::string assignment_target_base_name(const std::string& target);
 

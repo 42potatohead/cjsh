@@ -310,9 +310,7 @@ int readonly_command(const std::vector<std::string>& args) {
     }
 
     for (std::size_t i = start_index; i < args.size(); ++i) {
-        AssignmentOperand operand;
-        (void)parse_assignment_operand(args[i], operand, false);
-
+        const auto operand = parse_assignment_operand(args[i], "readonly");
         bool append = false;
         std::string target_name = operand.name;
         if (!config::is_posix_mode() && operand.has_assignment && !target_name.empty() &&

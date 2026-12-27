@@ -39,6 +39,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-26
+
 ### Added
 
 - Support Bash initialization scripts for Starship, Oh My Posh, and zoxide in the experimental `bash` dialect.
@@ -46,6 +48,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Add the opt-in `vi` key binding profile for modal Vi editing with insert and normal modes. The `emacs` and `vim` profiles keep their existing behavior.
 - Measure a compound command or a whole pipeline with the `time` keyword: a group, a subshell, a loop, or a function call. `time` gave an error for a compound command.
 - Format the `time` report with `TIMEFORMAT`, as Bash does.
+- Install the `cjsh(1)` manual page with the shell.
+- Publish signed packages for Debian, Ubuntu, Fedora, and Alpine. See the [installation guide](https://cjshell.github.io/cjsh/how-to/install/).
 
 ### Changed
 
@@ -1696,7 +1700,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/cjshell/cjsh/compare/v2.0.3...HEAD
+[Unreleased]: https://github.com/cjshell/cjsh/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/cjshell/cjsh/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/cjshell/cjsh/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/cjshell/cjsh/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/cjshell/cjsh/compare/v2.0.0...v2.0.1

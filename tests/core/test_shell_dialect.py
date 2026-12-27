@@ -160,6 +160,13 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('typeset -a x=(); typeset -A y=(); typeset -p x y', 'typeset -a x\ntypeset -A y=()\n'),
+        ('typeset -i n=2; export n; readonly n; typeset -p n; typeset -A h; h[foo]="X Y"; typeset -p h',
+         "typeset -x -r -i n=2\ntypeset -A h=([foo]='X Y')\n"),
+        ('x=$\'a\\nb\'; y="a\'b"; typeset -p x y; typeset -a v=("$x" "$y"); typeset -p v',
+         "x=$'a\\nb'\ny=$'a\\'b'\ntypeset -a v=($'a\\nb' $'a\\'b')\n"),
+        ('typeset -a a; typeset -A b; typeset -p a b; typeset n; typeset -p n',
+         'typeset -a a\ntypeset -A b=()\n'),
         ('v=\'a b\'; printf \'<%s>\\n\' "{"$v \'{\'$v \\{$v a{$v a{b}$v',
          '<{a>\n<b>\n<{a>\n<b>\n<{a>\n<b>\n<a{a b>\n<a{b}a b>\n'),
         ("echo \\{x{a,b} \\{x\\}{a,b} {a,b}x\\{y{c,d}; echo '{'{a,b}",
@@ -257,6 +264,13 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('typeset -a x=(); typeset -A y=(); typeset -p x y', 'typeset -a x=(  )\ntypeset -A y=( )\n'),
+        ('typeset -i n=2; export n; readonly n; typeset -p n; typeset -A h; h[foo]="X Y"; typeset -p h',
+         "export -ir n=2\ntypeset -A h=( [foo]='X Y' )\n"),
+        ('x=$\'a\\nb\'; y="a\'b"; typeset -p x y; typeset -a v=("$x" "$y"); typeset -p v',
+         "typeset x=$'a\\nb'\ntypeset y='a'\\''b'\ntypeset -a v=( $'a\\nb' 'a'\\''b' )\n"),
+        ('typeset -a a; typeset -A b; typeset -p a b; typeset n; typeset -p n',
+         "typeset -a a=(  )\ntypeset -A b=( )\ntypeset n=''\n"),
         ('echo {1..8..3}; echo {1..8..-3}; echo {8..1..3}; echo {8..1..-3}; echo {2..3..0}; echo {1..4..0}x{a,b}',
          '1 4 7\n7 4 1\n8 5 2\n2 5 8\n2..3..0\n1..4..0xa 1..4..0xb\n'),
         ('echo {1..4..8}; echo {4..1..8}; echo {3..3..-2}; echo {1..8..-4}; echo {8..1..-4}; echo {-3..1..-2}',
@@ -743,6 +757,15 @@ def main():
            'setopt kshglob; setopt extendedglob; cjshopt dialect cjsh; shopt -q extglob; echo "$?"\n'
            'cjshopt dialect zsh; [[ foo == @(foo|bar) ]]; echo "$?"\n'
            'unsetopt kshglob; [[ foo == @(foo|bar) ]]; echo "$?"', "1\n0\n1\n", flags=zsh)
+    native("Zsh typeset -p formatting",
+           'typeset -a a=(one "two words"); typeset -A assoc=([x]="y z"); '
+           'typeset empty=""; typeset -p a assoc empty; declare -p empty',
+           "typeset -a a=( one 'two words' )\n"
+           "typeset -A assoc=( [x]='y z' )\n"
+           "typeset empty=''\ntypeset empty=''\n", flags=zsh)
+    native("Zsh unique array flag",
+           'a=(x y x "two words" y); print -l -- ${(u)a}',
+           "x\ny\ntwo words\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

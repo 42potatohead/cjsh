@@ -375,14 +375,7 @@ static std::string shell_escape(const std::string& str) {
         return cjsh_env::quote_backslash_value(str);
     }
     if (config::is_ksh_mode()) {
-        if (str.find('\'') != std::string::npos || cjsh_env::value_needs_ansi_quote(str)) {
-            return cjsh_env::quote_ansi_value(str);
-        }
-        if (str.empty() || str.front() == '=' ||
-            str.find_first_of(" \"#$&()*;<>?[\\]`{|}~") != std::string::npos) {
-            return cjsh_env::quote_shell_value(str);
-        }
-        return str;
+        return cjsh_env::quote_ksh_value(str);
     }
     bool needs_quotes = false;
 

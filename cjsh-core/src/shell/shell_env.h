@@ -132,6 +132,7 @@ std::string quote_ansi_value(std::string_view value);
 std::string quote_declared_value(std::string_view value);
 // The bare value when no character is special, or '...' text, as in the set output.
 std::string quote_reusable_value(std::string_view value);
+std::string quote_ksh_value(std::string_view value);
 // The (...) text of an array, as in the declare -p and set output. Bash writes a
 // space after each element of an associative array.
 std::string format_array_assignment(const std::vector<std::pair<std::string, std::string>>& entries,

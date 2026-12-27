@@ -438,55 +438,53 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
     return true;
 }
 
-std::string quote_ksh_value(std::string_view value) {
-    if (value.empty()) {
-        return "''";
-    }
-    const bool plain = std::all_of(value.begin(), value.end(), [](unsigned char ch) {
-        return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
-               std::string_view("_+-./:=,").find(ch) != std::string_view::npos;
-    });
-    if (plain) {
-        return std::string(value);
-    }
-    if (std::any_of(value.begin(), value.end(),
-                    [](unsigned char ch) { return ch < ' ' || ch == 0x7f; })) {
-        return cjsh_env::quote_declared_value(value);
-    }
-    return cjsh_env::quote_shell_value(std::string(value));
-}
-
-std::string format_ksh_array_assignment(
+std::string format_typeset_array(
     const std::vector<std::pair<std::string, std::string>>& entries, bool associative) {
-    std::string result = "(";
-    bool dense = !associative;
-    for (size_t i = 0; dense && i < entries.size(); ++i) {
-        dense = entries[i].first == std::to_string(i);
+    const bool zsh = config::is_zsh_mode();
+    std::string result = zsh ? "( " : "(";
+    bool keys = associative;
+    for (size_t i = 0; !zsh && !keys && i < entries.size(); ++i) {
+        keys = entries[i].first != std::to_string(i);
     }
+    const auto quote = zsh ? cjsh_env::quote_reusable_value : cjsh_env::quote_ksh_value;
     for (size_t i = 0; i < entries.size(); ++i) {
         if (i != 0) {
             result += ' ';
         }
-        if (associative || !dense) {
-            result += '[' + quote_ksh_value(entries[i].first) + "]=";
+        if (keys) {
+            result += '[' + quote(entries[i].first) + "]=";
         }
-        result += quote_ksh_value(entries[i].second);
+        result += quote(entries[i].second);
+    }
+    if (zsh && (!entries.empty() || !associative)) {
+        result += ' ';
     }
     return result + ')';
 }
 
 void print_variable_declaration(const std::string& name, ShellScriptInterpreter* interpreter) {
+    const bool zsh = config::is_zsh_mode();
     std::string attrs;
     const auto& variables = interpreter->get_variable_manager();
     const bool is_nameref = variables.is_nameref(name);
     const bool is_associative = !is_nameref && variables.is_associative_array(name);
     const bool is_indexed = !is_nameref && variables.is_indexed_array(name);
     const std::uint8_t var_attrs = variables.get_variable_attributes(name);
-    // Bash prints the attribute letters in this order.
+    const bool ksh = config::is_ksh_mode();
+    const bool exported = variables.is_exported(name);
+    if (ksh && exported) {
+        attrs.push_back('x');
+    }
+    if (ksh && readonly_manager_is(name)) {
+        attrs.push_back('r');
+    }
     if (is_associative) {
         attrs.push_back('A');
     } else if (is_indexed) {
         attrs.push_back('a');
+    }
+    if (ksh && (var_attrs & VariableManager::AttrLowercase) != 0) {
+        attrs.push_back('l');
     }
     if ((var_attrs & VariableManager::AttrFloat) != 0) {
         attrs.push_back('F');
@@ -497,13 +495,13 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     if (is_nameref) {
         attrs.push_back('n');
     }
-    if (readonly_manager_is(name)) {
+    if (!ksh && readonly_manager_is(name)) {
         attrs.push_back('r');
     }
-    if (variables.is_exported(name)) {
+    if (!ksh && !zsh && exported) {
         attrs.push_back('x');
     }
-    if ((var_attrs & VariableManager::AttrLowercase) != 0) {
+    if (!ksh && (var_attrs & VariableManager::AttrLowercase) != 0) {
         attrs.push_back('l');
     }
     if ((var_attrs & VariableManager::AttrCapitalize) != 0) {
@@ -513,45 +511,16 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         attrs.push_back('u');
     }
 
-    const bool ksh = config::is_ksh_mode();
-    std::vector<char> ksh_attrs;
-    if (ksh) {
-        if (variables.is_exported(name)) {
-            ksh_attrs.push_back('x');
+    if (zsh) {
+        std::cout << (exported ? "export" : "typeset");
+        if (!attrs.empty()) {
+            std::cout << " -" << attrs;
         }
-        if (readonly_manager_is(name)) {
-            ksh_attrs.push_back('r');
-        }
-        if (is_associative) {
-            ksh_attrs.push_back('A');
-        } else if (is_indexed) {
-            ksh_attrs.push_back('a');
-        }
-        if ((var_attrs & VariableManager::AttrFloat) != 0) {
-            ksh_attrs.push_back('F');
-        }
-        if ((var_attrs & VariableManager::AttrInteger) != 0) {
-            ksh_attrs.push_back('i');
-        }
-        if (is_nameref) {
-            ksh_attrs.push_back('n');
-        }
-        if ((var_attrs & VariableManager::AttrLowercase) != 0) {
-            ksh_attrs.push_back('l');
-        }
-        if ((var_attrs & VariableManager::AttrCapitalize) != 0) {
-            ksh_attrs.push_back('c');
-        }
-        if ((var_attrs & VariableManager::AttrUppercase) != 0) {
-            ksh_attrs.push_back('u');
-        }
-    }
-    const bool has_attrs = ksh ? !ksh_attrs.empty() : !attrs.empty();
-    if (!ksh) {
+    } else if (!ksh) {
         std::cout << "declare -" << (attrs.empty() ? "-" : attrs);
-    } else if (has_attrs) {
+    } else if (!attrs.empty()) {
         std::cout << "typeset";
-        for (const char attr : ksh_attrs) {
+        for (const char attr : attrs) {
             std::cout << " -" << attr;
         }
         if ((var_attrs & VariableManager::AttrFloat) != 0 &&
@@ -568,10 +537,12 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     } else if (is_associative || is_indexed) {
         const auto entries = variables.get_array_entries(name);
         std::cout << ' ' << name;
-        if (!entries.empty() || (var_attrs & VariableManager::AttrUnassigned) == 0) {
-            std::cout << '='
-                      << (ksh ? format_ksh_array_assignment(entries, is_associative)
-                              : cjsh_env::format_array_assignment(entries, is_associative));
+        if (ksh || zsh) {
+            if (zsh || is_associative || !entries.empty()) {
+                std::cout << '=' << format_typeset_array(entries, is_associative);
+            }
+        } else if (!entries.empty() || (var_attrs & VariableManager::AttrUnassigned) == 0) {
+            std::cout << '=' << cjsh_env::format_array_assignment(entries, is_associative);
         }
         std::cout << '\n';
         return;
@@ -585,18 +556,16 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         }
     }
 
-    if (has_value) {
-        if (ksh && !has_attrs) {
-            std::cout << name << '=' << quote_ksh_value(value);
-        } else {
-            std::cout << ' ' << name << '='
-                      << (ksh ? quote_ksh_value(value) : cjsh_env::quote_declared_value(value));
-        }
-    } else {
-        if (ksh && !has_attrs) {
-            return;
-        }
-        std::cout << ' ' << name;
+    if (!ksh || !attrs.empty()) {
+        std::cout << ' ';
+    } else if (!has_value) {
+        return;
+    }
+    std::cout << name;
+    if (has_value || zsh) {
+        const auto quote = ksh ? cjsh_env::quote_ksh_value
+                               : zsh ? cjsh_env::quote_reusable_value : cjsh_env::quote_declared_value;
+        std::cout << '=' << quote(value);
     }
     std::cout << '\n';
 }

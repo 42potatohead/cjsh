@@ -835,6 +835,17 @@ std::string quote_reusable_value(std::string_view value) {
     return std::string(value);
 }
 
+std::string quote_ksh_value(std::string_view value) {
+    if (value.find('\'') != std::string_view::npos || value_needs_ansi_quote(value)) {
+        return quote_ansi_value(value);
+    }
+    if (value.empty() || value.front() == '=' ||
+        value.find_first_of(" \"#$&()*;<>?[\\]`{|}~") != std::string_view::npos) {
+        return quote_shell_value(std::string(value));
+    }
+    return std::string(value);
+}
+
 std::string quote_trace_value(std::string_view value) {
     if (!config::is_posix_mode()) {
         return quote_reusable_value(value);

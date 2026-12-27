@@ -58,12 +58,12 @@ class VariableManager {
     using NamerefMap = std::unordered_map<std::string, std::string>;
     using NamerefStack = std::vector<NamerefMap>;
     using ExportedLocalsStack = std::vector<std::vector<std::string>>;
-    using AttributeMap = std::unordered_map<std::string, std::uint8_t>;
+    using AttributeMap = std::unordered_map<std::string, std::uint16_t>;
     using AttributeStack = std::vector<AttributeMap>;
     using FloatPrecisionMap = std::unordered_map<std::string, int>;
     using FloatPrecisionStack = std::vector<FloatPrecisionMap>;
 
-    enum VariableAttr : std::uint8_t {
+    enum VariableAttr : std::uint16_t {
         AttrNone = 0,
         AttrInteger = 1U << 0U,
         AttrLowercase = 1U << 1U,
@@ -72,6 +72,7 @@ class VariableManager {
         AttrCapitalize = 1U << 4U,
         AttrFloat = 1U << 5U,
         AttrExponent = 1U << 6U,
+        AttrCompound = 1U << 8U,
     };
 
     // One element of an array literal. The key is the expanded text of [key]= or [key]+=.
@@ -102,9 +103,9 @@ class VariableManager {
     // Declare a global scalar slot without assigning a value, keeping any existing value.
     void declare_global_unset(const std::string& name);
     bool is_declared_unset(const std::string& name, bool force_global = false) const;
-    void set_variable_attribute(const std::string& name, std::uint8_t mask, bool enable,
+    void set_variable_attribute(const std::string& name, std::uint16_t mask, bool enable,
                                 bool local_scope, bool force_global);
-    std::uint8_t get_variable_attributes(const std::string& name) const;
+    std::uint16_t get_variable_attributes(const std::string& name) const;
     void set_float_precision(const std::string& name, int precision, bool local_scope,
                              bool force_global);
     int get_float_precision(const std::string& name) const;
@@ -305,7 +306,7 @@ class VariableManager {
 
     size_t find_local_frame(const std::string& name) const;
     size_t find_local_frame(const std::string& name, size_t limit) const;
-    std::uint8_t attributes_for_frame(const std::string& name, size_t frame) const;
+    std::uint16_t attributes_for_frame(const std::string& name, size_t frame) const;
     std::string transform_assigned_value(const std::string& name, size_t frame,
                                          const std::string& current, const std::string& value,
                                          bool append) const;

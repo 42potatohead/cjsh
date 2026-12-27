@@ -146,6 +146,20 @@ SCRIPT_CASES = {
          "echo unquoted_bracket=$?; test -v 'assoc[$key]'; echo quoted_test=$?; "
          "[[ -v 'assoc[$key]' ]]; echo quoted_bracket=$?",
          "unquoted_test=0\nunquoted_bracket=0\nquoted_test=1\nquoted_bracket=1\n"),
+        ('typeset declared=(); typeset -C explicit; typeset -p declared explicit',
+         "typeset -C declared=()\ntypeset -C explicit=()\n"),
+        ('a=(); typeset -p a; echo "<${a}>:<${a[0]}>:${!a[@]}:${#a[@]}"',
+         "typeset -C a=()\n<(\n)>:<(\n)>:0:1\n"),
+        ('a=(); a+=([foo]=z); typeset -p a; '
+         'echo "<${a[0]}>:<${a[foo]}>:${!a[@]}"',
+         "typeset -A a=([0]=() [foo]=z)\n<(\n)>:<z>:0 foo\n"),
+        ('a=(); a+=(x y); typeset -p a; echo "${!a[@]}:<${a[1]}>:<${a[2]}>"',
+         "typeset -a a=([1]=x [2]=y)\n1 2:<x>:<y>\n"),
+        ('a=(); a+=z; typeset -p a; echo "<$a>:${!a[@]}"', "a=z\n<z>:0\n"),
+        ('a=(); b=$a; typeset -p a b; echo "<$b>"',
+         "typeset -C a=()\nb=$'(\\n)'\n<(\n)>\n"),
+        ('a=(); a[2]=z; typeset -p a; echo "${!a[@]}:<${a[2]}>"',
+         "typeset -a a=([2]=z)\n2:<z>\n"),
         ('a[4194303]=x; echo "${a[4194303]}"', "x\n"),
         ('typeset -a sparse; sparse[0]=x; sparse[2]=z; typeset -p sparse; '
          'typeset -A map; map[plain]=word; map["two words"]="two words"; typeset -p map',

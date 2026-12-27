@@ -7248,9 +7248,12 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
     const syntax::WordPart& array, std::string_view source, const std::string& name, bool append) {
     const auto& words = std::get<syntax::WordPart::Elements>(array.payload);
     const bool associative = variable_manager.is_associative_array(name);
+    const bool appends_to_nonempty_indexed = append && variable_manager.is_indexed_array(name) &&
+                                             !variable_manager.get_array_entries(name).empty();
     const bool ksh_indexed_literal =
         config::is_ksh_mode() && !associative &&
-        (append || (!words.empty() && !array_element_key(words.front(), source)));
+        (appends_to_nonempty_indexed ||
+         (!words.empty() && !array_element_key(words.front(), source)));
     // The elements of an associative array are keys and values unless the first has a subscript.
     const bool pairs = associative && !words.empty() && !array_element_key(words.front(), source);
     std::vector<VariableManager::ArrayElement> out;

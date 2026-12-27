@@ -38,6 +38,7 @@
 #include <vector>
 #include "control_flow.h"
 #include "error_out.h"
+#include "exit_command.h"
 #include "interpreter.h"
 #include "numeric_utils.h"
 #include "shell.h"
@@ -143,37 +144,44 @@ int return_command(const std::vector<std::string>& args) {
         exit_code = *trap_status;
     }
     const bool can_return = interpreter.in_function_call() || interpreter.in_source_scope();
-    if (!can_return && !config::is_posix_mode()) {
+    if (!can_return && config::uses_bash_variables()) {
         print_error({ErrorType::UNKNOWN_ERROR,
                      "return",
                      "can only `return' from a function or sourced script",
                      {}});
         return 2;
     }
-    const std::size_t first = (args.size() > 1 && args[1] == "--") ? 2 : 1;
+    const std::size_t first =
+        (!config::is_dash_mode() && args.size() > 1 && args[1] == "--") ? 2 : 1;
     if (args.size() > first) {
         const auto& value = args[first];
-        const size_t digits = !value.empty() && (value[0] == '+' || value[0] == '-') ? 1 : 0;
-        long parsed_status = 0;
-        if (digits == value.size() ||
-            value.find_first_not_of("0123456789", digits) != std::string::npos ||
-            !numeric_utils::parse_long_strict(value, parsed_status)) {
+        if (config::is_zsh_mode() && args.size() > first + 1) {
+            print_error({ErrorType::INVALID_ARGUMENT, "return", "too many arguments", {}});
+            return 1;
+        }
+        const auto parsed_status = parse_status_operand(value, first == 2);
+        if (!parsed_status) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "invalid exit code: " + value, {}});
+            if (config::is_ksh_mode()) {
+                return special_builtin_error_is_fatal() ? cjsh_env::script_error_exit(2) : 2;
+            }
             if (!config::is_posix_mode()) {
                 interpreter.control_flow_state().request_return(2);
             }
             return posix_special_builtin_error(2);
         }
-        if (args.size() > first + 1 && !config::is_posix_mode()) {
+        if (args.size() > first + 1 && config::uses_bash_variables()) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "too many arguments", {}});
             interpreter.drop_line();
             return 1;
         }
-        exit_code = static_cast<int>(static_cast<unsigned long>(parsed_status) & 0xffUL);
+        exit_code = *parsed_status;
     }
 
     if (!can_return) {
-        // dash ends the script with this status.
+        if (config::is_ksh_mode()) {
+            exit_code &= 0xff;
+        }
         if (!config::interactive_mode) {
             cjsh_env::set_exit_code(exit_code);
             cjsh_env::request_exit();

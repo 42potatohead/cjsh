@@ -628,6 +628,7 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     // A source boundary consumes only an explicit return request.
     if (auto returned = interpreter->control_flow_state().consume_return()) {
         exit_code = *returned;
+        pipeline_status_utils::set_explicit_return(true);
         pipeline_status_utils::set_last_status_env(exit_code);
     }
     return exit_code;

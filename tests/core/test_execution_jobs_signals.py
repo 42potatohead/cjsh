@@ -145,6 +145,10 @@ echo survived
             with self.subTest(suffix=suffix):
                 result, _ = self.run_shell(child + ' & pid=$!; wait "$pid"' + suffix, args)
                 self.assertEqual(result.returncode, expected)
+        for tail, expected in (("", 15), ("; " + child + ' & pid=$!; wait "$pid"', 143)):
+            with self.subTest(tail=tail):
+                result, _ = self.run_shell("f() { return 271; }; f" + tail, args)
+                self.assertEqual(result.returncode, expected)
 
     def test_script_dialects_ignore_interactive_term_until_a_trap(self) -> None:
         script = "kill -s TERM $$; echo alive; trap 'echo caught' TERM; kill -s TERM $$"

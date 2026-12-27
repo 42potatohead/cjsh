@@ -40,10 +40,12 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "signal_handler.h"
 
 namespace {
 
 int current_status = 0;
+bool from_return = false;
 
 std::string build_status_string(const std::vector<int>& statuses) {
     if (statuses.size() == 1) {
@@ -81,7 +83,19 @@ void set_last_status_env(int status_code) {
     current_status = status_code;
 }
 
-ScopedStatus::ScopedStatus() {
+void set_explicit_return(bool value) {
+    from_return = value;
+}
+
+int ksh_signal_number(int status) {
+    // A function can return the same number that ksh93 uses for a signal.
+    return status > 256 && config::is_ksh_mode() && !from_return &&
+                   SignalHandler::is_valid_signal(status - 256)
+               ? status - 256
+               : 0;
+}
+
+ScopedStatus::ScopedStatus() : explicit_return(from_return) {
     if (config::supplies_pipestatus(config::shell_dialect()) &&
         !cjsh_env::shell_variable_is_set("PIPESTATUS")) {
         return;
@@ -101,6 +115,7 @@ ScopedStatus::~ScopedStatus() {
 
 void ScopedStatus::restore() const {
     set_last_status_env(code);
+    from_return = explicit_return;
     if (shell && shell->executor && !pipeline.empty()) {
         shell->executor->set_last_pipeline_statuses(pipeline);
     }

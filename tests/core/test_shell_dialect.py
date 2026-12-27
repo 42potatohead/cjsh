@@ -82,6 +82,7 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ('f() { return -7; }; f; echo "$?"; f() { return 360; }; f; echo "$?"', '-7\n360\n'),
     ("trap 'echo bye' RETURN 2>/dev/null; echo $?; trap", '1\n'),
     ('echo "${PIPESTATUS-notset}"; false | true; echo "${PIPESTATUS-notset}"; PIPESTATUS=chosen; echo "$PIPESTATUS"',
      'notset\nnotset\nchosen\n'),
@@ -133,6 +134,7 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ('f() { return 360; }; f; echo "$?"; f() { return " 42 "; }; f; echo "$?"', '360\n42\n'),
         ('umask 022; umask 002 077 2>/dev/null; echo $?; umask; umask -p 2>/dev/null; echo $?; umask invalid 2>/dev/null; echo $?',
          '0\n0002\n2\n2\n'),
         ('umask 022; umask 10077 2>/dev/null; echo $?; umask; umask 0888 2>/dev/null; echo $?; umask',
@@ -211,6 +213,9 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('f() { return 3+4; }; f; echo $?; f() { return 17abc; }; f; echo $?; f() { return 9 8; }; f; echo $?',
+         '3\n17\n9\n'),
+        ('f() { return 271; }; f; echo $?; (f); echo $?; value=$(f); echo $?', '271\n15\n15\n'),
         ('umask 022; umask 002 077 2>/dev/null; echo $?; umask; umask -p 2>/dev/null; echo $?; umask invalid 2>/dev/null; echo $?',
          '0\n0002\n2\n1\n'),
         ('umask 022; umask 10077 2>/dev/null; echo $?; umask; umask 0888 2>/dev/null; echo $?; umask',
@@ -378,6 +383,9 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ("n=7; f() { return 'n*3'; }; f; echo $?; f() { return 0x10; }; f; echo $?; f() { return invalid; }; f; echo $?",
+         '21\n16\n0\n'),
+        ('f() { return 8 9 2>/dev/null; echo "continued:$?"; }; f; echo "$?"', 'continued:1\n0\n'),
         ('umask 022; umask 002 077 2>/dev/null; echo $?; umask; umask -p 2>/dev/null; echo $?; umask invalid 2>/dev/null; echo $?',
          '1\n022\n1\n1\n'),
         ('umask 022; umask 10077 2>/dev/null; echo $?; umask; umask 0888 2>/dev/null; echo $?; umask',
@@ -595,6 +603,22 @@ def main():
     native("runtime switches", "cjshopt dialect posix; cjshopt dialect status; cjshopt dialect cjsh; cjshopt dialect status", "posix\ncjsh\n")
     native("invalid dialect preserves selection", "cjshopt dialect typo 2>/dev/null; cjshopt dialect status", "cjsh\n")
     native("native pipeline representation", 'false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"', "<1 0>\n")
+    for mode, result in (("dash", 2), ("ksh93", 3), ("zsh", 7)):
+        for command in ("exit", "return"):
+            native(f"{mode} {command} status operand", f"{command} 3+4; echo bad", "", result,
+                   flags=("--dialect", mode))
+        native(f"{mode} return at script scope", "return 42; echo bad", "", 42, flags=("--dialect", mode))
+    for mode in ("dash", "ksh93"):
+        native(f"{mode} exit uses the first operand", "exit 7 8; echo bad", "", 7, flags=("--dialect", mode))
+    native("dash rejects negative exit statuses", "exit -7", "", 2, flags=("--dialect=dash",))
+    native("dash rejects an option terminator for return", "return -- 7", "", 2, flags=("--dialect=dash",))
+    native("ksh93 exits with zero for a word", "exit invalid", "", flags=("--dialect=ksh93",))
+    native("ksh93 rejects invalid status options", "exit -f", "", 2, flags=("--dialect=ksh93",))
+    native("ksh93 preserves an explicit return through the EXIT trap",
+           "f() { return 271; }; trap 'echo status:$?' EXIT; f", "status:271\n", 15, flags=("--dialect=ksh93",))
+    native("Zsh exit uses arithmetic", "n=9; exit 'n * 3'", "", 27, flags=("--dialect=zsh",))
+    native("Zsh exit trap receives the full value", "trap 'echo status:$?' EXIT; exit -7",
+           "status:-7\n", 249, flags=("--dialect=zsh",))
     for mode in ("dash", "ksh93", "zsh"):
         native(f"{mode} stops after exec fails", "exec cjsh_no_such_dialect_tool; echo bad",
                "", 127, flags=("--dialect", mode))

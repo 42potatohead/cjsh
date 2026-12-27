@@ -921,6 +921,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             if (!announce_pipeline(pipeline, source, terminator, pipeline_line)) {
                 continue;
             }
+            pipeline_status_utils::set_explicit_return(false);
             // A command with only assignments runs from its word parts.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 pipeline.span.begin == pipeline.commands.front().span.begin &&
@@ -4010,8 +4011,7 @@ std::string join_array(const std::vector<std::string>& values, const ArrayFields
     }
     // Bash puts a space between the values of an @ form, or the first IFS character. Its
     // choice depends on the operation. Other shells use the IFS character for $@.
-    if (!space && !array.star && !array.prefix_names &&
-        (!positional || config::is_bash_mode())) {
+    if (!space && !array.star && !array.prefix_names && (!positional || config::is_bash_mode())) {
         const bool plain = !array.keys && !is_array_transform(array.operation);
         const bool by_quotes =
             array.keys || (!plain && std::string_view("^,~/:").find(array.operation.front()) !=

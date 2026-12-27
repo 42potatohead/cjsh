@@ -492,6 +492,7 @@ int ShellScriptInterpreter::execute_function_call(
 
         if (auto returned = control_flow.consume_return()) {
             exit_code = *returned;
+            pipeline_status_utils::set_explicit_return(true);
         }
         (void)set_last_status(exit_code);
         // As in Bash, the action reads the parameters and local variables of the function.

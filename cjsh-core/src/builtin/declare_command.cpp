@@ -85,9 +85,8 @@ bool is_typeset_alias(const std::string& command_name) {
 }
 
 std::string preferred_command_name(const std::string& command_name) {
-    return is_typeset_alias(command_name) || command_name == "local" ||
-                   command_name == "integer" || command_name == "float" ||
-                   command_name == "nameref"
+    return is_typeset_alias(command_name) || command_name == "local" || command_name == "integer" ||
+                   command_name == "float" || command_name == "nameref"
                ? command_name
                : "declare";
 }
@@ -465,8 +464,8 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
     return true;
 }
 
-std::string format_typeset_array(
-    const std::vector<std::pair<std::string, std::string>>& entries, bool associative) {
+std::string format_typeset_array(const std::vector<std::pair<std::string, std::string>>& entries,
+                                 bool associative) {
     const bool zsh = config::is_zsh_mode();
     std::string result = zsh ? "( " : "(";
     bool keys = associative;
@@ -604,8 +603,9 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     }
     std::cout << name;
     if (has_value || zsh) {
-        const auto quote = ksh ? cjsh_env::quote_ksh_value
-                               : zsh ? cjsh_env::quote_reusable_value : cjsh_env::quote_declared_value;
+        const auto quote = ksh   ? cjsh_env::quote_ksh_value
+                           : zsh ? cjsh_env::quote_reusable_value
+                                 : cjsh_env::quote_declared_value;
         std::cout << '=' << quote(value);
     }
     std::cout << '\n';
@@ -837,22 +837,23 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                             variable_manager.is_associative_array(base_name);
         };
         const bool sets_numeric = opts.integer_action == AttributeAction::Set ||
-                                      opts.float_action == AttributeAction::Set ||
-                                      opts.exponent_action == AttributeAction::Set;
-            const bool sets_case = opts.lowercase_action == AttributeAction::Set ||
-                                   opts.uppercase_action == AttributeAction::Set ||
-                                   opts.capitalize_action == AttributeAction::Set;
+                                  opts.float_action == AttributeAction::Set ||
+                                  opts.exponent_action == AttributeAction::Set;
+        const bool sets_case = opts.lowercase_action == AttributeAction::Set ||
+                               opts.uppercase_action == AttributeAction::Set ||
+                               opts.capitalize_action == AttributeAction::Set;
         if (config::is_ksh_mode()) {
             if (sets_numeric && !sets_case) {
-                for (const auto attribute : {VariableManager::AttrLowercase,
-                                             VariableManager::AttrUppercase,
-                                             VariableManager::AttrCapitalize}) {
+                for (const auto attribute :
+                     {VariableManager::AttrLowercase, VariableManager::AttrUppercase,
+                      VariableManager::AttrCapitalize}) {
                     variable_manager.set_variable_attribute(base_name, attribute, false,
                                                             local_scope, force_global_scope);
                 }
             } else if (sets_case && !sets_numeric) {
-                for (const auto attribute : {VariableManager::AttrInteger, VariableManager::AttrFloat,
-                                             VariableManager::AttrExponent}) {
+                for (const auto attribute :
+                     {VariableManager::AttrInteger, VariableManager::AttrFloat,
+                      VariableManager::AttrExponent}) {
                     variable_manager.set_variable_attribute(base_name, attribute, false,
                                                             local_scope, force_global_scope);
                 }
@@ -882,7 +883,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
 
         if (opts.float_precision) {
             variable_manager.set_float_precision(base_name, *opts.float_precision, local_scope,
-                                                  force_global_scope);
+                                                 force_global_scope);
         }
 
         if (!local_scope && (opts.export_action == AttributeAction::Set ||
@@ -939,8 +940,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                        operand.value.back() == ')' && is_array()) {
                 assignment_ok = variable_manager.assign_array_literal(
                     base_name, interpreter->expand_array_text(operand.value, base_name, append),
-                    append,
-                    force_global_scope);
+                    append, force_global_scope);
             } else {
                 assignment_ok = assign_value_for_scope(variable_manager, force_global_scope,
                                                        normalized_target, operand.value, append);

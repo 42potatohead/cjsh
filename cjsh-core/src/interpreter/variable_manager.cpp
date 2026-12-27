@@ -1233,41 +1233,29 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
 
     const bool use_local = local_scope && !force_global && !local_variable_stack.empty();
     if (config::is_zsh_mode()) {
+        // Zsh keeps the values only if the declaration keeps the array type.
+        auto& indexed = use_local ? local_array_stack.back() : global_array_variables;
+        auto& maps =
+            use_local ? local_associative_array_stack.back() : global_associative_array_variables;
+        if (associative ? maps.count(name) : indexed.count(name)) {
+            return true;
+        }
         if (use_local) {
-            const size_t frame = local_variable_stack.size() - 1;
-            if ((associative && local_associative_array_stack[frame].count(name) != 0) ||
-                (!associative && local_array_stack[frame].count(name) != 0)) {
-                return true;
-            }
-            (void)local_array_stack[frame].erase(name);
-            (void)local_associative_array_stack[frame].erase(name);
-            (void)local_variable_stack[frame].erase(name);
-            (void)local_nameref_stack[frame].erase(name);
-            (void)local_attribute_stack[frame].erase(name);
-            if (associative) {
-                (void)local_associative_array_stack[frame][name];
-            } else {
-                (void)local_array_stack[frame][name];
-            }
-            set_unassigned_attribute(name, frame, false);
-            return true;
-        }
-
-        if ((associative && global_associative_array_variables.count(name) != 0) ||
-            (!associative && global_array_variables.count(name) != 0)) {
-            return true;
-        }
-        (void)global_array_variables.erase(name);
-        (void)global_associative_array_variables.erase(name);
-        (void)global_nameref_variables.erase(name);
-        (void)global_variable_attributes.erase(name);
-        remove_global_scalar_binding(name);
-        if (associative) {
-            (void)global_associative_array_variables[name];
+            local_variable_stack.back().erase(name);
+            local_nameref_stack.back().erase(name);
+            local_attribute_stack.back().erase(name);
         } else {
-            (void)global_array_variables[name];
+            global_nameref_variables.erase(name);
+            global_variable_attributes.erase(name);
+            remove_global_scalar_binding(name);
         }
-        set_unassigned_attribute(name, local_variable_stack.size(), false);
+        if (associative) {
+            indexed.erase(name);
+            maps.try_emplace(name);
+        } else {
+            maps.erase(name);
+            indexed.try_emplace(name);
+        }
         return true;
     }
 

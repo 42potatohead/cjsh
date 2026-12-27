@@ -545,12 +545,13 @@ def main():
     native("invalid dialect preserves selection", "cjshopt dialect typo 2>/dev/null; cjshopt dialect status", "cjsh\n")
     native("native pipeline representation", 'false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"', "<1 0>\n")
     native("pipeline status follows the active dialect",
-           'false | true; cjshopt dialect ksh93; echo "${PIPESTATUS-unset}"; PIPESTATUS=mine; '
+           'cjshopt dialect posix; false | true; echo "$PIPESTATUS"; '
+           'cjshopt dialect ksh93; echo "${PIPESTATUS-unset}"; PIPESTATUS=mine; '
            'cjshopt dialect zsh; true | false; echo "$PIPESTATUS:$pipestatus"; '
            'cjshopt dialect dash; echo "$PIPESTATUS"; cjshopt dialect bash; true | false; '
            'echo "${PIPESTATUS[*]}"; cjshopt dialect dash; echo "${PIPESTATUS-unset}"; '
            'cjshopt dialect cjsh; false | true; echo "$PIPESTATUS"',
-           "unset\nmine:0 1\nmine\n0 1\nunset\n1 0\n")
+           "1 0\nunset\nmine:0 1\nmine\n0 1\nunset\n1 0\n")
     native("quoted native array elements remain separate", 'a=(a b); printf "<%s>\\n" "${a[@]}"', "<a>\n<b>\n")
     native("native errexit preserved", 'set -e; x=$(false; echo bad); echo bad', "", 1)
     native("native aliases preserved", 'alias cjsh_probe_echo=echo\ncjsh_probe_echo yes', "yes\n")

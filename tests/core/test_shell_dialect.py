@@ -408,6 +408,9 @@ def main():
            'echo "a3: [${a3[@]-unset}] [${a3[@]:-empty}]"; set --; '
            'echo "positionals: [${@-unset}] [${@:-empty}]"',
            "a1: [] [empty]\na2: [] []\na3: [ ] [ ]\npositionals: [] [empty]\n", flags=zsh)
+    native("Zsh quotes do not literalize regex patterns",
+           '[[ "a b" =~ "^(a b)$" ]] && echo yes; pat="^(a b)$"; '
+           '[[ "a b" =~ "$pat" ]] && echo yes', "yes\nyes\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

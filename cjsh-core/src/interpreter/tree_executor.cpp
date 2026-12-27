@@ -2407,16 +2407,18 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             return std::string(text(i));
         }
         std::string expression;
-        const auto tilde = tilde_prefix(word, source);
-        if (const auto home = tilde ? tilde_home(*tilde, source) : std::nullopt) {
-            // The home directory is text, not an expression.
-            for (const char ch : *home) {
-                if (std::string_view("\\.^$|()[]{}*+?").find(ch) != std::string_view::npos) {
-                    expression += '\\';
+        if (!config::is_zsh_mode()) {
+            const auto tilde = tilde_prefix(word, source);
+            if (const auto home = tilde ? tilde_home(*tilde, source) : std::nullopt) {
+                // The home directory is text, not an expression.
+                for (const char ch : *home) {
+                    if (std::string_view("\\.^$|()[]{}*+?").find(ch) != std::string_view::npos) {
+                        expression += '\\';
+                    }
+                    expression += ch;
                 }
-                expression += ch;
+                word = word_after_tilde_prefix(word, *tilde);
             }
-            word = word_after_tilde_prefix(word, *tilde);
         }
         for (size_t n = 0; n < word.parts.size(); ++n) {
             const auto& part = word.parts[n];
@@ -2433,7 +2435,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             std::string expanded;
             (void)expand_value_part(part, source, false, expanded);
             for (const char ch : expanded) {
-                if (quoted &&
+                if (quoted && !config::is_zsh_mode() &&
                     std::string_view("\\.^$|()[]{}*+?").find(ch) != std::string_view::npos) {
                     expression += '\\';
                 }
@@ -2474,7 +2476,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                     config::extglob_enabled = saved;
                 }
             } extglob_guard{config::extglob_enabled};
-            config::extglob_enabled = true;
+            config::extglob_enabled = !config::is_zsh_mode();
             const auto pattern = expand_match_word(words[right_word], source, true, true);
             trace_with(pattern);
             const bool nocasematch =
@@ -4839,9 +4841,16 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const bool check_null = array.operation.front() == ':';
     const char symbol = array.operation[check_null ? 1 : 0];
     const auto operand = operand_span(part, source, array.operation.size() - (check_null ? 2 : 1));
-    const bool null = quoted && array.star ? join_array(values, array, quoted).empty()
-                                           : values.size() == 1 && values.front().empty();
-    const bool present = !values.empty() && !(check_null && null);
+    const bool positional = array.name == "@" || array.name == "*";
+    const bool zsh_array = config::is_zsh_mode() &&
+                           (positional || variable_manager.is_indexed_array(array.name) ||
+                            variable_manager.is_associative_array(array.name));
+    const bool null = zsh_array ? values.empty()
+                                : quoted && array.star ? join_array(values, array, quoted).empty()
+                                                       : values.size() == 1 && values.front().empty();
+    const bool is_set = positional || zsh_array || variable_manager.variable_is_set(array.name);
+    const bool present = zsh_array ? is_set && !(check_null && null)
+                                   : !values.empty() && !(check_null && null);
     if (symbol == '+') {
         if (present) {
             return operand;
@@ -4856,7 +4865,6 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     if (symbol == '-') {
         return operand;
     }
-    const bool positional = array.name == "@" || array.name == "*";
     std::string name = positional ? array.name : array.name + (array.star ? "[*]" : "[@]");
     if (symbol == '=') {
         if (parameter != nullptr) {

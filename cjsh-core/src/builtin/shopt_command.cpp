@@ -190,6 +190,7 @@ constexpr ZshOption zsh_options[] = {
     {"errexit", ShellOption::Errexit, 'e'},
     {"exec", ShellOption::Noexec, 'n', true, true},
     {"extendedglob", ShellOption::Extglob},
+    {"functionargzero", ShellOption::FunctionArgZero, 0, true},
     {"glob", ShellOption::Noglob, 'F', true, true},
     {"globdots", ShellOption::Dotglob, '4'},
     {"globsubst", ShellOption::GlobSubst},

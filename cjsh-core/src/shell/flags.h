@@ -66,6 +66,18 @@ struct GetoptsPosition {
 };
 GetoptsPosition& dash_getopts();
 
+// A function or a sourced file can change $0 without replacing the other parameters.
+class ScopedParameterZero {
+   public:
+    ScopedParameterZero(const std::string& name, bool replace);
+    ScopedParameterZero(const ScopedParameterZero&) = delete;
+    ScopedParameterZero& operator=(const ScopedParameterZero&) = delete;
+    ~ScopedParameterZero();
+
+   private:
+    std::optional<std::string> saved_;
+};
+
 class ScopedPositionalParameters {
    public:
     explicit ScopedPositionalParameters(std::vector<std::string> params);

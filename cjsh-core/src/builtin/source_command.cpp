@@ -125,6 +125,8 @@ int source_command(const std::vector<std::string>& args) {
         return 1;
     }
 
+    const flags::ScopedParameterZero parameter_zero(
+        filename, config::is_zsh_mode() && shell->get_shell_option(ShellOption::FunctionArgZero));
     int status = 0;
     if (args.size() == file_index + 1) {
         status = shell->execute_script_file(target_path);

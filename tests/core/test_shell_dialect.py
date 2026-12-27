@@ -82,6 +82,10 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None, arguments
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ('function g { echo "g:$0"; }; function f { echo "f:$0"; g; echo "end:$0"; }; orig=$0; f; test "$orig" = "$0" && echo restored',
+     'f:f\ng:g\nend:f\nrestored\n'),
+    ('function main { echo "main:$0"; }; function source { echo "source:$0"; }; main; source',
+     'main:main\nsource:source\n'),
     ('x=1; echo $((2**-1 * 5)) $(((-2)**-3)); ((x=2**-2)); echo "$?:$x"', '2.5 -0.125\n0:0.25\n'),
     ('printf \'%s\\n\' \'a\\,b,\' | { read -d , word; printf \'<%s>\' "$word"; }', '<ab>'),
     ('printf \'%s\\n\' \'a\\\' \'b,\' | { read -d , a b; printf \'<%s|%s>\' "$a" "$b"; }', '<a\nb|>'),
@@ -220,6 +224,9 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('echo \'echo "from:$0"\' >child; g() { echo "$0"; }; function f { g; . ./child; echo "$0"; }; f',
+         'f\nfrom:f\nf\n'),
+        ('orig=$0; f() { test "$0" = "$orig" && echo same; }; f', 'same\n'),
         ('set -- old one; set -; echo "$#:$*"; set + - -v x y; echo "$#:$*"', '2:old one\n4:- -v x y\n'),
         ('set -o pipe_fail; false | true; echo "$?"; set +o pipefail; false | true; echo "$?"', '1\n0\n'),
         ('command set -o errtrace 2>/dev/null; echo status=$?; set -o functrace; echo status=$?',
@@ -457,6 +464,13 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('g() { echo "g:$0"; }; f() { echo "f:$0"; g; echo "end:$0"; }; f', 'f:f\ng:g\nend:f\n'),
+        ('echo \'echo "file:$0"\' >nested/data; PATH=./nested:$PATH; . data; source data',
+         'file:data\nfile:data\n'),
+        ('echo \'echo "from:$0"\' >child; f() { source child arg; . ./child; echo "$0"; }; f',
+         'from:child\nfrom:./child\nf\n'),
+        ('g() { echo "g:$0"; }; f() { unsetopt FUNCTION_ARG_ZERO; echo "f:$0"; g; . ./child; }; echo \'echo "$0"\' >child; f; setopt functionargzero; g',
+         'f:f\ng:f\nf\ng:g\n'),
         ('set -B; [[ ! -o beep ]] && echo beep; set +B; [[ -o beep ]] && echo beep', 'beep\nbeep\n'),
         ('set -E; [[ -o pushd_silent ]] && echo silent; set +E; [[ ! -o pushdsilent ]] && echo loud',
          'silent\nloud\n'),

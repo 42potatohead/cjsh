@@ -485,6 +485,10 @@ int ShellScriptInterpreter::execute_function_call(
 
     int exit_code;
     {
+        const flags::ScopedParameterZero parameter_zero(
+            function->first,
+            (config::is_ksh_mode() && !shared) ||
+                (config::is_zsh_mode() && shell->get_shell_option(ShellOption::FunctionArgZero)));
         flags::ScopedPositionalParameters positional_params(std::move(parameters));
         const auto& definition = *function_definition;
         const auto& tree = *definition.tree_list;

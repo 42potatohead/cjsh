@@ -151,6 +151,7 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::ShWordSplit, 0, "shwordsplit", true, false, true},
          {ShellOption::GlobSubst, 0, "globsubst", true, false, true},
          {ShellOption::KshArrays, 0, "ksharrays", true, false, true},
+         {ShellOption::FunctionArgZero, 0, "functionargzero", true, false, true},
          {ShellOption::Rcs, 0, "rcs", true, false, true},
          {ShellOption::Beep, 0, "beep", true, false, true},
          {ShellOption::AutoList, 0, "autolist", true, false, true},
@@ -1166,6 +1167,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
                 return config::is_ksh_mode() || config::is_zsh_mode();
             case ShellOption::Rcs:
                 return config::is_zsh_mode() && !config::no_config;
+            case ShellOption::FunctionArgZero:
             case ShellOption::BgNice:
             case ShellOption::AutoList:
             case ShellOption::Beep:

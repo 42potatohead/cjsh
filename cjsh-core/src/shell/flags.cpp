@@ -653,6 +653,18 @@ void set_positional_parameters(const std::vector<std::string>& params) {
     positional_assigned = true;
 }
 
+ScopedParameterZero::ScopedParameterZero(const std::string& name, bool replace) {
+    if (replace) {
+        saved_ = std::exchange(cjsh_env::env_vars()["0"], name);
+    }
+}
+
+ScopedParameterZero::~ScopedParameterZero() {
+    if (saved_) {
+        cjsh_env::env_vars()["0"] = std::move(*saved_);
+    }
+}
+
 ScopedPositionalParameters::ScopedPositionalParameters(std::vector<std::string> params)
     : saved_(std::move(params)),
       saved_offset_(positional_offset),

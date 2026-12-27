@@ -118,6 +118,7 @@ enum class ShellOption : std::uint8_t {
     ShWordSplit,
     GlobSubst,
     KshArrays,
+    FunctionArgZero,
     Rcs,
     Beep,
     AutoList,

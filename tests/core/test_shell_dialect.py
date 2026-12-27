@@ -296,6 +296,8 @@ SCRIPT_CASES = {
          "typeset -a a=(1 2 3 '[i]=1' 2 3)\n0 1 2 3 4 5:[i]=1:3\n"),
         ('a=(old); a+=([5]=x); typeset -p a; echo "${!a[@]}:${a[1]}:${a[5]}"',
          "typeset -a a=(old '[5]=x')\n0 1:[5]=x:\n"),
+        ('a+=([foo]=z); typeset -p a; echo "${!a[@]}:${a[0]}"',
+         "typeset -a a=(z)\n0:z\n"),
         ('typeset empty; typeset -p empty; typeset x=foo; '
          'typeset -x exported="two words"; typeset -i n=1+2; '
          'typeset -a a=(one "two words"); typeset -p x exported n a',
@@ -319,6 +321,10 @@ SCRIPT_CASES = {
          "typeset -l -i n=3\ntypeset -l -E f=1.234567891\ntypeset -n ref=n\n"
          "3:1.234567891:3\ninteger is a shell builtin\nfloat is a shell builtin\n"
          "nameref is a shell builtin\n"),
+        ('a=(one two); nameref r="a[1]"; echo "${!r}:$r"; r=changed; '
+         'echo "${a[1]}"; typeset -p r',
+         "a[1]:two\nchanged\ntypeset -n r='a[1]'\n"),
+        ("pat='[^]]'; s='ab^cd^'; echo ${s//$pat/z}", "zzzzzz\n"),
         ('typeset -E3 sci=1234; echo "$sci"; typeset -p sci',
          "1.23e+03\ntypeset -E 3 sci=1.23e+03\n"),
         ('x=foo; typeset -u x; typeset -p x; a=1+2; typeset -i a; typeset -p a; '

@@ -906,7 +906,8 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     const std::string match_value = nocasematch ? string_utils::to_lower_copy(value) : value;
     const std::string match_pattern = nocasematch ? string_utils::to_lower_copy(pattern) : pattern;
     const bool literal_pattern = is_literal_pattern(match_pattern);
-    if (!literal_pattern && !::PatternMatcher::can_match_substitution(match_pattern)) {
+    if (!literal_pattern && !::PatternMatcher::can_match_substitution(match_pattern) &&
+        !config::is_ksh_mode()) {
         return value;
     }
 

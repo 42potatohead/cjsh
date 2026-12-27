@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cwchar>
 #include <locale>
 #include <sstream>
 #include <string>
@@ -670,6 +671,9 @@ long long ArithmeticEvaluator::integer(double value) {
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::combine(Op op, const Value& a, const Value& b) {
     if (!a.real && !b.real) {
+        if (floating_ && op == Op::Pow && b.number < 0) {
+            return {0, {}, std::pow(static_cast<double>(a.number), static_cast<double>(b.number))};
+        }
         return {apply(op, a.number, b.number), {}};
     }
     if (skip_ > 0) {
@@ -951,6 +955,38 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
     }
     if (is_ascii_digit(c)) {
         return {number_literal(), {}};
+    }
+    if (floating_ && !floating_->zsh &&
+        (c == '\'' || (c == 'L' && text_.substr(pos_, 2) == "L'"))) {
+        pos_ += c == 'L' ? 2 : 1;
+        const auto start = pos_;
+        while (pos_ < text_.size() && text_[pos_] != '\'') {
+            if (text_[pos_] == '\\' && pos_ + 1 < text_.size()) {
+                ++pos_;
+            }
+            ++pos_;
+        }
+        if (pos_ == text_.size()) {
+            fail("unterminated character constant");
+        }
+        const auto literal = text_.substr(start, pos_ - start);
+        ++pos_;
+        if (literal.empty()) {
+            return {'\'', {}};
+        }
+        const auto decoded = decode_ansi_c_escapes(literal, false);
+        if (decoded.empty()) {
+            return {};
+        }
+        if (decoded.size() == 1 || (literal.size() == 2 && literal.front() == '\\')) {
+            return {static_cast<unsigned char>(decoded.back()), {}};
+        }
+        std::mbstate_t state{};
+        wchar_t codepoint = 0;
+        if (std::mbrtowc(&codepoint, decoded.data(), decoded.size(), &state) != decoded.size()) {
+            fail("invalid character constant");
+        }
+        return {codepoint, {}};
     }
     if (!is_valid_identifier_start(c)) {
         fail("syntax error: operand expected");

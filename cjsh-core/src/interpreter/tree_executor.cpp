@@ -3264,7 +3264,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     throw;
                 }
                 print_error({ErrorType::RUNTIME_ERROR, "((", error.what(), {}});
-                return 1;
+                return config::is_zsh_mode() ? 2 : 1;
             }
             return value == 0 ? 1 : 0;
         }
@@ -5821,7 +5821,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
 bool ShellScriptInterpreter::expand_arithmetic_text(const std::vector<syntax::WordPart>& parts,
                                                     std::string_view source, size_t begin,
                                                     size_t end, std::string& out) {
-    const bool native = !config::is_bash_mode() && !config::is_posix_mode();
+    const bool native = config::shell_dialect() == config::ShellDialect::Cjsh;
     const auto keep_quotes = [&] {
         return !native ||
                std::count(out.begin(), out.end(), '[') > std::count(out.begin(), out.end(), ']');
@@ -5835,6 +5835,11 @@ bool ShellScriptInterpreter::expand_arithmetic_text(const std::vector<syntax::Wo
             out +=
                 source.substr(part.span.begin + mark, part.span.end - part.span.begin - 2 * mark);
         } else if (part.kind == syntax::WordPartKind::DollarSingleQuoted) {
+            if (config::is_ksh_mode()) {
+                out += source.substr(part.span.begin, part.span.end - part.span.begin);
+                begin = part.span.end;
+                continue;
+            }
             const std::string_view mark = keep_quotes() ? "'" : "";
             out += mark;
             if (!expand_value_part(part, source, false, out)) {
@@ -8161,9 +8166,8 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         fields.quoted(joined(values));
                         break;
                     }
-                    if (config::is_zsh_mode() && quoted && !array->star &&
-                        array->name != "@" && values.empty() &&
-                        !variable_manager.is_indexed_array(array->name) &&
+                    if (config::is_zsh_mode() && quoted && !array->star && array->name != "@" &&
+                        values.empty() && !variable_manager.is_indexed_array(array->name) &&
                         !variable_manager.is_associative_array(array->name) &&
                         !variable_manager.variable_is_set(array->name)) {
                         fields.quoted("");

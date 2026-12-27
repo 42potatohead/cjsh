@@ -82,6 +82,7 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ('x=1; echo $((2**-1 * 5)) $(((-2)**-3)); ((x=2**-2)); echo "$?:$x"', '2.5 -0.125\n0:0.25\n'),
     ('printf \'%s\\n\' \'a\\,b,\' | { read -d , word; printf \'<%s>\' "$word"; }', '<ab>'),
     ('printf \'%s\\n\' \'a\\\' \'b,\' | { read -d , a b; printf \'<%s|%s>\' "$a" "$b"; }', '<a\nb|>'),
     ('printf \'%s\\n\' \'hello\\ world  test\' | { IFS=\'\\ \' read a b; printf \'<%s|%s>\' "$a" "$b"; }',
@@ -218,6 +219,11 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ("echo $(( '\\x41' )) $(( '\\101' )) $(( '\\0' )) $(( '\\377' ))", '65 65 0 255\n'),
+        ("echo $(( '\\t' )) $(( '\\q' )) $(( '' ))", '9 113 39\n'),
+        ("echo $(( 'A'+1 )) $(('1' + 2)) $(( '\\n' + 1 )) $(( ' ' )) $((L'Z'))", '66 51 11 32 90\n'),
+        ('(( x=\'A\' )); echo "$?:$x"; let "y=\'B\'"; echo "$?:$y"', '0:65\n0:66\n'),
+        ('echo $(( 0**-1 )) $(( 2**-2 * 16 ))', 'inf 4\n'),
         ('printf -v v \'a\\0b\'; printf \'<%s:%s>\' "${#v}" "$v"', '<1:a>'),
         ('printf \'  foo\\nbar\\n\' | { read -rd \'\' v; printf \'%s:<%s>\' "$?" "$v"; }', '1:<foo\nbar\n>'),
         ('printf \'foo\\nbar,\' | { read -d , a b; printf \'<%s|%s>\' "$a" "$b"; }', '<foo\nbar|>'),
@@ -406,6 +412,10 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('echo $((0**-1)) $((2**-2 * 16))', 'Inf 4.\n'),
+        ('(( 1/0 )) 2>/dev/null; echo D:$?; (( 1+ )) 2>/dev/null; echo A:$?; (( 1=1 )) 2>/dev/null; echo B:$?',
+         'D:2\nA:2\nB:2\n'),
+        ('(( x=\'A\' )) 2>/dev/null; echo "$?:$x"', '2:\n'),
         ('x=$\'a\\0b\'; printf \'%s|%b|%q|%c\' "$x" "$x" "$x" "$x"', "a\x00b|a\x00b|a$'\\0'b|a"),
         ("printf $'x\\0z: %s \\0 %s\\n' a b c d", 'x\x00z: a \x00 b\nx\x00z: c \x00 d\n'),
         ("printf '%s:' $'\\0$'; print -r -- $'\\0.$'", '\x00$:\x00.$\n'),
@@ -693,6 +703,12 @@ def main():
            "st:1\nst:1\n", flags=("--dialect=zsh",))
     native("Zsh command lookup runs in the parent", "command -v no-such-*; echo bad",
            "", 1, flags=("--dialect=zsh",))
+    native("Zsh rejects character constants in arithmetic", "echo $(( '1'+2 )); echo bad",
+           "", 1, flags=("--dialect=zsh",))
+    native("ksh93 rejects a multi-character constant", "echo $(( 'ab' )); echo bad",
+           "", 1, flags=("--dialect=ksh93",))
+    native("ksh93 rejects a dollar quote in arithmetic", "echo $(( $'1'+2 )); echo bad",
+           "", 1, flags=("--dialect=ksh93",))
     for operand in ("-n -1", "-t -0.5", "bad-name", "-A bad-name"):
         native("Zsh read rejects " + operand, "read " + operand + " </dev/null\necho bad",
                "", 1, flags=("--dialect=zsh",))

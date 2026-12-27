@@ -862,12 +862,15 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const bool has_globignore = !globignore.empty();
     const bool globasciiranges_enabled =
         shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);
+    const bool globskipdots_enabled =
+        !config::is_dash_mode() &&
+        (has_globignore || !non_posix || shell == nullptr ||
+         shell->get_shell_option(ShellOption::Globskipdots));
     const GlobOptions glob_opts{
         qualifies('D') ||
             (non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Dotglob)),
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Nocaseglob),
-        has_globignore || !non_posix || shell == nullptr ||
-            shell->get_shell_option(ShellOption::Globskipdots),
+        globskipdots_enabled,
         globasciiranges_enabled};
 
     auto finish_no_match = [&]() -> std::vector<std::string> {

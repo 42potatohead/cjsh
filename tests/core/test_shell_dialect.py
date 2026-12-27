@@ -517,6 +517,9 @@ def main():
                 check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     dash = ("--dialect", "dash")
+    native("dash wildcard patterns include dot and dot-dot", "echo hi .*", "hi . ..\n", flags=dash)
+    native("POSIX wildcard patterns keep dot and dot-dot hidden", "echo hi .*", "hi .*\n",
+           flags=("--posix",))
     native("dash leaves unset underscore unset", 'echo "${_-unset}"', "unset\n", flags=dash)
     native("dash preserves inherited underscore", 'env _=inherited "$0" --no-config --dialect dash -c \'echo "[$_]"\'',
            "[inherited]\n", flags=dash)

@@ -507,8 +507,19 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     } else if (is_indexed) {
         attrs.push_back('a');
     }
-    if (ksh && (var_attrs & VariableManager::AttrLowercase) != 0) {
-        attrs.push_back('l');
+    const auto append_case_attributes = [&] {
+        if ((var_attrs & VariableManager::AttrLowercase) != 0) {
+            attrs.push_back('l');
+        }
+        if ((var_attrs & VariableManager::AttrCapitalize) != 0) {
+            attrs.push_back('c');
+        }
+        if ((var_attrs & VariableManager::AttrUppercase) != 0) {
+            attrs.push_back('u');
+        }
+    };
+    if (ksh) {
+        append_case_attributes();
     }
     if ((var_attrs & VariableManager::AttrFloat) != 0) {
         attrs.push_back('F');
@@ -528,14 +539,8 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     if (!ksh && !zsh && exported) {
         attrs.push_back('x');
     }
-    if (!ksh && (var_attrs & VariableManager::AttrLowercase) != 0) {
-        attrs.push_back('l');
-    }
-    if ((var_attrs & VariableManager::AttrCapitalize) != 0) {
-        attrs.push_back('c');
-    }
-    if ((var_attrs & VariableManager::AttrUppercase) != 0) {
-        attrs.push_back('u');
+    if (!ksh) {
+        append_case_attributes();
     }
     if (zsh && (var_attrs & VariableManager::AttrUnique) != 0) {
         attrs.push_back('U');
@@ -821,6 +826,28 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                       : variable_manager.is_indexed_array(base_name) ||
                                             variable_manager.is_associative_array(base_name);
         };
+        const bool sets_numeric = opts.integer_action == AttributeAction::Set ||
+                                      opts.float_action == AttributeAction::Set ||
+                                      opts.exponent_action == AttributeAction::Set;
+            const bool sets_case = opts.lowercase_action == AttributeAction::Set ||
+                                   opts.uppercase_action == AttributeAction::Set ||
+                                   opts.capitalize_action == AttributeAction::Set;
+        if (config::is_ksh_mode()) {
+            if (sets_numeric && !sets_case) {
+                for (const auto attribute : {VariableManager::AttrLowercase,
+                                             VariableManager::AttrUppercase,
+                                             VariableManager::AttrCapitalize}) {
+                    variable_manager.set_variable_attribute(base_name, attribute, false,
+                                                            local_scope, force_global_scope);
+                }
+            } else if (sets_case && !sets_numeric) {
+                for (const auto attribute : {VariableManager::AttrInteger, VariableManager::AttrFloat,
+                                             VariableManager::AttrExponent}) {
+                    variable_manager.set_variable_attribute(base_name, attribute, false,
+                                                            local_scope, force_global_scope);
+                }
+            }
+        }
         if ((opts.array_action == AttributeAction::Clear ||
              opts.associative_action == AttributeAction::Clear) &&
             is_array()) {
@@ -887,8 +914,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
             if (!operand.has_assignment) {
+                const bool ksh_transform = config::is_ksh_mode() && (sets_numeric || sets_case);
                 if ((opts.float_action == AttributeAction::Set ||
-                     opts.exponent_action == AttributeAction::Set) &&
+                     opts.exponent_action == AttributeAction::Set || ksh_transform) &&
                     !is_array() &&
                     (config::is_zsh_mode() || variable_manager.variable_is_set(base_name))) {
                     assignment_ok = assign_value_for_scope(

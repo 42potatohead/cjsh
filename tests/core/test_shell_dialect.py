@@ -308,6 +308,9 @@ SCRIPT_CASES = {
          "nameref is a shell builtin\n"),
         ('typeset -E3 sci=1234; echo "$sci"; typeset -p sci',
          "1.23e+03\ntypeset -E 3 sci=1.23e+03\n"),
+        ('x=foo; typeset -u x; typeset -p x; a=1+2; typeset -i a; typeset -p a; '
+         'typeset -u -i both=1+2; typeset -p both; echo "$x:$a:$both"',
+         "typeset -u x=FOO\ntypeset -i a=3\ntypeset -u -i both=3\nFOO:3:3\n"),
         ("alias say='print hi'; whence -v if say; whence say", "if is a keyword\nsay is an alias for 'print hi'\n'print hi'\n"),
         ('PATH=/bin; whence -v sh :; whence -vp sh', "sh is a tracked alias for /bin/sh\n: is a special shell builtin\n/bin/sh\n"),
         (r'print "line\cend" next; print stuff', "line stuff\n"),

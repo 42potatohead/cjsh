@@ -465,6 +465,8 @@ def main():
     native("Zsh unique array attribute normalizes existing values",
            'a=(x y x); typeset -U a; print -l -- $a; a[4]=x; print -l -- $a',
            "x\ny\nx\ny\n", flags=zsh)
+    native("Zsh scalar append adds an array element", 'a=(x y); a+=z; print -l -- ${a[@]}',
+           "x\ny\nz\n", flags=zsh)
     native("Zsh array order flags", 'a=(z a b); print -l -- ${(o)a}; print -l -- ${(O)a}',
            "a\nb\nz\nz\nb\na\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):

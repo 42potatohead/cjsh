@@ -931,6 +931,9 @@ void VariableManager::set_pipeline_status_array(const std::vector<int>& statuses
 
 bool VariableManager::assign_variable(const std::string& target, const std::string& value,
                                       bool append) {
+    if (config::is_zsh_mode() && append && is_indexed_array(target)) {
+        return assign_array_literal(target, {{value, std::nullopt, false}}, true);
+    }
     if (is_valid_identifier(target)) {
         if (!has_any_nameref()) {
             const size_t frame = local_variable_stack.empty() ? 0 : find_local_frame(target);

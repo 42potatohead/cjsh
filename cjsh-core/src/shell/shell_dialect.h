@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_SHELL_SHELL_DIALECT_H
 #define CJSH_CORE_SRC_SHELL_SHELL_DIALECT_H
 
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -44,11 +45,20 @@ enum class ShellDialect : std::uint8_t {
     Zsh
 };
 
-ShellDialect shell_dialect();
+namespace detail {
+extern std::atomic<ShellDialect> current_dialect;
+}  // namespace detail
+
+inline ShellDialect shell_dialect() {
+    return detail::current_dialect.load(std::memory_order_relaxed);
+}
+
 void set_shell_dialect(ShellDialect dialect);
 void set_posix_mode(bool enabled);
 std::optional<ShellDialect> parse_shell_dialect(std::string_view name);
 const char* shell_dialect_name();
+int syntax_error_status(bool sourced_file = false);
+
 constexpr bool uses_posix_grammar(ShellDialect dialect) {
     return dialect == ShellDialect::Posix || dialect == ShellDialect::Dash;
 }
@@ -63,13 +73,31 @@ constexpr bool rejects_local_option(ShellDialect dialect, std::string_view opera
     return uses_posix_grammar(dialect) && !operand.empty() &&
            (operand.front() == '-' || operand.front() == '+');
 }
-bool is_posix_mode();
-bool is_dash_mode();
-bool is_ksh_mode();
-bool is_zsh_mode();
-int syntax_error_status(bool sourced_file = false);
-bool is_bash_mode();
-bool uses_bash_variables();
+inline bool is_posix_mode() {
+    return uses_posix_grammar(shell_dialect());
+}
+
+inline bool is_dash_mode() {
+    return shell_dialect() == ShellDialect::Dash;
+}
+
+inline bool is_ksh_mode() {
+    return shell_dialect() == ShellDialect::Ksh93;
+}
+
+inline bool is_zsh_mode() {
+    return shell_dialect() == ShellDialect::Zsh;
+}
+
+inline bool is_bash_mode() {
+    return shell_dialect() == ShellDialect::Bash;
+}
+
+inline bool uses_bash_variables() {
+    const auto dialect = shell_dialect();
+    return dialect == ShellDialect::Cjsh || dialect == ShellDialect::Bash;
+}
+
 inline bool is_zsh_dimension(std::string_view name) {
     return (name == "LINES" || name == "COLUMNS") && is_zsh_mode();
 }

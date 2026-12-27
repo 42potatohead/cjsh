@@ -85,7 +85,9 @@ class TerminalContractTests(unittest.TestCase):
             with self.subTest(palette=palette):
                 session = self.start("styles", palette)
                 self.assertEqual(session.wait_for_exit(), 0)
-                output = bytes(session.output).split(b"STYLES:", 1)[1]
+                startup, output = bytes(session.output).split(b"STYLES:", 1)
+                if sys.platform == "darwin":
+                    self.assertEqual(b"\x1b]4;" in startup, palette in ("8color", "16color"))
                 self.assertEqual(
                     output.splitlines(),
                     [
@@ -102,8 +104,8 @@ class TerminalContractTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "only macOS asks the terminal for its palette")
     def test_colors_match_the_palette_of_the_terminal(self):
-        def rgb_line(colors: list[bytes]) -> tuple[int, bytes]:
-            session = self.open_session("styles", "16color")
+        def rgb_line(colors: list[bytes], palette: str = "16color") -> tuple[int, bytes]:
+            session = self.open_session("styles", palette)
             for index, color in enumerate(colors):
                 query = b"\x1b]4;%d;?\x1b\\" % index
                 # The sleeps of session.pump use most of the 40 ms that a reply can take.
@@ -118,6 +120,8 @@ class TerminalContractTests(unittest.TestCase):
                     session.write(b"\x1b]4;%d;rgb:%s\x1b\\" % (index, color))
             self.assertEqual(session.wait_for_exit(), 0)
             output = bytes(session.output)
+            if palette == "deferred":
+                self.assertNotIn(b"\x1b]4;", output.split(b"COLOR_OFF", 1)[0])
             return output.count(b";?\x1b\\"), output.split(b"STYLES:", 1)[1].splitlines()[4]
 
         for bad in (b"12/34", b"12/34/56/78", b"1/2/34567", b"12/34/"):
@@ -125,7 +129,10 @@ class TerminalContractTests(unittest.TestCase):
                 self.assertEqual(rgb_line([bad]), (1, b"\x1b[34m\x1b[43mrgb"))
         # A slow machine can need more than one attempt to send each reply in time.
         colors = [b"00/00/00", b"12/34/56", b"6500/4300/2100", *[b"00/00/00"] * 13]
-        self.assertIn((16, b"\x1b[31m\x1b[42mrgb"), (rgb_line(colors) for _ in range(20)))
+        for palette in ("16color", "deferred"):
+            with self.subTest(palette=palette):
+                self.assertIn((16, b"\x1b[31m\x1b[42mrgb"),
+                              (rgb_line(colors, palette) for _ in range(20)))
 
     def test_initial_dimensions_from_environment(self):
         for columns, lines, size in (("92", "37", "92 x 37"), ("92px", "37x", "80 x 25")):

@@ -74,10 +74,23 @@ static bool matches_osc(const char* response, void* arg) {
 }
 
 static int write_terminal_styles(const char* palette) {
-    if (setenv("COLORTERM", palette, 1) != 0 || unsetenv("NO_COLOR") != 0) {
+    const bool deferred = strcmp(palette, "deferred") == 0;
+    if (setenv("COLORTERM", palette, 1) != 0 ||
+        (deferred ? setenv("NO_COLOR", "1", 1) : unsetenv("NO_COLOR")) != 0) {
         return 2;
     }
     ic_term_init();
+    if (deferred) {
+        ic_term_color_rgb(true, 0x123456);
+        ic_term_writeln("COLOR_OFF");
+        ic_term_flush();
+        tty_t* tty = ic_get_env()->tty;
+        if (!tty_start_raw(tty) || ic_enable_color(true) || !tty_is_raw_enabled(tty) ||
+            !ic_enable_color(false) || ic_enable_color(true)) {
+            return 1;
+        }
+        tty_end_raw(tty);
+    }
     ic_term_writef("STYLES:%d\n", ic_term_get_color_bits());
     ic_term_style("bold");
     ic_term_writeln("style");

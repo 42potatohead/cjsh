@@ -3605,6 +3605,7 @@ struct ShellScriptInterpreter::ArrayFields {
     std::optional<std::string_view> join = std::nullopt;
     bool unique = false;
     char case_transform = '\0';
+    std::string_view split_separator;
 };
 
 namespace {
@@ -3616,7 +3617,7 @@ std::string_view zsh_array_flag(std::string_view& expr) {
         return {};
     }
     size_t end = 2;
-    if (expr[1] == 'j') {
+    if (expr[1] == 'j' || expr[1] == 's') {
         const auto close = expr.find(expr[2], 3);
         if (close == std::string_view::npos || close + 1 == expr.size()) {
             return {};
@@ -3881,6 +3882,24 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
 }
 
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values) {
+    if (!array.split_separator.empty()) {
+        std::vector<std::string> split;
+        for (const auto& value : values) {
+            size_t begin = 0;
+            while (begin <= value.size()) {
+                const size_t end = value.find(array.split_separator, begin);
+                const size_t length = end == std::string::npos ? value.size() - begin : end - begin;
+                if (length != 0) {
+                    split.emplace_back(value.substr(begin, length));
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                begin = end + array.split_separator.size();
+            }
+        }
+        values = std::move(split);
+    }
     for (auto& value : values) {
         if (array.case_transform == 'U') {
             value = string_utils::to_upper_copy(std::move(value));
@@ -4766,6 +4785,9 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
                 ArrayFields array{name, keys, star, all ? modifier : operation, false};
                 if (!flag.empty() && flag.front() == 'j') {
                     array.join = flag.substr(2, flag.size() - 3);
+                }
+                if (!flag.empty() && flag.front() == 's') {
+                    array.split_separator = flag.substr(2, flag.size() - 3);
                 }
                 array.unique = flag == "u";
                 array.case_transform = flag.size() == 1 ? flag.front() : '\0';

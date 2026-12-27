@@ -444,6 +444,8 @@ def main():
     native("Zsh KSH_ARRAYS scalar length",
            'a=(hello world); setopt ksharrays; echo "${#a}:${#a[0]}:${#a[@]}"',
            "5:5:2\n", flags=zsh)
+    native("Zsh split parameter flag", 'value="a::b:"; print -l -- ${(s.:.)value}',
+           "a\nb\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

@@ -243,6 +243,9 @@ class ShellScriptInterpreter {
     }
 
     VariableManager& get_variable_manager();
+    void set_ksh_match(std::vector<std::string> matches) {
+        ksh_match_ = std::move(matches);
+    }
 
    private:
     class LoopScope {
@@ -501,6 +504,7 @@ class ShellScriptInterpreter {
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;
     int arithmetic_recursion_depth_ = 0;
+    std::vector<std::string> ksh_match_;
     std::optional<int> pending_assignment_exit_status;
     ControlFlowState control_flow;
     PatternMatcher pattern_matcher;

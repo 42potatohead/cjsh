@@ -1207,6 +1207,20 @@ def main():
            "[[ ';' =~ ; ]]; echo semi=$?; [[ '&' =~ & ]]; echo amp=$?; "
            "[[ '<>' =~ <> ]]; echo angle=$?",
            "semi=0\namp=0\nangle=0\n", flags=ksh)
+    ksh_match_script = (
+        'x=abc; [[ $x =~ (a)(b) ]]; printf "whole=<%s> zero=<%s> one=<%s> two=<%s> all=<%s> len=%s bash=%s\\n" '
+        '"${.sh.match}" "${.sh.match[0]}" "${.sh.match[1]}" "${.sh.match[-1]}" '
+        '"${.sh.match[*]}" "${#.sh.match[@]}" "${BASH_REMATCH-unset}"; '
+        'printf "separate=<%s>\\n" "${.sh.match[@]}"; '
+        '[[ $x =~ z ]]; echo "after=<${.sh.match[0]}>"')
+    ksh_match_output = (
+        "whole=<ab> zero=<ab> one=<a> two=<b> all=<ab a b> len=3 bash=unset\n"
+        "separate=<ab>\nseparate=<a>\nseparate=<b>\n"
+        "after=<ab>\n")
+    native("Ksh regex captures live in .sh.match", ksh_match_script, ksh_match_output, flags=ksh)
+    if reference:
+        result = run(reference, [], ksh_match_script)
+        check("Ksh reference regex captures", result[:2], (0, ksh_match_output))
     native("Ksh global empty pattern matches every boundary",
            'x=-foo-; foo=; bar=; echo "${x//$foo$bar/bar}"; '
            'echo "${x/$foo$bar/bar}"; x=; echo "${x//$foo$bar/bar}"',

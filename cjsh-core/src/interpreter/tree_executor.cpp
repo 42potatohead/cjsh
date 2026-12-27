@@ -6470,6 +6470,42 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         return std::nullopt;
     }
     const bool xtrace_enabled = shell && shell->get_shell_option(ShellOption::Xtrace);
+    const auto reject_zsh_spaced_array_subscript = [](std::string_view target) {
+        if (!config::is_zsh_mode()) {
+            return;
+        }
+        const size_t open = target.find('[');
+        if (open == std::string_view::npos) {
+            return;
+        }
+        char quote = '\0';
+        bool escaped = false;
+        for (size_t i = open + 1; i < target.size(); ++i) {
+            const char ch = target[i];
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (ch == '\\' && quote != '\'') {
+                escaped = true;
+                continue;
+            }
+            if (quote != '\0') {
+                if (ch == quote) {
+                    quote = '\0';
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"') {
+                quote = ch;
+            } else if (ch == ']') {
+                return;
+            } else if (std::isspace(static_cast<unsigned char>(ch)) != 0) {
+                throw InterpreterError("bad pattern: " + std::string(target.substr(0, i)),
+                                       InterpreterError::Kind::GlobNoMatch);
+            }
+        }
+    };
     for (const auto& word : command.assignments) {
         const auto& parts = word.parts;
         if (!config::is_posix_mode() && parts.size() == 2 &&
@@ -6480,6 +6516,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             if (target.empty() || target.back() != '=') {
                 return std::nullopt;
             }
+            reject_zsh_spaced_array_subscript(target.substr(0, target.size() - 1));
             bool append = false;
             const auto name = normalize_assignment_target(
                 std::string(target.substr(0, target.size() - 1)), append);
@@ -6660,6 +6697,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             });
         std::string prefix = syntax::join_word_prefix(word, source, equals_offset + 1);
         std::string target(prefix.substr(0, prefix.size() - 1));
+        reject_zsh_spaced_array_subscript(target);
         bool append = false;
         target = normalize_assignment_target(std::move(target), append);
         const std::string base_name = assignment_target_base_name(target);

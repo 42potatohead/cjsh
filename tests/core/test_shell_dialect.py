@@ -452,6 +452,10 @@ def main():
            '"${y//\\//z}"',
            '/c//c_/c/ c_c c/c_c/ /_/\n'
            'slash / brace } hi slash / brace } hi slash z brace } hi\n', flags=zsh)
+    native("Zsh rejects spaced indexed assignment subscripts",
+           'a[5 + 3]=', '', status=1, flags=zsh)
+    native("Zsh rejects spaced indexed append subscripts",
+           'a[5 + 3]+=', '', status=1, flags=zsh)
     for dialect, flags in (("bash", bash), ("ksh93", ksh)):
         native(dialect + " sparse array joins skip holes",
                'a=(one); a[4]=four; printf "<%s>\\n" "${a[*]}"',

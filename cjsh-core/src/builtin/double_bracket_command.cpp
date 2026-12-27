@@ -35,6 +35,7 @@
 #include "shell_env.h"
 #include "shopt_command.h"
 #include "test_expression_utils.h"
+#include "string_utils.h"
 
 #include <regex.h>
 #include <cstddef>
@@ -66,7 +67,7 @@ bool evaluate_unary_condition(const std::string& op, const std::string& operand)
 int match_regular_expression(const std::string& text, const std::string& expression) {
     const bool nocasematch = shell != nullptr && shell->get_shell_option(ShellOption::Nocasematch);
     auto* interpreter = shell ? shell->get_interpreter() : nullptr;
-    if (interpreter) {
+    if (interpreter && !config::is_zsh_mode()) {
         (void)interpreter->get_variable_manager().unset_variable("BASH_REMATCH");
     }
     struct RegexGuard {
@@ -83,7 +84,7 @@ int match_regular_expression(const std::string& text, const std::string& express
         if (config::is_bash_mode()) {
             print_error({ErrorType::INVALID_ARGUMENT, "[[", "invalid regular expression", {}});
         }
-        return 2;
+        return config::is_zsh_mode() ? 1 : 2;
     }
     regex.compiled = true;
     std::vector<regmatch_t> matches(regex.value.re_nsub + 1);
@@ -97,8 +98,25 @@ int match_regular_expression(const std::string& text, const std::string& express
                                    : text.substr(static_cast<size_t>(match.rm_so),
                                                  static_cast<size_t>(match.rm_eo - match.rm_so)));
         }
-        (void)interpreter->get_variable_manager().set_indexed_array_elements("BASH_REMATCH",
-                                                                             captures, true);
+        auto& variables = interpreter->get_variable_manager();
+        if (config::is_zsh_mode()) {
+            (void)variables.assign_variable("MATCH", captures.front(), false);
+            (void)variables.set_indexed_array_elements(
+                "match", std::vector<std::string>(captures.begin() + 1, captures.end()), true);
+            (void)variables.assign_variable(
+                "MBEGIN",
+                std::to_string(string_utils::character_count(
+                                   text.substr(0, static_cast<size_t>(matches.front().rm_so))) +
+                               1),
+                false);
+            (void)variables.assign_variable(
+                "MEND",
+                std::to_string(string_utils::character_count(
+                    text.substr(0, static_cast<size_t>(matches.front().rm_eo)))),
+                false);
+        } else {
+            (void)variables.set_indexed_array_elements("BASH_REMATCH", captures, true);
+        }
     }
     return matched == 0 ? 0 : 1;
 }

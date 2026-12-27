@@ -411,6 +411,11 @@ def main():
     native("Zsh quotes do not literalize regex patterns",
            '[[ "a b" =~ "^(a b)$" ]] && echo yes; pat="^(a b)$"; '
            '[[ "a b" =~ "$pat" ]] && echo yes', "yes\nyes\n", flags=zsh)
+    native("Zsh regex match variables",
+           '[[ foo123 =~ ([a-z]+)([0-9]+) ]]; [[ failed =~ ([a-z]+)([0-9]+) ]]; '
+           'echo "$MATCH:${match[1]}:${match[2]}:$MBEGIN:$MEND"',
+           "foo123:foo:123:1:6\n", flags=zsh)
+    native("Zsh invalid regex status", '[[ foo =~ * ]]; echo "status=$?"', "status=1\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

@@ -611,6 +611,28 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     std::cout << '\n';
 }
 
+void print_zsh_value(const std::string& name, const VariableManager& variables) {
+    if (variables.is_associative_array(name) || variables.is_indexed_array(name)) {
+        const bool associative = variables.is_associative_array(name);
+        const auto entries = variables.get_array_entries(name);
+        std::cout << name << "=( ";
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const auto& [key, value] = entries[i];
+            if (i > 0) {
+                std::cout << ' ';
+            }
+            if (associative) {
+                std::cout << '[' << cjsh_env::quote_reusable_value(key) << "]=";
+            }
+            std::cout << cjsh_env::quote_reusable_value(value);
+        }
+        std::cout << " )\n";
+        return;
+    }
+    std::cout << name << '=' << cjsh_env::quote_reusable_value(variables.get_variable_value(name))
+              << '\n';
+}
+
 int handle_print_mode(const std::vector<std::string>& args, size_t operand_start,
                       const DeclareOptions& opts, const std::string& command_name,
                       ShellScriptInterpreter* interpreter) {
@@ -788,6 +810,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         bool append = false;
         std::string normalized_target = normalize_assignment_target(operand.name, append);
         std::string base_name = assignment_target_base_name(normalized_target);
+        const bool had_existing_value = variable_manager.variable_is_set(base_name);
+        const bool was_current_local = variable_manager.is_current_local_variable(base_name);
         const auto fail = [&](const std::string& message) {
             print_error({ErrorType::INVALID_ARGUMENT, command_name, message, {}});
             all_successful = false;
@@ -963,6 +987,22 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         apply_export_attribute(base_name, opts.export_action, local_scope, interpreter);
         if (local_scope) {
             variable_manager.apply_local_effect(base_name);
+        }
+        const bool plain_declaration =
+            opts.export_action == AttributeAction::NoChange &&
+            opts.readonly_action == AttributeAction::NoChange &&
+            opts.array_action == AttributeAction::NoChange &&
+            opts.associative_action == AttributeAction::NoChange &&
+            opts.nameref_action == AttributeAction::NoChange &&
+            opts.float_action == AttributeAction::NoChange &&
+            opts.integer_action == AttributeAction::NoChange &&
+            opts.lowercase_action == AttributeAction::NoChange &&
+            opts.uppercase_action == AttributeAction::NoChange &&
+            opts.capitalize_action == AttributeAction::NoChange &&
+            opts.unique_action == AttributeAction::NoChange && !opts.global_scope && !opts.inherit;
+        if (config::is_zsh_mode() && plain_declaration && !operand.has_assignment &&
+            had_existing_value && (!local_scope || was_current_local)) {
+            print_zsh_value(base_name, variable_manager);
         }
     }
 

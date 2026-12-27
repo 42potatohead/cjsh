@@ -57,8 +57,8 @@ def builtin_help(builtins):
         help_text[alias] = help_text[name].replace("Usage: " + name, "Usage: " + alias, 1)
 
     # These commands construct their help at runtime or treat --help as an operand.
-    help_text["float"] = "Usage: float NAME[=VALUE] ...\nDeclare floating-point variables in ksh93 mode."
-    help_text["integer"] = "Usage: integer NAME[=VALUE] ...\nDeclare integer variables in ksh93 mode."
+    help_text["float"] = "Usage: float NAME[=VALUE] ...\nDeclare floating-point variables in ksh93 or Zsh mode."
+    help_text["integer"] = "Usage: integer NAME[=VALUE] ...\nDeclare integer variables in ksh93 or Zsh mode."
     help_text["nameref"] = "Usage: nameref NAME=TARGET ...\nRefer to another variable or array element in ksh93 mode."
     help_text["whence"] = """Usage: whence [-afpv] NAME ...
 Show how ksh93 or Zsh resolves each name.

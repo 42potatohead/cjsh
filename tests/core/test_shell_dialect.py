@@ -1730,7 +1730,11 @@ c_c
               run(dash_reference, [], dash_ulimit_all, source="command")[:2],
               (0, "status:2\n"))
     native("dash rejects ulimit long options", dash_ulimit_all, "status:2\n", flags=dash)
-    dash_ulimit_fd = "ulimit -n 0; echo hi >out; echo status:$?"
+    # LeakSanitizer needs file descriptors when the shell exits.
+    dash_ulimit_fd = (
+        'limit=$(ulimit -Sn); ulimit -Sn 0; echo hi >out; '
+        'code=$?; ulimit -Sn "$limit"; echo status:$code'
+    )
     if dash_reference:
         check("reference dash ulimit redirection status",
               run(dash_reference, [], dash_ulimit_fd, source="command")[:2],

@@ -884,6 +884,7 @@ def main():
     native("ksh stops after invalid nameref target", "ref='#'; typeset -n ref; echo after", "", 1, ksh)
     native("ksh stops after circular nameref", "typeset -n a=b; typeset -n b=a; echo after", "", 1, ksh)
     native("ksh stops after invalid declaration name", "typeset bad-name; echo after", "", 1, ksh)
+    native("ksh stops script after invalid declaration name", "typeset bad-name\necho after", "", 1, ksh)
     native("ksh stops after array type conversion error",
            "typeset -a a=(x); typeset -A a; echo after", "", 1, ksh)
     native("ksh stops after invalid declaration option", "typeset -z a; echo after", "", 2, ksh)

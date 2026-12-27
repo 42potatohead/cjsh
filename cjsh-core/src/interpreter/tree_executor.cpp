@@ -5164,8 +5164,9 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
                       : config::is_ksh_mode() && check_null && !positional
                           ? std::all_of(values.begin(), values.end(),
                                         [](const auto& value) { return value.empty(); })
-                      : quoted && array.star ? join_array(values, array, quoted).empty()
-                                             : values.size() == 1 && values.front().empty();
+                      : (quoted && array.star) || (config::is_dash_mode() && positional)
+                          ? join_array(values, array, quoted).empty()
+                          : values.size() == 1 && values.front().empty();
     const bool present = (zsh_array || !values.empty()) && !(check_null && null);
     if (symbol == '+') {
         if (present) {
@@ -8481,6 +8482,10 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         if (quoted) {
                             fields.quoted(values[i]);
                         } else {
+                            if (config::is_dash_mode() && ifs.empty() &&
+                                (array->name == "@" || array->name == "*") && values[i].empty()) {
+                                fields.mark_started();
+                            }
                             fields.expansion(values[i], split_fields);
                         }
                     }

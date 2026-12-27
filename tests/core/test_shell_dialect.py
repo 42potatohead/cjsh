@@ -1578,6 +1578,25 @@ c_c
         if dash_reference:
             check("reference dash " + label, run(dash_reference, [], script)[:2], (status, output))
         native("dash " + label, script, output, status, dash)
+    dash_empty_ifs_fields = (
+        'set -- "" "" "" "" ""; IFS=; printf "<%s>\\n" =$@=; printf "<%s>\\n" =$*='
+    )
+    expected_empty_ifs_fields = "<=>\n<>\n<>\n<>\n<=>\n<=>\n<>\n<>\n<>\n<=>\n"
+    if dash_reference:
+        check("reference dash preserves empty positional fields with empty IFS",
+              run(dash_reference, [], dash_empty_ifs_fields, source="command")[:2],
+              (0, expected_empty_ifs_fields))
+    native("dash preserves empty positional fields with empty IFS", dash_empty_ifs_fields,
+           expected_empty_ifs_fields, flags=dash)
+    dash_empty_ifs_test = (
+        'set -- "" ""; IFS=; printf "<%s>\\n" "${*:+plus}:${@:+plus}:${*+plus}:${@+plus}"'
+    )
+    if dash_reference:
+        check("reference dash tests joined positional parameters with empty IFS",
+              run(dash_reference, [], dash_empty_ifs_test, source="command")[:2],
+              (0, "<::plus:plus>\n"))
+    native("dash tests joined positional parameters with empty IFS", dash_empty_ifs_test,
+           "<::plus:plus>\n", flags=dash)
     native("dash special builtin assignments keep export state",
            "plain=bar :; printf 'shell:%s\\n' \"$plain\"; "
            "env | grep '^plain=' || echo hidden; export kept=old; kept=new :; "

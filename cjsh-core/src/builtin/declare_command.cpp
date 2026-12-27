@@ -44,6 +44,7 @@
 
 #include "error_out.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
 #include "set_command.h"
@@ -850,6 +851,10 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             (operand.has_assignment || local_scope || associative || indexed ||
              opts.readonly_action == AttributeAction::Clear ||
              opts.nameref_action == AttributeAction::Set)) {
+            if (config::is_zsh_mode()) {
+                throw InterpreterError(base_name + ": readonly variable",
+                                       InterpreterError::Kind::ListAbort);
+            }
             fail(base_name + ": readonly variable");
             continue;
         }

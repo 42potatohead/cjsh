@@ -2474,7 +2474,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                     config::extglob_enabled = saved;
                 }
             } extglob_guard{config::extglob_enabled};
-            config::extglob_enabled = true;
+            config::extglob_enabled = !config::is_zsh_mode();
             const auto pattern = expand_match_word(words[right_word], source, true, true);
             trace_with(pattern);
             const bool nocasematch =

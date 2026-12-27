@@ -418,6 +418,8 @@ def main():
     native("Zsh invalid regex status", '[[ foo =~ * ]]; echo "status=$?"', "status=1\n", flags=zsh)
     native("Zsh regex RHS keeps tilde literal", 'HOME="^a$"; [[ $HOME =~ ~ ]]; echo "status=$?"',
            "status=1\n", flags=zsh)
+    native("Zsh disables Ksh glob patterns in [[ ]] by default",
+           '[[ --verbose == --@(help|verbose) ]]; echo "status=$?"', "status=1\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

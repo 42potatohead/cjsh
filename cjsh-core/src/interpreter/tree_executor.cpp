@@ -591,6 +591,7 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
         const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
         if (part.kind == syntax::WordPartKind::Parameter &&
             parameter_open_brace(part_text) != std::string_view::npos &&
+            !config::is_dash_mode() &&
             !posix_parameter_supported(parameter_name(part_text)) &&
             (allow_runtime || part_text.find('[') == std::string_view::npos ||
              part_text[part_text.size() - 2] != ']')) {

@@ -257,6 +257,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         posix || param_expr[0] == '#' ? posix_parameter_name_end(param_expr) : std::string::npos;
     const bool length = param_expr[0] == '#' && param_expr.size() > 1 && end != 1;
     if (posix && end == std::string::npos) {
+        if (config::is_dash_mode()) {
+            throw InterpreterError("bad substitution", InterpreterError::Kind::Parameter);
+        }
         throw InterpreterError(
             "parameter expansion error: ${" + param_expr + "} is disabled in POSIX mode",
             InterpreterError::Kind::Parameter);

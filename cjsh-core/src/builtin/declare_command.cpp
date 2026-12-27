@@ -923,7 +923,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             } else if (operand.value.size() > 1 && operand.value.front() == '(' &&
                        operand.value.back() == ')' && is_array()) {
                 assignment_ok = variable_manager.assign_array_literal(
-                    base_name, interpreter->expand_array_text(operand.value, base_name), append,
+                    base_name, interpreter->expand_array_text(operand.value, base_name, append),
+                    append,
                     force_global_scope);
             } else {
                 assignment_ok = assign_value_for_scope(variable_manager, force_global_scope,

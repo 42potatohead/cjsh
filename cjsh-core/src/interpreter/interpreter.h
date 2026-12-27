@@ -228,7 +228,8 @@ class ShellScriptInterpreter {
     // Skip the rest of the line that runs now, as Bash does after some usage errors.
     // Expand the text ( ... ) that a declaration utility got as the value of an array.
     std::vector<VariableManager::ArrayElement> expand_array_text(const std::string& text,
-                                                                 const std::string& name);
+                                                                 const std::string& name,
+                                                                 bool append = false);
     void drop_line() {
         list_abort_ = true;
     }
@@ -457,7 +458,8 @@ class ShellScriptInterpreter {
                              std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
     std::vector<VariableManager::ArrayElement> expand_array_elements(const syntax::WordPart& array,
                                                                      std::string_view source,
-                                                                     const std::string& name);
+                                                                     const std::string& name,
+                                                                     bool append = false);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
                                 std::string_view source,
                                 const std::vector<VariableManager::ArrayElement>& elements,

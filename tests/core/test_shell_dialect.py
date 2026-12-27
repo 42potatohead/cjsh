@@ -120,6 +120,8 @@ SCRIPT_CASES = {
          "X i:ABC:x\n"),
         ('v="1 2 3"; a=($v [i]=$v); typeset -p a; echo "${!a[@]}:${a[3]}:${a[5]}"',
          "typeset -a a=(1 2 3 '[i]=1' 2 3)\n0 1 2 3 4 5:[i]=1:3\n"),
+        ('a=(old); a+=([5]=x); typeset -p a; echo "${!a[@]}:${a[1]}:${a[5]}"',
+         "typeset -a a=(old '[5]=x')\n0 1:[5]=x:\n"),
         ('typeset empty; typeset -p empty; typeset x=foo; '
          'typeset -x exported="two words"; typeset -i n=1+2; '
          'typeset -a a=(one "two words"); typeset -p x exported n a',

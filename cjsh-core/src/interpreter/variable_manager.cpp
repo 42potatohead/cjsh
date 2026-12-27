@@ -1485,6 +1485,9 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
     if (start < 0 && !indexed->empty()) {
         start = indexed->rbegin()->first + (start + 1);
     }
+    if (start < 0 && config::is_zsh_mode()) {
+        start = 0;
+    }
     if (start < 0) {
         return values;
     }

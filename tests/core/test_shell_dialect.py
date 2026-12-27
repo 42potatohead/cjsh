@@ -541,6 +541,10 @@ def main():
            'a=(one); unset -v "a[-2]"; echo "status=$? value=${a[1]}"; '
            'unset -v "a[-3]"; echo "status=$? value=${a[1]}"',
            "status=0 value=one\nstatus=0 value=one\n", flags=zsh)
+    native("Zsh clamps negative array slice offsets",
+           'a=(one two three); set -- one two; '
+           'print -r -- "<${a[@]: -4}>:<${@: -3}>:<${*: -3}>"',
+           "<one two three>:<one two>:<one two>\n", flags=zsh)
     native("Zsh function description", "f() { :; }; whence -v f", "f is a shell function from zsh\n", flags=zsh)
     native("Zsh missing name", "whence", "", 1, zsh)
     native("KornShell missing name", "whence", "", 2, ksh)

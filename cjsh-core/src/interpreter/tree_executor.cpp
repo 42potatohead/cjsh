@@ -5091,6 +5091,9 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
                 }
             } else {
                 start += start > 0 ? -1 : count;
+                if (start < 0 && config::is_zsh_mode()) {
+                    start = 0;
+                }
             }
             for (; start >= 0 && start < count && remaining > 0; ++start, --remaining) {
                 values.push_back(flags::get_positional_parameter(static_cast<size_t>(start)));
@@ -5125,6 +5128,9 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
         }
     } else if (start < 0) {
         start += size;
+    }
+    if (start < 0 && config::is_zsh_mode()) {
+        start = 0;
     }
     if (!length) {
         length = evaluate_length();

@@ -5926,6 +5926,11 @@ bool ShellScriptInterpreter::evaluate_arithmetic_part(const syntax::WordPart& pa
 }
 
 static std::string substitution_output(std::string value) {
+    if (config::is_ksh_mode()) {
+        value = string_utils::trim_trailing_newlines_copy(std::move(value));
+        value.resize(std::min(value.find('\0'), value.size()));
+        return value;
+    }
     if (!config::is_zsh_mode()) {
         const auto nul = std::remove(value.begin(), value.end(), '\0');
         if (nul != value.end()) {

@@ -29,6 +29,7 @@
 #include "echo_command.h"
 #include "shell_env.h"
 
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -201,7 +202,31 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                 break;
             }
             case '0': {
-                unsigned int value = consume_octal_digits(input, i, 0U, zsh_print ? 2 : 3);
+                unsigned int value = 0;
+                if (!print && config::is_zsh_mode()) {
+                    // Zsh accepts a sign or an x prefix in the three bytes after \0.
+                    const size_t begin = i;
+                    if (i + 1 < input.size() && input[i + 1] == 'x') {
+                        ++i;
+                        (void)parse_hex_byte(input, i, value);
+                    } else {
+                        while (i - begin < 3 && i + 1 < input.size() &&
+                               std::isspace(static_cast<unsigned char>(input[i + 1]))) {
+                            ++i;
+                        }
+                        bool negative = false;
+                        if (i - begin < 3 && i + 1 < input.size() &&
+                            (input[i + 1] == '-' || input[i + 1] == '+')) {
+                            negative = input[++i] == '-';
+                        }
+                        value = consume_octal_digits(input, i, 0U, 3 - (i - begin));
+                        if (negative) {
+                            value = 0U - value;
+                        }
+                    }
+                } else {
+                    value = consume_octal_digits(input, i, 0U, zsh_print ? 2 : 3);
+                }
                 out += static_cast<char>(static_cast<unsigned char>(value));
                 break;
             }

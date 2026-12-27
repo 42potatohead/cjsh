@@ -547,7 +547,8 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             if (!options.exact_nchars && !escaped && options.delim.find(c) != std::string::npos) {
                 break;
             }
-            if (c == '\0' && !config::is_zsh_mode()) {
+            if (c == '\0' && !config::is_zsh_mode() &&
+                !(config::is_ksh_mode() && options.nchars >= 0)) {
                 continue;
             }
             input += c;
@@ -574,6 +575,10 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         }
     }
 
+    if (config::is_ksh_mode() && options.nchars >= 0) {
+        // A NUL counts towards the requested length but ends the assigned value.
+        input.resize(std::min(input.find('\0'), input.size()));
+    }
     if (read_error != 0) {
         read_command_flush_buffer();
         print_error({ErrorType::RUNTIME_ERROR,

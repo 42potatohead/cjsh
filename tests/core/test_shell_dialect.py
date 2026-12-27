@@ -219,6 +219,9 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('x=$(printf \'a\\0b\\n\'); y=$(printf \'a\\n\\0b\\n\'); printf \'<%s|%s>\' "$x" "$y"', '<a|a\n>'),
+        ('printf \'a\\0b\\nc\\n\' | { read -n 3 x; echo "$?:<$x>"; read y; echo "$?:<$y>"; }', '0:<a>\n0:<>\n'),
+        ('printf \'a\\0b\\nc\\n\' | { read -N 3 x; echo "$?:<$x>"; read y; echo "$?:<$y>"; }', '0:<a>\n0:<>\n'),
         ("echo $(( '\\x41' )) $(( '\\101' )) $(( '\\0' )) $(( '\\377' ))", '65 65 0 255\n'),
         ("echo $(( '\\t' )) $(( '\\q' )) $(( '' ))", '9 113 39\n'),
         ("echo $(( 'A'+1 )) $(('1' + 2)) $(( '\\n' + 1 )) $(( ' ' )) $((L'Z'))", '66 51 11 32 90\n'),
@@ -412,6 +415,10 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ("echo -e '\\0-'; echo -e '\\0x41!'; echo -e '\\0+101X'; printf '%b' '\\0 7x'",
+         '\x00\nA!\n\x081X\n\x07x'),
+        ("echo -e '\\0-101X' | od -An -tx1 | tr -d ' \\n'; print '\\0-1'; printf '\\0-1'",
+         'f831580a\x00-1\n\x00-1'),
         ('echo $((0**-1)) $((2**-2 * 16))', 'Inf 4.\n'),
         ('(( 1/0 )) 2>/dev/null; echo D:$?; (( 1+ )) 2>/dev/null; echo A:$?; (( 1=1 )) 2>/dev/null; echo B:$?',
          'D:2\nA:2\nB:2\n'),

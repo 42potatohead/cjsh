@@ -29,6 +29,11 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#else
+#define _GNU_SOURCE 1
+#endif
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -139,7 +144,7 @@ ssize_t pwrite(int fd, const void* data, size_t size, off_t offset) {
         errno = EIO;
         return -1;
     }
-    void* symbol = dlsym((void*)-1, "pwrite");
+    void* symbol = dlsym(RTLD_NEXT, "pwrite");
     ssize_t (*next)(int, const void*, size_t, off_t) = NULL;
     memcpy(&next, &symbol, sizeof(next));
     return next(fd, data, size, offset);

@@ -1333,6 +1333,23 @@ def main():
          "typeset -n ref='a[$(echo 2) + 1]'; echo after", (1, "")),
         ("Ksh rejects Bash indirect array defaults",
          '(echo "${!a[@]-default}"); echo status=$?', (0, "status=1\n")),
+        ("unquoted positional splitting drops interior empties",
+         'IFS=x; set -- one "" two; for i in $@; do echo -$i-; done; '
+         'for i in $*; do echo -$i-; done',
+         (0, "-one-\n-two-\n-one-\n-two-\n")),
+        ("positional splitting keeps adjacent literal text",
+         'set -- one two; printf "<%s>\\n" =$@=',
+         (0, "<=one>\n<two=>\n")),
+        ("unquoted at keeps a trailing empty parameter",
+         'set -- one two ""; for i in $@; do printf "<%s>\\n" "$i"; done',
+         (0, "<one>\n<two>\n<>\n")),
+        ("unquoted star drops all empty positional parameters",
+         'set -- "" ""; for i in $*; do echo bad; done; echo after',
+         (0, "after\n")),
+        ("empty parameter subscript selects index zero",
+         "a=(one two); echo ${a[]}; echo status=$?", (0, "one\nstatus=0\n")),
+        ("empty assignment subscript is a syntax error",
+         "a=(one two); a[]=three; echo after", (3, "")),
     )
     for label, script, expected in reference_cases:
         native("Ksh " + label, script, expected[1], expected[0], ksh)

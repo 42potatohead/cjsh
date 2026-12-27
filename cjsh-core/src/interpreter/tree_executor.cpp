@@ -3655,7 +3655,13 @@ size_t parameter_end(std::string_view expr, size_t subscript_end) {
             while (end < expr.size() && is_valid_identifier_char(expr[end])) {
                 ++end;
             }
-            return end < expr.size() && expr[end] == '[' ? subscript_end : end;
+            if (end < expr.size() && expr[end] == '[') {
+                if (config::is_ksh_mode() && expr.substr(end, 2) == "[]") {
+                    return end + 2;
+                }
+                return subscript_end;
+            }
+            return end;
         }
         while (end < expr.size() && std::isdigit(static_cast<unsigned char>(expr[end])) != 0) {
             ++end;
@@ -4846,6 +4852,8 @@ std::string ShellScriptInterpreter::expand_parameter_name(const syntax::WordPart
             } else {
                 key = cjsh_env::quote_shell_value(key);
             }
+        } else if (key.empty() && config::is_ksh_mode()) {
+            key = "0";
         } else if (key.empty() || key.find_first_not_of("0123456789") != std::string::npos) {
             if (config::is_ksh_mode()) {
                 key.erase(std::remove(key.begin(), key.end(), '\''), key.end());
@@ -8471,7 +8479,9 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     // Unquoted, bash 5.3 joins the parameters with the first IFS
                     // character and splits the result. So an empty parameter is a field
                     // when IFS has no whitespace.
-                    if (!quoted && split_fields && !ifs.empty()) {
+                    const bool positional = array->name == "@" || array->name == "*";
+                    const bool ksh_positional = config::is_ksh_mode() && positional;
+                    if (!quoted && split_fields && !ifs.empty() && !ksh_positional) {
                         fields.expansion(joined(values));
                         break;
                     }
@@ -8482,8 +8492,10 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         if (quoted) {
                             fields.quoted(values[i]);
                         } else {
-                            if (config::is_dash_mode() && ifs.empty() &&
-                                (array->name == "@" || array->name == "*") && values[i].empty()) {
+                            if (values[i].empty() &&
+                                ((config::is_dash_mode() && ifs.empty() && positional) ||
+                                 (ksh_positional && array->name == "@" &&
+                                  i + 1 == values.size()))) {
                                 fields.mark_started();
                             }
                             fields.expansion(values[i], split_fields);

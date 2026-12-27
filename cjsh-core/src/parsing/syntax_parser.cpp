@@ -1646,7 +1646,7 @@ bool Parser::scan_arithmetic(std::vector<WordPart>* parts, bool substitution) {
     while (pos_ < source_.size()) {
         const char ch = source_[pos_];
         if (substitution && rules_.dialect == config::ShellDialect::Dash &&
-            (ch == '\'' || ch == '"')) {
+            (ch == '\'' || ch == '"' || ch == '[')) {
             fail("invalid arithmetic expression", pos_);
         }
         if (ch == ';' && substitution && rules_.arithmetic_subshell_with_separator) {

@@ -763,7 +763,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         result.push_back(pattern);
         return result;
     }
-    if (config::is_zsh_mode() &&
+    if (config::is_zsh_mode() && !config::ksh_glob_enabled &&
         (syntax::has_zsh_ksh_glob_operator(pattern) ||
          syntax::has_zsh_unclosed_glob_bracket(pattern))) {
         throw InterpreterError("bad pattern: " + pattern, InterpreterError::Kind::GlobNoMatch);

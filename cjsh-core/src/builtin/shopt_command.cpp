@@ -187,6 +187,7 @@ constexpr ZshOption zsh_options[] = {
     {"autocd", ShellOption::Autocd},           {"caseglob", ShellOption::Nocaseglob, true},
     {"clobber", ShellOption::Noclobber, true}, {"errexit", ShellOption::Errexit},
     {"extendedglob", ShellOption::Extglob},    {"glob", ShellOption::Noglob, true},
+    {"kshglob", ShellOption::KshGlob},
     {"globdots", ShellOption::Dotglob},        {"globsubst", ShellOption::GlobSubst},
     {"ksharrays", ShellOption::KshArrays},     {"nomatch", ShellOption::Failglob},
     {"nullglob", ShellOption::Nullglob},       {"pipefail", ShellOption::Pipefail},

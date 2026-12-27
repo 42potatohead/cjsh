@@ -45,17 +45,18 @@ namespace {
 static_assert(std::atomic<ShellDialect>::is_always_lock_free);
 std::atomic<ShellDialect> current_dialect{ShellDialect::Cjsh};
 std::atomic<ShellDialect> pre_posix_dialect{ShellDialect::Cjsh};
-std::array<bool, 6> saved_native_settings{};
+std::array<bool, 7> saved_native_settings{};
 std::optional<std::string> saved_posixly_correct;
 std::optional<std::string> saved_posixly_correct_variable;
 
-std::array<bool*, 6> posix_settings() {
+std::array<bool*, 7> posix_settings() {
     return {&extglob_enabled,
             &script_extension_interpreter_enabled,
             &source_enabled,
             &show_title_line,
             &error_suggestions_enabled,
-            &history_expansion_enabled};
+            &history_expansion_enabled,
+            &ksh_glob_enabled};
 }
 }  // namespace
 

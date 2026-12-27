@@ -115,6 +115,7 @@ bool smart_cd_enabled() {
     return !is_posix_mode() && smart_cd_override.value_or(shell_dialect() == ShellDialect::Cjsh);
 }
 bool extglob_enabled = false;
+bool ksh_glob_enabled = false;
 bool syntax_highlighting_enabled = true;
 bool show_version = false;
 bool show_help = false;

@@ -98,6 +98,10 @@
 
 namespace {
 
+bool extended_glob_is_enabled() {
+    return config::is_zsh_mode() ? config::ksh_glob_enabled : config::extglob_enabled;
+}
+
 bool process_substitution(const syntax::Word& word);
 struct TildePrefix {
     std::string text;
@@ -2474,7 +2478,8 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                     config::extglob_enabled = saved;
                 }
             } extglob_guard{config::extglob_enabled};
-            config::extglob_enabled = !config::is_zsh_mode();
+            config::extglob_enabled =
+                !config::is_zsh_mode() || shell->get_shell_option(ShellOption::KshGlob);
             const auto pattern = expand_match_word(words[right_word], source, true, true);
             trace_with(pattern);
             const bool nocasematch =
@@ -4051,7 +4056,7 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
                                    return value_part_supported(inner, source, true);
                                });
         case syntax::WordPartKind::ExtendedGlob:
-            return config::extglob_enabled && !quoted &&
+            return extended_glob_is_enabled() && !quoted &&
                    std::all_of(part.parts().begin(), part.parts().end(), [&](const auto& child) {
                        return value_part_supported(child, source, false);
                    });
@@ -6147,7 +6152,7 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
             if (pattern && quoted &&
                 (std::string_view("*?[]\\").find(ch) != std::string_view::npos ||
                  (in_bracket && std::string_view("-!^:.=").find(ch) != std::string_view::npos) ||
-                 (config::extglob_enabled &&
+                 (extended_glob_is_enabled() &&
                   std::string_view("+@!()|").find(ch) != std::string_view::npos))) {
                 result += '\\';
             }
@@ -7638,7 +7643,7 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
             const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
             const std::uint8_t glob_mask =
                 pathnames != Pathnames::Off && !shell->get_shell_option(ShellOption::Noglob)
-                    ? static_cast<std::uint8_t>(1U | (config::extglob_enabled ? 2U : 0U))
+                    ? static_cast<std::uint8_t>(1U | (extended_glob_is_enabled() ? 2U : 0U))
                     : 0U;
             if (ifs == " \t\n") {
                 const char* const data = value_view.data();
@@ -7681,7 +7686,7 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
                 const bool no_glob =
                     glob_mask == 0 ||
                     (value_view.find_first_of("*?[\\") == std::string_view::npos &&
-                     (!config::extglob_enabled || value_view.find('(') == std::string_view::npos));
+                     (!extended_glob_is_enabled() || value_view.find('(') == std::string_view::npos));
                 if (no_glob &&
                     (ifs.empty() || value_view.find_first_of(ifs) == std::string_view::npos)) {
                     if (!value_storage.empty() && value_view.data() == value_storage.data()) {
@@ -7901,7 +7906,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         if (!quoted && inner.kind == syntax::WordPartKind::Literal) {
                             const auto literal =
                                 source.substr(inner.span.begin, inner.span.end - inner.span.begin);
-                            if (config::extglob_enabled &&
+                            if (extended_glob_is_enabled() &&
                                 literal.find('(') != std::string_view::npos) {
                                 fields.mark_glob();
                             }

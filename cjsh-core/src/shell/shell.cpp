@@ -110,6 +110,7 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::Vi, 0, "vi"},
          {ShellOption::Emacs, 0, "emacs"},
          {ShellOption::Extglob, 0, "extglob", true},
+         {ShellOption::KshGlob, 0, "kshglob", false, false, true},
          {ShellOption::ExpandAliases, 0, "expand_aliases", true},
          {ShellOption::BraceExpand, 'B', "braceexpand"},
          {ShellOption::HistExpand, 'H', "histexpand"},
@@ -1075,7 +1076,11 @@ void Shell::change_shell_option(ShellOption option, bool value) {
         config::no_exec = false;
     }
     if (option == ShellOption::Extglob) {
-        config::extglob_enabled = value && !config::is_posix_mode();
+        config::extglob_enabled =
+            value && !config::is_posix_mode() && !config::is_zsh_mode();
+    } else if (option == ShellOption::KshGlob) {
+        config::ksh_glob_enabled = value && config::is_zsh_mode();
+        config::extglob_enabled = config::ksh_glob_enabled;
     } else if (option == ShellOption::HistExpand) {
         config::history_expansion_enabled = value;
     } else if (option == ShellOption::Vi) {
@@ -1108,7 +1113,10 @@ void Shell::change_shell_option(ShellOption option, bool value) {
 // and untouched options can depend on the current dialect or invocation mode.
 bool Shell::get_dynamic_shell_option(ShellOption option) const {
     if (option == ShellOption::Extglob) {
-        return config::extglob_enabled;
+        return config::is_zsh_mode() ? shell_options[to_index(option)] : config::extglob_enabled;
+    }
+    if (option == ShellOption::KshGlob) {
+        return config::ksh_glob_enabled;
     }
     if (option == ShellOption::HistExpand) {
         return config::history_expansion_enabled;

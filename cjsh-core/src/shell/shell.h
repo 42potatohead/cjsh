@@ -77,6 +77,7 @@ enum class ShellOption : std::uint8_t {
     Vi,
     Emacs,
     Extglob,
+    KshGlob,
     ExpandAliases,
     BraceExpand,
     HistExpand,

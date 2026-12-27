@@ -70,6 +70,7 @@ extern bool completion_learning_enabled;
 extern std::optional<bool> smart_cd_override;
 bool smart_cd_enabled();
 extern bool extglob_enabled;
+extern bool ksh_glob_enabled;
 extern bool syntax_highlighting_enabled;
 extern bool show_version;
 extern bool show_help;

@@ -153,7 +153,9 @@ bool has_zsh_unclosed_glob_bracket(std::string_view text) {
 }
 
 GrammarRules current_grammar_rules() {
-    return grammar_rules(config::shell_dialect(), config::extglob_enabled);
+    const bool extended_glob = config::is_zsh_mode() ? config::ksh_glob_enabled
+                                                      : config::extglob_enabled;
+    return grammar_rules(config::shell_dialect(), extended_glob);
 }
 
 bool is_condition_unary_operator(std::string_view word) {

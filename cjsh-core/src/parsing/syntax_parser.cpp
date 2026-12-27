@@ -2515,12 +2515,11 @@ Command Parser::parse_command() {
             case 'f':
                 if (word == "for") {
                     command = parse_for(CommandKind::For);
-                } else if (word == "function") {
-                    if (!rules_.function_keyword) {
-                        not_available("'function'", token.span.begin);
-                    }
+                } else if (word == "function" && rules_.function_keyword) {
                     const size_t begin = next().span.begin;
                     return parse_function(begin, next(), true);
+                } else if (word == "function" && rules_.dialect == config::ShellDialect::Posix) {
+                    not_available("'function'", token.span.begin);
                 } else if (word == "fi") {
                     unexpected(token);
                 }

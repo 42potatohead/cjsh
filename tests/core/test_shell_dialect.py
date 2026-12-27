@@ -678,6 +678,19 @@ def main():
            "status=1\n", flags=zsh)
     native("Zsh disables Ksh glob patterns in [[ ]] by default",
            '[[ --verbose == --@(help|verbose) ]]; echo "status=$?"', "status=1\n", flags=zsh)
+    native("Zsh setopt kshglob enables Ksh patterns in [[ ]]",
+           'setopt kshglob; [[ --verbose == --@(help|verbose) ]]; echo "status=$?"',
+           "status=0\n", flags=zsh)
+    native("Zsh extendedglob does not enable Ksh patterns in [[ ]]",
+           'setopt extendedglob; [[ --verbose == --@(help|verbose) ]]; echo "status=$?"',
+           "status=1\n", flags=zsh)
+    native("Zsh kshglob expands filename patterns",
+           ': > kshglob-foo; : > kshglob-bar; setopt kshglob; print -l -- kshglob-@(foo|bar)',
+           "kshglob-bar\nkshglob-foo\n", flags=zsh)
+    native("Zsh kshglob survives option and dialect changes",
+           'setopt kshglob; setopt extendedglob; cjshopt dialect cjsh; shopt -q extglob; echo "$?"\n'
+           'cjshopt dialect zsh; [[ foo == @(foo|bar) ]]; echo "$?"\n'
+           'unsetopt kshglob; [[ foo == @(foo|bar) ]]; echo "$?"', "1\n0\n1\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

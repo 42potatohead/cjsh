@@ -152,7 +152,7 @@ void set_shell_dialect(ShellDialect dialect) {
         pre_posix_dialect.store(shell_dialect(), std::memory_order_relaxed);
     }
     const auto settings = posix_settings();
-    if (is_ksh_mode()) {
+    if (is_ksh_mode() || is_zsh_mode()) {
         extglob_enabled = saved_extglob;
     }
     if (is_posix_mode()) {
@@ -190,9 +190,10 @@ void set_shell_dialect(ShellDialect dialect) {
             (void)unsetenv("POSIXLY_CORRECT");
         }
     }
-    if (dialect == ShellDialect::Ksh93) {
+    if (dialect == ShellDialect::Ksh93 || dialect == ShellDialect::Zsh) {
         saved_extglob = extglob_enabled;
-        extglob_enabled = true;
+        extglob_enabled = dialect == ShellDialect::Ksh93 ||
+                          (shell && shell->get_shell_option(ShellOption::KshGlob));
     } else if (uses_posix_grammar(dialect)) {
         for (size_t i = 0; i < settings.size(); ++i) {
             saved_native_settings[i] = *settings[i];

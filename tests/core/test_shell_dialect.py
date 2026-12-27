@@ -140,6 +140,7 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ('command local a=b; echo "$?:${a-unset}"; command local -; echo "$?"', '0:unset\n0\n'),
         ('f() { return 360; }; f; echo "$?"; f() { return " 42 "; }; f; echo "$?"', '360\n42\n'),
         ('umask 022; umask 002 077 2>/dev/null; echo $?; umask; umask -p 2>/dev/null; echo $?; umask invalid 2>/dev/null; echo $?',
          '0\n0002\n2\n2\n'),

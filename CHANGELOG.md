@@ -41,6 +41,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Added
 
+- Run commands, pipelines, and executable scripts in the browser playground. Press the Up arrow to recall sample commands.
 - Add experimental `dash`, `ksh93`, and `zsh` script dialects. Select one with `--dialect`, `cjshopt dialect`, or the corresponding invocation name.
 - Support `local -` in the Bash and dash dialects. Support the Bash options `localvar_inherit` and `localvar_unset`.
 

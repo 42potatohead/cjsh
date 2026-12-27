@@ -1,0 +1,7 @@
+help
+ls -la
+cat hello.sh
+./hello.sh
+for name in Ada Linus; do echo "Hello, $name"; done
+grep '^404' logs/requests.log | cut -d' ' -f2 | sort | uniq -c
+ls | grep '[.]sh$'

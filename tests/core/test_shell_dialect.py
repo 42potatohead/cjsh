@@ -1352,6 +1352,15 @@ def main():
            "printf '%s\\n' 'echo src:$1:$2' > src; set -- one two; . ./src args to src; "
            "echo after:$1:$2:$#",
            "src:one:two\nafter:one:two:2\n", flags=dash)
+    native("dash special builtin assignments keep export state",
+           "plain=bar :; printf 'shell:%s\\n' \"$plain\"; "
+           "env | grep '^plain=' || echo hidden; export kept=old; kept=new :; "
+           "env | grep '^kept='; set -a; all_export=bar :; env | grep '^all_export='",
+           "shell:bar\nhidden\nkept=new\nall_export=bar\n", flags=dash)
+    native("dash exec exports only its prefix assignments",
+           "pre1=pre1 readonly x=x; pre2=pre2 exec sh -c "
+           "'printf \"pre1=%s x=%s pre2=%s\\n\" \"$pre1\" \"$x\" \"$pre2\"'",
+           "pre1= x= pre2=pre2\n", flags=dash)
     native("dash alias list output quotes the full assignment",
            "alias foo='echo hi'; alias", "'foo=echo hi'\n", flags=dash)
     native("dash unalias without operands succeeds", "unalias; echo status:$?", "status:0\n", flags=dash)
@@ -1435,6 +1444,18 @@ def main():
     for script in ("set -h", "set -o hashall", 'echo "$((1,2))"', 'echo "$((2**3))"',
                    'echo "$((n++))"', 'echo "$((2#101))"'):
         native("dash rejects " + script, script + "; echo bad", "", 2, dash)
+    arithmetic_continuation = (
+        "echo \\\n$\\\n\\\n(\\\n\\\n(\\\n\\\n1\\\n\\\n \\\n + \\\n \\\n2\\\n\\\n)\\\n\\\n)\n"
+    )
+    expected_continuation = (0, "3\n")
+    dash_reference = os.environ.get("CJSH_DASH_REFERENCE")
+    if dash_reference:
+        check("reference dash stdin arithmetic continuation",
+              run(dash_reference, [], arithmetic_continuation, source="stdin")[:2],
+              expected_continuation)
+    check("dash stdin arithmetic continuation",
+          run(cjsh, ["--no-config", *dash], arithmetic_continuation, source="stdin")[:2],
+          expected_continuation)
     native("dash local syntax", 'f() { local -; set -u; }', "", flags=(*dash, "-n"))
     native("dash rejects arrays", "a=(one two)", "", 2, dash)
     native("dash rejects POSIX case fallthrough", "case x in x) echo x ;& y) echo y ;; esac",

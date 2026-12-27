@@ -588,8 +588,12 @@ void Parser::skip_blanks() {
 size_t Parser::skip_continuations(size_t pos) const {
     const char* const data = source_.data();
     const size_t size = source_.size();
+    const size_t begin = pos;
     while (pos + 1 < size && data[pos] == '\\' && data[pos + 1] == '\n') {
         pos += 2;
+    }
+    if (pos == size && pos != begin) {
+        continuation_end_ = pos;
     }
     return pos;
 }
@@ -3524,7 +3528,8 @@ bool CompletenessCheck::complete(std::string_view text, const GrammarRules& rule
             fresh_parse_ = false;
             return result;
         }
-        return stays;
+        // A trailing continuation means the parser can still correct this error.
+        return stays && parser.continuation_end_ != text.size();
     }
     if (parser.open_group_) {
         return false;

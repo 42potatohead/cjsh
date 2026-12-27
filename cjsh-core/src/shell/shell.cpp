@@ -555,6 +555,17 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
                builtins->is_builtin_or_runtime_command(command_args[0])) {
         const bool assignments_persist =
             !config::is_bash_mode() && is_posix_special_builtin(command_args[0]);
+        if (config::is_dash_mode() && assignments_persist && interpreter != nullptr) {
+            if (command_args[0] == "exec" && command_args.size() > 1) {
+                cjsh_env::TemporaryEnvAssignmentScope assignments(this, env_assignments);
+                return builtins->builtin_or_runtime_command(command_args);
+            }
+            auto& variables = interpreter->get_variable_manager();
+            for (const auto& [name, value] : env_assignments) {
+                (void)variables.assign_variable(name, value);
+            }
+            return builtins->builtin_or_runtime_command(command_args);
+        }
         const bool mirror_process_env = assignments_persist || command_args[0] != "read";
         cjsh_env::TemporaryEnvAssignmentScope assignments(this, env_assignments,
                                                           assignments_persist, mirror_process_env);

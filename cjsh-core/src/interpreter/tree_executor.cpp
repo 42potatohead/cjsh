@@ -644,7 +644,8 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
             text.size() > 8 && std::isspace(static_cast<unsigned char>(text[8]))) {
             return PosixTreeIssue{"POSIX002", "The 'function' keyword is disabled in POSIX mode"};
         }
-        if (check_builtins && allow_runtime && command.kind == syntax::CommandKind::Simple &&
+        if (check_builtins && allow_runtime && !config::is_dash_mode() &&
+            command.kind == syntax::CommandKind::Simple &&
             !command.words.empty()) {
             const auto word =
                 source.substr(command.words.front().span.begin,

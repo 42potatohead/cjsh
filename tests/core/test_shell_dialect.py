@@ -357,7 +357,16 @@ def main():
     dash = ("--dialect", "dash")
     native("dash treats [[ as a command", "[[ 1 == 1 ]]; echo \"$?\"", "127\n", flags=dash)
     native("dash syntax check treats [[ as a command", "[[ 1 == 1 ]]", "", flags=(*dash, "-n"))
+    native("dash looks up unsupported builtin names",
+           "declare -f missing; echo declare:$?; typeset -p missing; echo typeset:$?; "
+           "source missing; echo source:$?",
+           "declare:127\ntypeset:127\nsource:127\n", flags=dash)
+    native("dash can find an external unsupported builtin",
+           "printf '#!/bin/sh\\necho external\\n' > declare; chmod +x declare; "
+           "PATH=.:$PATH; declare -f missing",
+           "external\n", flags=dash)
     native("POSIX keeps rejecting [[ syntax", "[[ 1 == 1 ]]", "", 2, ("--posix", "-n"))
+    native("POSIX keeps rejecting declare", "declare -f missing", "", 2, ("--posix",))
     for script in ("set -h", "set -o hashall", 'echo "$((1,2))"', 'echo "$((2**3))"',
                    'echo "$((n++))"', 'echo "$((2#101))"'):
         native("dash rejects " + script, script + "; echo bad", "", 2, dash)

@@ -675,6 +675,9 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
     if (entry != nullptr) {
         if (config::is_posix_mode()) {
             if (is_posix_hidden_builtin(entry->flags)) {
+                if (config::is_dash_mode() && (entry->flags & kFlagPosixCustomReject) != 0) {
+                    return std::nullopt;
+                }
                 if (!cjsh_filesystem::find_executable_in_path(args[0]).empty()) {
                     return std::nullopt;
                 }

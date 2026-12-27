@@ -856,13 +856,21 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         const std::string name(name_view);
         std::string_view var_value;
         bool known_set = false;
+        const bool require_value =
+            (shell && shell->get_shell_option(ShellOption::Nounset) && !config::is_dash_mode()) ||
+            (config::is_ksh_mode() && self->arithmetic_recursion_depth_ != 0);
         // ArithmeticEvaluator only forwards identifiers or ident[subscript].
-        if (!name_view.empty() && name_view.back() != ']') {
+        const auto& variables = self->variable_manager;
+        const bool bare = !name_view.empty() && name_view.back() != ']';
+        const bool join_array =
+            bare && config::is_zsh_mode() && shell &&
+            !shell->get_shell_option(ShellOption::KshArrays) &&
+            (variables.is_indexed_array(name) || variables.is_associative_array(name));
+        if (bare && !join_array) {
             const auto lookup = self->variable_manager.find_plain_scalar_ptr(name);
             if (lookup.resolved) {
                 if (lookup.value == nullptr) {
-                    if (shell && shell->get_shell_option(ShellOption::Nounset) &&
-                        !config::is_dash_mode()) {
+                    if (require_value) {
                         throw InterpreterError(name + ": parameter not set",
                                                InterpreterError::Kind::Nounset);
                     }
@@ -914,13 +922,27 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         }
         std::string value_storage;
         if (!known_set) {
-            value_storage = self->variable_manager.get_variable_value(name);
+            if (join_array) {
+                // Zsh evaluates the joined array as one expression.
+                std::string storage;
+                const auto separator =
+                    string_utils::first_character(cjsh_env::get_ifs_delimiters_view(storage));
+                bool first = true;
+                for (const auto& entry : variables.get_array_entries(name)) {
+                    if (!first) {
+                        value_storage += separator;
+                    }
+                    value_storage += entry.second;
+                    first = false;
+                }
+            } else {
+                value_storage = variables.get_variable_value(name);
+            }
             var_value = value_storage;
             if (var_value.empty()) {
                 // Bash accepts a missing element of an array that has a value.
                 const std::string base = name.substr(0, name.find('['));
-                if (shell && shell->get_shell_option(ShellOption::Nounset) &&
-                    !self->variable_manager.variable_is_set(name) &&
+                if (require_value && !self->variable_manager.variable_is_set(name) &&
                     (base == name || !self->variable_manager.variable_is_set(base + "[@]"))) {
                     throw InterpreterError(base + ": parameter not set",
                                            InterpreterError::Kind::Nounset);

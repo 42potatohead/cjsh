@@ -764,13 +764,13 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::conditional() {
     }
     const bool take_first = condition.truth();
     skip_ += take_first ? 0 : 1;
-    Value first = comma();
+    Value first = floating_ && floating_->zsh ? conditional() : comma();
     skip_ -= take_first ? 0 : 1;
     if (!accept(Op::Colon)) {
         fail("`:' expected for conditional expression");
     }
     skip_ += take_first ? 1 : 0;
-    Value second = conditional();
+    Value second = floating_ && !floating_->zsh ? assignment() : conditional();
     skip_ -= take_first ? 1 : 0;
     Value result = take_first ? first : second;
     result.name = {};
@@ -854,7 +854,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary() {
         // ++ and -- before a variable change it. Before anything else, bash reads
         // them as two signs, so ++5 is 5.
         if (pos_ < text_.size() && is_valid_identifier_start(text_[pos_])) {
-            const Value target = primary();
+            const Value target = primary(tok.op);
             if (target.real && !floating_->zsh && skip_ == 0) {
                 fail("increment requires an integer");
             }
@@ -907,7 +907,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::postfix() {
     return value;
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
+ArithmeticEvaluator::Value ArithmeticEvaluator::primary(Op prefix) {
     skip_spaces();
     if (pos_ >= text_.size()) {
         fail("syntax error: operand expected");
@@ -1025,7 +1025,17 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary() {
     // A plain assignment does not read the previous value.
     if (floating_ && skip_ == 0 && peek_op().op != Op::Assign) {
         Value value{0, name};
-        value.number = floating_->read(name, value.real);
+        try {
+            value.number = floating_->read(name, value.real);
+        } catch (const InterpreterError& error) {
+            // Zsh updates the operand even when nounset stops the expression.
+            const auto op = prefix == Op::None ? peek_op().op : prefix;
+            if (floating_->zsh && error.kind == InterpreterError::Kind::Nounset &&
+                (op == Op::Inc || op == Op::Dec)) {
+                write(name, op == Op::Inc ? 1 : -1);
+            }
+            throw;
+        }
         return value;
     }
     const long long value = peek_op().op == Op::Assign ? 0 : read(name);

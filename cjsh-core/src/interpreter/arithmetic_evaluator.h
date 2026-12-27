@@ -179,7 +179,7 @@ class ArithmeticEvaluator {
     Value binary(int min_prec);
     Value unary();
     Value postfix();
-    Value primary();
+    Value primary(Op prefix = Op::None);
     long long number_literal();
 };
 

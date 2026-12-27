@@ -3269,6 +3269,12 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 }
                 print_error({ErrorType::RUNTIME_ERROR, "((", error.what(), {}});
                 return config::is_zsh_mode() ? 2 : 1;
+            } catch (const InterpreterError& error) {
+                if (!config::is_zsh_mode() || error.kind != InterpreterError::Kind::Nounset) {
+                    throw;
+                }
+                print_error({ErrorType::RUNTIME_ERROR, "((", error.what(), {}});
+                return 2;
             }
             return value == 0 ? 1 : 0;
         }
@@ -4946,17 +4952,11 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
                 }
             }
         } else {
-            const auto value = variable_manager.get_variable_value(array.name);
-            const auto offsets = string_utils::character_offsets(value);
-            const auto size = static_cast<long long>(offsets.size() - 1);
-            const auto [begin, end] = zsh_subscript(key, size, false);
-            const auto first = std::max(0LL, begin);
-            const auto last = std::min(end, size - 1);
+            auto value = variable_manager.get_variable_if_set(array.name + "[" + key + "]");
             if (length) {
-                values.push_back(std::to_string(first > last ? 0 : last - first + 1));
-            } else if (first <= last) {
-                const size_t pos = offsets[static_cast<size_t>(first)];
-                values.push_back(value.substr(pos, offsets[static_cast<size_t>(last + 1)] - pos));
+                values.push_back(std::to_string(value ? string_utils::character_count(*value) : 0));
+            } else if (value) {
+                values.push_back(std::move(*value));
             }
         }
         operation.remove_prefix(operation.rfind(']') + 1);

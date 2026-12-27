@@ -2226,8 +2226,10 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     }();
     const bool join = indexed && is_array_join_index(parsed_index);
 
-    auto value_result = [include_value](const std::string* value) -> VariableLookup {
-        return {include_value && value != nullptr ? *value : std::string{}, value != nullptr};
+    const bool scalar_slice = indexed && !join && config::is_zsh_mode();
+    auto value_result = [include_value, scalar_slice](const std::string* value) -> VariableLookup {
+        return {(include_value || scalar_slice) && value != nullptr ? *value : std::string{},
+                value != nullptr};
     };
     auto indexed_value = [&](const IndexedArray& array) -> VariableLookup {
         if (join) {
@@ -2268,6 +2270,22 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (!result.is_set || join) {
             return result;
         }
+        if (scalar_slice && shell && shell->get_interpreter()) {
+            const auto offsets = string_utils::character_offsets(result.value);
+            const auto size = static_cast<long long>(offsets.size() - 1);
+            const auto [begin, end] =
+                shell->get_interpreter()->zsh_subscript(parsed_index, size, false);
+            const auto first = std::max(0LL, begin);
+            const auto last = std::min(end, size - 1);
+            if (first > last) {
+                return {};
+            }
+            const auto pos = offsets[static_cast<size_t>(first)];
+            return {include_value
+                        ? result.value.substr(pos, offsets[static_cast<size_t>(last + 1)] - pos)
+                        : std::string{},
+                    true};
+        }
         const auto index = evaluate_array_index_expression(parsed_index);
         return index && *index == 0 ? result : VariableLookup{};
     };
@@ -2303,7 +2321,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (const auto* array = get_global_array(key)) {
             return indexed_value(*array);
         }
-        return scalar_element(lookup_global_scalar(key, include_value));
+        return scalar_element(lookup_global_scalar(key, include_value || scalar_slice));
     }
 
     if (parameter_utils::is_named_special_parameter_name(key)) {

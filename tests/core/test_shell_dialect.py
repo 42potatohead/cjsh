@@ -219,6 +219,7 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('echo $((missing+1)); a=3; s=a+1; echo $((s+3)); echo $((0 ? 1 : b=2)); echo $b', '1\n7\n2\n2\n'),
         ('x=$(printf \'a\\0b\\n\'); y=$(printf \'a\\n\\0b\\n\'); printf \'<%s|%s>\' "$x" "$y"', '<a|a\n>'),
         ('printf \'a\\0b\\nc\\n\' | { read -n 3 x; echo "$?:<$x>"; read y; echo "$?:<$y>"; }', '0:<a>\n0:<>\n'),
         ('printf \'a\\0b\\nc\\n\' | { read -N 3 x; echo "$?:<$x>"; read y; echo "$?:<$y>"; }', '0:<a>\n0:<>\n'),
@@ -415,6 +416,16 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('IFS=+; a=(4 5 6); echo $((a)); IFS=; echo $((a))', '15\n456\n'),
+        ('set -u; ((x++)) 2>/dev/null; echo $?:${x-N}; ((--y)) 2>/dev/null; echo $?:${y-N}', '2:1\n2:-1\n'),
+        ('set -u; ((r=++o)) 2>/dev/null; echo $?:${r-N}:${o-N}; ((v+=4)) 2>/dev/null; echo $?:${v-N}',
+         '2:N:1\n2:N\n'),
+        ('s=1234; echo $((s[0])) $((s[1])) $((s[2])) $((s[-1])); ((s[2]++)); echo $s', '0 1 2 4\n1334\n'),
+        ('setopt KSH_ARRAYS; s=1234; echo $((s[0])) $((s[1])); a=(42 3); echo $((a))', '1 2\n42\n'),
+        ('a=(1 + 3); echo $((a)); a=(42); echo $((a)); typeset -A map; map[x]=3; echo $((map))', '4\n42\n3\n'),
+        ('(( 1 ? a=1 : 42 )) 2>/dev/null; echo status:$?:${a-xxx}; echo $((1 ? (b=3) : 9))',
+         'status:2:xxx\n3\n'),
+        ('set -u; ((x=missing+2)) 2>/dev/null; echo status:$?:${x-xxx}', 'status:2:xxx\n'),
         ('typeset -p ZSH_SUBSHELL; echo "$?:$ZSH_SUBSHELL"', '0:0\n'),
         ('f(){ echo $ZSH_SUBSHELL; }; echo $(f); (echo $(echo $ZSH_SUBSHELL)); f | cat; : | f', '1\n2\n1\n0\n'),
         ('typeset -p LINES COLUMNS; LINES=3*3; COLUMNS+=7; typeset -p LINES COLUMNS',
@@ -729,6 +740,11 @@ def main():
                "", flags=("--dialect=zsh",))
     native("Zsh rejects character constants in arithmetic", "echo $(( '1'+2 )); echo bad",
            "", 1, flags=("--dialect=zsh",))
+    for assignment in ("a=(4 5 6)", "typeset -A a; a[first]=2; a[second]=4"):
+        native("Zsh evaluates all array elements in arithmetic", assignment + "; echo $((a)); echo bad",
+               "", 1, flags=("--dialect=zsh",))
+    native("ksh93 rejects an unset name inside an arithmetic variable",
+           "s=missing+1; echo $((s+3)); echo bad", "", 1, flags=("--dialect=ksh93",))
     native("ksh93 rejects a multi-character constant", "echo $(( 'ab' )); echo bad",
            "", 1, flags=("--dialect=ksh93",))
     native("ksh93 rejects a dollar quote in arithmetic", "echo $(( $'1'+2 )); echo bad",

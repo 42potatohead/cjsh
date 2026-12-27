@@ -1081,9 +1081,66 @@ void VariableManager::set_unassigned_attribute(const std::string& name, size_t f
     }
 }
 
+bool VariableManager::clear_for_array_assignment(const std::string& name, bool force_global) {
+    if (!is_valid_identifier(name)) {
+        return false;
+    }
+    if (config::is_ksh_mode() && is_nameref(name) && get_nameref_target(name).empty()) {
+        if (!writable(name)) {
+            return false;
+        }
+        (void)unset_nameref(name);
+    }
+    const std::string resolved = resolve_nameref_reference(name);
+    if (resolved != name) {
+        return clear_for_array_assignment(resolved, force_global);
+    }
+    if (!writable(name)) {
+        return false;
+    }
+
+    const bool local_scope = !force_global && is_local_variable(name);
+    const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
+    const bool associative =
+        local_scope ? get_local_associative_array(name) != nullptr
+                    : global_associative_array_variables.count(name) != 0;
+    const bool indexed =
+        local_scope ? get_local_array(name) != nullptr : global_array_variables.count(name) != 0;
+    if (local_scope && frame < local_variable_stack.size()) {
+        (void)local_variable_stack[frame].erase(name);
+        (void)local_array_stack[frame].erase(name);
+        (void)local_associative_array_stack[frame].erase(name);
+    } else {
+        remove_global_scalar_binding(name);
+        (void)global_array_variables.erase(name);
+        (void)global_associative_array_variables.erase(name);
+    }
+    set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
+    set_unassigned_attribute(name, frame, false);
+    if (local_scope && frame < local_variable_stack.size()) {
+        if (associative) {
+            local_associative_array_stack[frame].try_emplace(name);
+        } else if (indexed) {
+            local_array_stack[frame].try_emplace(name);
+        }
+    } else if (associative) {
+        global_associative_array_variables.try_emplace(name);
+    } else if (indexed) {
+        global_array_variables.try_emplace(name);
+    }
+    return true;
+}
+
 bool VariableManager::assign_array_literal(const std::string& name,
                                            const std::vector<ArrayElement>& elements, bool append,
                                            bool force_global) {
+    if (config::is_ksh_mode() && !append && is_valid_identifier(name) && is_nameref(name) &&
+        get_nameref_target(name).empty()) {
+        if (!writable(name)) {
+            return false;
+        }
+        (void)unset_nameref(name);
+    }
     const std::string resolved_name = resolve_nameref_reference(name);
     if (resolved_name != name) {
         return assign_array_literal(resolved_name, elements, append, force_global);

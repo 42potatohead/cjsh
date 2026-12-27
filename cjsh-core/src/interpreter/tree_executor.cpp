@@ -2405,16 +2405,18 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             return std::string(text(i));
         }
         std::string expression;
-        const auto tilde = tilde_prefix(word, source);
-        if (const auto home = tilde ? tilde_home(*tilde, source) : std::nullopt) {
-            // The home directory is text, not an expression.
-            for (const char ch : *home) {
-                if (std::string_view("\\.^$|()[]{}*+?").find(ch) != std::string_view::npos) {
-                    expression += '\\';
+        if (!config::is_zsh_mode()) {
+            const auto tilde = tilde_prefix(word, source);
+            if (const auto home = tilde ? tilde_home(*tilde, source) : std::nullopt) {
+                // The home directory is text, not an expression.
+                for (const char ch : *home) {
+                    if (std::string_view("\\.^$|()[]{}*+?").find(ch) != std::string_view::npos) {
+                        expression += '\\';
+                    }
+                    expression += ch;
                 }
-                expression += ch;
+                word = word_after_tilde_prefix(word, *tilde);
             }
-            word = word_after_tilde_prefix(word, *tilde);
         }
         for (size_t n = 0; n < word.parts.size(); ++n) {
             const auto& part = word.parts[n];

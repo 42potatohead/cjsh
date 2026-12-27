@@ -434,6 +434,10 @@ def main():
     native("ksh stops after array type conversion error",
            "typeset -a a=(x); typeset -A a; echo after", "", 1, ksh)
     native("ksh stops after invalid declaration option", "typeset -z a; echo after", "", 2, ksh)
+    native("ksh stops after invalid negative presence subscript",
+           "a=(one two); [[ -v a[-3] ]]; echo after", "", 1, ksh)
+    native("ksh stops after invalid negative array read",
+           'a=(one two); echo "${a[-3]}"; echo after', "", 1, ksh)
 
     dash = ("--dialect", "dash")
     for script in ("set -h", "set -o hashall", 'echo "$((1,2))"', 'echo "$((2**3))"',

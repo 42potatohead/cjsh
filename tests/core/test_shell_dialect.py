@@ -450,6 +450,9 @@ def main():
            "5:5:2\n", flags=zsh)
     native("Zsh split parameter flag", 'value="a::b:"; print -l -- ${(s.:.)value}',
            "a\nb\n", flags=zsh)
+    native("Zsh unique array attribute",
+           'typeset -U a; a=(x y x); print -l -- $a; a+=(z x); print -l -- $a; typeset -p a',
+           "x\ny\nx\ny\nz\ntypeset -aU a=( x y z )\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

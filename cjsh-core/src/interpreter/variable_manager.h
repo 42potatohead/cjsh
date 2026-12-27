@@ -69,6 +69,7 @@ class VariableManager {
         AttrUnassigned = 1U << 3U,  // an array that a declaration made and nothing assigned
         AttrCapitalize = 1U << 4U,
         AttrFloat = 1U << 5U,
+        AttrUnique = 1U << 6U,
     };
 
     // One element of an array literal. The key is the expanded text of [key]= or [key]+=.
@@ -332,6 +333,8 @@ class VariableManager {
                           const std::vector<ArrayElement>& elements, bool append, bool local_scope);
     void assign_indexed_elements(const std::string& name, size_t frame, IndexedArray& array,
                                  const std::vector<ArrayElement>& elements);
+    void normalize_unique_indexed_array(const std::string& name, size_t frame,
+                                        IndexedArray& array) const;
     void assign_associative_elements(const std::string& name, size_t frame, AssociativeArray& array,
                                      const std::vector<ArrayElement>& elements);
     void set_unassigned_attribute(const std::string& name, size_t frame, bool enable);

@@ -405,6 +405,15 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint8
             (void)attrs_map->erase(name);
         }
     }
+    if (enable && config::is_zsh_mode() && (mask & AttrUnique) != 0) {
+        const size_t frame = local_scope && !force_global ? find_local_frame(name)
+                                                          : local_variable_stack.size();
+        IndexedArray* array = frame < local_variable_stack.size() ? get_local_array(name)
+                                                                   : get_global_array(name);
+        if (array != nullptr) {
+            normalize_unique_indexed_array(name, frame, *array);
+        }
+    }
 }
 
 std::uint8_t VariableManager::get_variable_attributes(const std::string& name) const {
@@ -1142,6 +1151,7 @@ bool VariableManager::set_indexed_array_elements(const std::string& name,
         target[static_cast<long long>(i)] =
             transform_assigned_value(name, frame, {}, elements[i], false);
     }
+    normalize_unique_indexed_array(name, frame, target);
     return true;
 }
 
@@ -1472,6 +1482,7 @@ bool VariableManager::assign_zsh_range(const std::string& name, std::string_view
         auto& slot = prepare_indexed_array(name, local_scope, true)[last];
         slot = transform_assigned_value(name, frame, slot, element.value, element.append);
         hide_exported_array(name, frame);
+        normalize_unique_indexed_array(name, frame, prepare_indexed_array(name, local_scope, true));
         return true;
     }
     const auto end = std::max({0LL, start, std::min(last, size - 1) + 1});
@@ -1497,6 +1508,7 @@ bool VariableManager::assign_zsh_range(const std::string& name, std::string_view
     }
     target.merge(tail);
     hide_exported_array(name, frame);
+    normalize_unique_indexed_array(name, frame, target);
     return true;
 }
 
@@ -1532,6 +1544,24 @@ void VariableManager::assign_indexed_elements(const std::string& name, size_t fr
         slot = transform_assigned_value(name, frame, slot, element.value, element.append);
         advance_after(*index);
     }
+    normalize_unique_indexed_array(name, frame, array);
+}
+
+void VariableManager::normalize_unique_indexed_array(const std::string& name, size_t frame,
+                                                     IndexedArray& array) const {
+    if (!config::is_zsh_mode() || (attributes_for_frame(name, frame) & AttrUnique) == 0) {
+        return;
+    }
+    std::unordered_set<std::string> seen;
+    IndexedArray normalized;
+    long long index = 0;
+    for (const auto& [unused, value] : array) {
+        (void)unused;
+        if (seen.insert(value).second) {
+            normalized.emplace(index++, value);
+        }
+    }
+    array = std::move(normalized);
 }
 
 bool VariableManager::is_local_variable(const std::string& name) const {
@@ -2790,6 +2820,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     auto& elem = target[*index];
     elem = transform_assigned_value(name, frame, elem, value, append);
     hide_exported_array(name, frame);
+    normalize_unique_indexed_array(name, frame, target);
     return true;
 }
 

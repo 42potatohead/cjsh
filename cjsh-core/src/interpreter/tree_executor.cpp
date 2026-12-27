@@ -3196,7 +3196,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             shift_spans(list, begin);
             definition->tree_list = std::make_shared<const syntax::List>(std::move(list));
             definition->function_keyword = command.function_keyword;
-            definition->tree_line = line + count_lines(source, command.span.begin, begin);
+            const size_t definition_line = count_lines(source, command.span.begin, begin);
+            definition->tree_line =
+                config::is_dash_mode() ? definition_line : line + definition_line;
             definition->defined_source =
                 !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
             functions[command.name] = std::move(definition);

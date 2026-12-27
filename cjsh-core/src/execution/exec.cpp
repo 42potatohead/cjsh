@@ -2254,7 +2254,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             interpreter && !cmd.args.empty() && interpreter->resolves_to_function(cmd.args[0]);
         const bool assignments_persist = has_temporary_env && !cmd.background && !runs_function &&
                                          !cmd.args.empty() && !config::is_bash_mode() &&
-                                         is_posix_special_builtin(cmd.args[0]);
+                                         (is_posix_special_builtin(cmd.args[0]) ||
+                                          (config::is_dash_mode() && cmd.args[0] == "local"));
         const size_t invocation_command = command_name_index(cmd.args);
         const bool dash_exec_with_command =
             config::is_dash_mode() && invocation_command + 1 < cmd.args.size() &&

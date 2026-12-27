@@ -102,6 +102,31 @@ SHARED_CASES = [
 SCRIPT_CASES = {
     "dash": [
         ('x=2; echo "$((++x)):$x/$((--x)):$x"', "2:2/2:2\n"),
+        ('f() {\n echo outer:$LINENO\n g() { echo inner:$LINENO; }\n g\n echo last:$LINENO\n}\nf',
+         "outer:2\ninner:1\nlast:5\n"),
+        ("echo $LINENO\ng() {\n echo G:$LINENO\n}\nf() {\n echo F:$LINENO\n g\n"
+         " echo F2:$LINENO\n}\nf",
+         "1\nF:2\nG:2\nF2:4\n"),
+        ("echo top:$LINENO\nf() {\n echo outer:$LINENO\n g() { echo inner:$LINENO; }\n g\n"
+         " echo last:$LINENO\n}\nf\necho after:$LINENO",
+         "top:1\nouter:2\ninner:1\nlast:5\nafter:9\n"),
+        ("""eval 'f() {
+ echo eval-f:$LINENO
+ g() { echo eval-g:$LINENO; }
+ g
+ echo eval-last:$LINENO
+}'
+f""",
+         "eval-f:2\neval-g:1\neval-last:5\n"),
+        ("echo top:$LINENO\nf()\n{\n echo first:$LINENO\n local a=one \\\n"
+         " b=two\n echo after:$LINENO:$a:$b\n}\nf",
+         "top:1\nfirst:3\nafter:6:one:two\n"),
+        ('f() {\n E=env local v=var\n echo "$E $v"\n}\nf\necho "after:${E-unset}:${v-unset}"',
+         "env var\nafter:env:unset\n"),
+        ('x=outer\nf() {\n x=inner local x\n echo "inside:$x"\n}\nf\necho "after:$x"',
+         "inside:inner\nafter:inner\n"),
+        ('x=outer\nf() {\n x=prefix local x=local\n echo "inside:$x"\n}\nf\necho "after:$x"',
+         "inside:local\nafter:prefix\n"),
         ('set -euaCf; case $- in *uaC*fe*) echo ok;; esac', "ok\n"),
         ('case $- in *h*) echo unexpected;; *) echo ok;; esac', "ok\n"),
         ('x=outer; f() { local x; echo "$x"; x=inner; }; f; echo "$x"', "outer\nouter\n"),

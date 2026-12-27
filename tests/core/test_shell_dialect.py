@@ -820,6 +820,14 @@ def main():
     native("Zsh unique array flag",
            'a=(x y x "two words" y); print -l -- ${(u)a}',
            "x\ny\ntwo words\n", flags=zsh)
+    native("Zsh array case flags",
+           'a=(hello "two words"); print -l -- ${(U)a}; print -l -- ${(L)a}; print -l -- ${(C)a}',
+           "HELLO\nTWO WORDS\nhello\ntwo words\nHello\nTwo Words\n", flags=zsh)
+    native("Zsh KSH_ARRAYS scalar length",
+           'a=(hello world); setopt ksharrays; echo "${#a}:${#a[0]}:${#a[@]}"',
+           "5:5:2\n", flags=zsh)
+    native("Zsh split parameter flag", 'value="a::b:"; print -l -- ${(s.:.)value}',
+           "a\nb\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

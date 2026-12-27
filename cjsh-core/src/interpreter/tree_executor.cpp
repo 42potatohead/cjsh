@@ -3621,6 +3621,8 @@ struct ShellScriptInterpreter::ArrayFields {
     bool prefix_names = false;
     std::optional<std::string_view> join = std::nullopt;
     bool unique = false;
+    char case_transform = '\0';
+    std::string_view split_separator;
 };
 
 namespace {
@@ -3632,14 +3634,14 @@ std::string_view zsh_array_flag(std::string_view& expr) {
         return {};
     }
     size_t end = 2;
-    if (expr[1] == 'j') {
+    if (expr[1] == 'j' || expr[1] == 's') {
         const auto close = expr.find(expr[2], 3);
         if (close == std::string_view::npos || close + 1 == expr.size()) {
             return {};
         }
         end = close + 1;
     } else if (expr[1] != '@' && expr[1] != 'k' && expr[1] != 'v' && expr[1] != 'P' &&
-               expr[1] != 'u') {
+               expr[1] != 'u' && expr[1] != 'U' && expr[1] != 'L' && expr[1] != 'C') {
         return {};
     }
     if (expr[end] != ')') {
@@ -3897,6 +3899,42 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
 }
 
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values) {
+    if (!array.split_separator.empty()) {
+        std::vector<std::string> split;
+        for (const auto& value : values) {
+            size_t begin = 0;
+            while (begin <= value.size()) {
+                const size_t end = value.find(array.split_separator, begin);
+                const size_t length = end == std::string::npos ? value.size() - begin : end - begin;
+                if (length != 0) {
+                    split.emplace_back(value.substr(begin, length));
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                begin = end + array.split_separator.size();
+            }
+        }
+        values = std::move(split);
+    }
+    for (auto& value : values) {
+        if (array.case_transform == 'U') {
+            value = string_utils::to_upper_copy(std::move(value));
+        } else if (array.case_transform == 'L') {
+            value = string_utils::to_lower_copy(std::move(value));
+        } else if (array.case_transform == 'C') {
+            bool word_start = true;
+            for (char& ch : value) {
+                const auto byte = static_cast<unsigned char>(ch);
+                if (std::isalpha(byte) != 0) {
+                    ch = static_cast<char>(word_start ? std::toupper(byte) : std::tolower(byte));
+                    word_start = false;
+                } else {
+                    word_start = std::isspace(byte) != 0;
+                }
+            }
+        }
+    }
     if (!array.unique) {
         return;
     }
@@ -4246,6 +4284,10 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             const std::string name(expr.substr(1));
             if (variable_manager.is_indexed_array(name) ||
                 variable_manager.is_associative_array(name)) {
+                if (shell->get_shell_option(ShellOption::KshArrays)) {
+                    const auto value = variable_manager.get_variable_value(name);
+                    return std::to_string(string_utils::character_offsets(value).size() - 1);
+                }
                 return std::to_string(variable_manager.get_array_length(name + "[@]").value_or(0));
             }
         }
@@ -4762,7 +4804,11 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
                 if (!flag.empty() && flag.front() == 'j') {
                     array.join = flag.substr(2, flag.size() - 3);
                 }
+                if (!flag.empty() && flag.front() == 's') {
+                    array.split_separator = flag.substr(2, flag.size() - 3);
+                }
                 array.unique = flag == "u";
+                array.case_transform = flag.size() == 1 ? flag.front() : '\0';
                 return array;
             }
         }

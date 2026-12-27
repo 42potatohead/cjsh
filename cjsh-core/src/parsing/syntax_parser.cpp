@@ -763,7 +763,11 @@ Parser::Token Parser::lex() {
         not_available("process substitution", pos_);
     }
     // A tolerant POSIX scan reads <( as two operators, as the POSIX grammar does.
-    if (is_metachar(ch) && (!process_substitution || !rules_.process_substitution)) {
+    const bool zsh_glob_group = rules_.dialect == config::ShellDialect::Zsh && ch == '(' &&
+                                (allow_zsh_glob_word_ ||
+                                 (in_double_bracket_ && expect_test_pattern_));
+    if (is_metachar(ch) &&
+        ((!process_substitution || !rules_.process_substitution) && !zsh_glob_group)) {
         size_t end = 0;
         const std::string_view op = match_operator(end);
         if (!op.empty()) {
@@ -1009,6 +1013,11 @@ Word Parser::scan_word() {
         if (subscript_close == std::string_view::npos && compact_function_brace_body_ &&
             ch == '}') {
             break;
+        }
+        if (ch == '(' && rules_.dialect == config::ShellDialect::Zsh &&
+            (allow_zsh_glob_word_ || (in_double_bracket_ && expect_test_pattern_))) {
+            word.parts.push_back(scan_extended_glob(pos_));
+            continue;
         }
         if (subscript_close == std::string_view::npos && is_metachar(ch)) {
             if (ch == '<' || ch == '>') {
@@ -2701,7 +2710,16 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             flag = saved;
         }
     } subscript_guard{allow_assignment_subscript_spaces_, allow_assignment_subscript_spaces_};
+    struct ZshGlobWordGuard {
+        bool& flag;
+        bool saved;
+        ~ZshGlobWordGuard() {
+            flag = saved;
+        }
+    } zsh_glob_word_guard{allow_zsh_glob_word_, allow_zsh_glob_word_};
     for (;;) {
+        allow_zsh_glob_word_ = rules_.dialect == config::ShellDialect::Zsh &&
+                               !command.words.empty() && !declaration_command;
         allow_assignment_subscript_spaces_ = command.words.empty() && rules_.array_assignment;
         if (at_redirection()) {
             command.redirections.push_back(parse_redirection());

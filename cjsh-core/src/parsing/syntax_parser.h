@@ -325,6 +325,7 @@ class Parser {
     GrammarRules rules_;
     bool in_double_bracket_ = false;
     bool expect_test_pattern_ = false;
+    bool allow_zsh_glob_word_ = false;
     bool in_regex_group_ = false;  // # is text inside the parentheses of a regular expression
     bool allow_assignment_subscript_spaces_ = false;
     bool array_element_ = false;  // the next word is an element of an array literal

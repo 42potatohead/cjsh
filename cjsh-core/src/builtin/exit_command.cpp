@@ -114,6 +114,10 @@ int exit_command(const std::vector<std::string>& args) {
         exit_code = static_cast<int>(static_cast<unsigned long>(status) & 0xffUL);
     }
 
+    if (config::is_ksh_mode()) {
+        exit_code &= 0xff;
+    }
+
     const auto& initial_args = flags::startup_args();
     const bool invoked_with_dash_c =
         std::find(initial_args.begin(), initial_args.end(), "-c") != initial_args.end();

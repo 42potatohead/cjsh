@@ -104,7 +104,7 @@ std::optional<int> collect_pending_signal_exit_code_slow() {
 }
 
 bool is_terminating_signal_exit_code(int exit_code) {
-    if (exit_code != 128 + SIGINT) {
+    if (exit_code != 128 + SIGINT && exit_code != 256 + SIGINT) {
         return false;
     }
     if (g_shell_interrupted) {

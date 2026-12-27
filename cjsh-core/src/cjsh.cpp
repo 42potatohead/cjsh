@@ -365,5 +365,7 @@ int main(int argc, char* argv[]) {
     // result. the later atexit callback is harmless because cleanup is guarded.
     pipeline_status_utils::set_last_status_env(exit_code);
     cleanup_resources();
-    return cleanup_exit_status.value_or(exit_code);
+    const int status = cleanup_exit_status.value_or(exit_code);
+    // The parent receives an eight-bit exit status even when ksh93 reports 256 + signal.
+    return config::is_ksh_mode() && status > 256 ? status - 128 : status;
 }

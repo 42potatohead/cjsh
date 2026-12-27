@@ -424,7 +424,7 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
     (void)std::clog.flush();
     (void)std::fflush(nullptr);
     read_command_flush_buffer();
-    _exit(exit_code);
+    exec_utils::exit_child_with_status(exit_code);
 }
 
 // invoke already expanded arguments with temporary positional parameters and a

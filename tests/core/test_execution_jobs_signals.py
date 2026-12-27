@@ -133,6 +133,19 @@ echo survived
                 result, _ = self.run_shell("trap '' INT; " + child + "; echo after", args)
                 self.assertEqual((result.returncode, result.stdout), (0, "after\n"))
 
+    def test_ksh93_distinguishes_signals_from_normal_exit_statuses(self) -> None:
+        args = ["--dialect", "ksh93"]
+        child = "/bin/sh -c 'kill -TERM $$'"
+        for command in (child, "(" + child + ")", "a=$(" + child + ")",
+                        "true | " + child, child + ' & pid=$!; wait "$pid"'):
+            with self.subTest(command=command):
+                result, _ = self.run_shell(command + '; echo "$?"; /bin/sh -c "exit 143"; echo "$?"', args)
+                self.assertEqual((result.returncode, result.stdout), (0, "271\n143\n"))
+        for suffix, expected in (("", 143), ("; exit", 15), ('; exit "$?"', 15)):
+            with self.subTest(suffix=suffix):
+                result, _ = self.run_shell(child + ' & pid=$!; wait "$pid"' + suffix, args)
+                self.assertEqual(result.returncode, expected)
+
     def test_script_dialects_ignore_interactive_term_until_a_trap(self) -> None:
         script = "kill -s TERM $$; echo alive; trap 'echo caught' TERM; kill -s TERM $$"
         for name in ("dash", "ksh93", "zsh"):

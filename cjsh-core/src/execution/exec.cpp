@@ -430,7 +430,7 @@ CommandExecutionPlan resolve_command_exec_plan(
     (void)fflush(stdout);
     (void)fflush(stderr);
     read_command_flush_buffer();
-    _exit(status);
+    exec_utils::exit_child_with_status(status);
 }
 
 [[noreturn]] void exec_builtin_or_external_child(const std::vector<std::string>& cmd_args,
@@ -1005,7 +1005,7 @@ ProcessSubstitutionResources setup_process_substitutions(
                     exec_utils::exit_child_after_exception();
                 }
                 read_command_flush_buffer();
-                _exit(result);
+                exec_utils::exit_child_with_status(result);
             }
 
             cjsh_filesystem::safe_close(readiness_pipe[1]);

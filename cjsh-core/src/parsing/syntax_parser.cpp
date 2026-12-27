@@ -186,9 +186,9 @@ bool is_redirection_operator(std::string_view op) {
             return op.size() == 1 || op == "<&" || op == "<>" || op == "<<" || op == "<<-" ||
                    op == "<<<";
         case '>':
-            return op.size() == 1 || op == ">>" || op == ">&" || op == ">|";
+            return op.size() == 1 || op == ">>" || op == ">&" || op == ">|" || op == ">>|";
         case '&':
-            return op == "&>" || op == "&>>";
+            return op == "&>" || op == "&>>" || op == "&>|" || op == "&>>|";
         default:
             return false;
     }
@@ -622,6 +622,31 @@ std::string_view Parser::match_operator(size_t& end) {
         not_available("'" + std::string(op) + "'", pos_);
     };
 
+    // Normalize the Zsh append and clobber operators before parsing their targets.
+    const auto output_operator = [&](std::string_view op, size_t after) -> std::string_view {
+        end = after;
+        if (rules_.dialect != config::ShellDialect::Zsh) {
+            return op;
+        }
+        size_t next = next_pos(end);
+        if (op == ">>" && next < size && data[next] == '&') {
+            op = "&>>";
+            end = next + 1;
+            next = next_pos(end);
+        }
+        if (next < size && (data[next] == '!' || data[next] == '|')) {
+            end = next + 1;
+            if (op == ">") {
+                return ">|";
+            }
+            if (op == ">>") {
+                return ">>|";
+            }
+            return op == "&>>" ? "&>>|" : "&>|";
+        }
+        return op;
+    };
+
     const size_t p0 = next_pos(pos_);
     if (p0 >= size) {
         return {};
@@ -703,20 +728,17 @@ std::string_view Parser::match_operator(size_t& end) {
             const size_t p1 = next_pos(p0 + 1);
             if (p1 < size) {
                 if (data[p1] == '>') {
-                    end = p1 + 1;
-                    return ">>";
+                    return output_operator(">>", p1 + 1);
                 }
                 if (data[p1] == '&') {
-                    end = p1 + 1;
-                    return ">&";
+                    return output_operator(">&", p1 + 1);
                 }
                 if (data[p1] == '|') {
                     end = p1 + 1;
                     return ">|";
                 }
             }
-            end = p0 + 1;
-            return ">";
+            return output_operator(">", p0 + 1);
         }
         case '&': {
             const size_t p1 = next_pos(p0 + 1);
@@ -725,10 +747,10 @@ std::string_view Parser::match_operator(size_t& end) {
                     const size_t p2 = next_pos(p1 + 1);
                     if (p2 < size && data[p2] == '>' &&
                         accept_gated("&>>", rules_.redirect_output_and_error, p2 + 1)) {
-                        return "&>>";
+                        return output_operator("&>>", p2 + 1);
                     }
                     if (accept_gated("&>", rules_.redirect_output_and_error, p1 + 1)) {
-                        return "&>";
+                        return output_operator("&>", p1 + 1);
                     }
                 } else if (data[p1] == '^') {
                     const size_t p2 = next_pos(p1 + 1);

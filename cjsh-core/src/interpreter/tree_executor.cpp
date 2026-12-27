@@ -202,10 +202,13 @@ CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect
                : fd == STDERR_FILENO           ? Type::StderrOutput
                                                : Type::FdOutput;
     }
-    if (redirect.op == ">>") {
+    if (redirect.op == ">>" || redirect.op == "&>>") {
         return Type::Append;
     }
-    if (redirect.op == ">|") {
+    if (redirect.op == ">>|" || redirect.op == "&>>|") {
+        return Type::ForceAppend;
+    }
+    if (redirect.op == ">|" || redirect.op == "&>|") {
         return Type::ForceOutput;
     }
     if (redirect.op == "<>") {
@@ -213,10 +216,6 @@ CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect
     }
     if (redirect.op == "&>") {
         return Type::BothOutput;
-    }
-    // execute_expanded_pipeline adds 2>&1 after the append.
-    if (redirect.op == "&>>" && fd == -1) {
-        return Type::Append;
     }
     if (redirect.op == "<<<") {
         return Type::HereString;
@@ -671,7 +670,7 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
             if (redirection.op == "<<<") {
                 return PosixTreeIssue{"POSIX004", "Here-strings are disabled in POSIX mode"};
             }
-            if (redirection.op == "&>" || redirection.op == "&>>") {
+            if (redirection.op.rfind("&>", 0) == 0) {
                 return PosixTreeIssue{"POSIX008", "'&>' redirections are disabled in POSIX mode"};
             }
             if (const auto issue = check_word(redirection.target, allow_runtime)) {
@@ -1906,9 +1905,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     fd = STDIN_FILENO;
                 }
                 prepared.add_redirection(type, std::move(value), fd, target);
-                if (redirect.op == "&>>") {
+                if (redirect.op.rfind("&>", 0) == 0 && type != CommandRedirectionType::BothOutput) {
                     prepared.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
-                                             STDOUT_FILENO);
+                                             fd < 0 ? STDOUT_FILENO : fd);
                 }
             }
             prepared.named_fds = allocated_named_fds;
@@ -6010,9 +6009,9 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
             fd = STDIN_FILENO;
         }
         prepared_redirs.add_redirection(type, std::move(value), fd, target);
-        if (redirect.op == "&>>") {
+        if (redirect.op.rfind("&>", 0) == 0 && type != CommandRedirectionType::BothOutput) {
             prepared_redirs.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
-                                            STDOUT_FILENO);
+                                            fd < 0 ? STDOUT_FILENO : fd);
         }
     }
 

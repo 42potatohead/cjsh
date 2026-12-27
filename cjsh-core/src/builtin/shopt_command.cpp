@@ -180,6 +180,7 @@ namespace {
 constexpr ZshOption zsh_options[] = {
     {"aliases", ShellOption::ExpandAliases, 0, true},
     {"allexport", ShellOption::Allexport, 'a'},
+    {"appendcreate", ShellOption::AppendCreate},
     {"autocd", ShellOption::Autocd, 'J'},
     {"autolist", ShellOption::AutoList, '9', true},
     {"badpattern", ShellOption::BadPattern, '2', true, false, true},
@@ -188,6 +189,7 @@ constexpr ZshOption zsh_options[] = {
     {"caseglob", ShellOption::Nocaseglob, 0, true, true},
     {"cdablevars", ShellOption::CdableVars, 'T'},
     {"clobber", ShellOption::Noclobber, 'C', true, true},
+    {"clobberempty", ShellOption::ClobberEmpty},
     {"errexit", ShellOption::Errexit, 'e'},
     {"exec", ShellOption::Noexec, 'n', true, true},
     {"extendedglob", ShellOption::Extglob},

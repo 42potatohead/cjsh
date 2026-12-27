@@ -1246,6 +1246,13 @@ void detach_redirected_substitutions(ProcessSubstitutionResources& resources) {
                    children.end());
 }
 
+int append_flags(CommandRedirectionType type) {
+    const bool require_file = config::is_zsh_mode() && type == CommandRedirectionType::Append &&
+                              shell && shell->get_shell_option(ShellOption::Noclobber) &&
+                              !shell->get_shell_option(ShellOption::AppendCreate);
+    return O_WRONLY | O_APPEND | (require_file ? 0 : O_CREAT);
+}
+
 // apply operations left to right, including repeated targets and descriptor closes.
 // descriptor duplication observes the source as it exists at that point, so summary
 // fields cannot replace this sequence. callers decide how to report or unwind errors.
@@ -1298,10 +1305,11 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                     return false;
                 }
                 break;
+            case CommandRedirectionType::ForceAppend:
             case CommandRedirectionType::Append:
                 if (!redirect_file(redirection.value,
                                    redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO,
-                                   O_WRONLY | O_CREAT | O_APPEND, true)) {
+                                   append_flags(redirection.type), true)) {
                     return false;
                 }
                 break;
@@ -1503,13 +1511,14 @@ pid_t spawn_external_command_with_actions(
                 set_fd_state(target_fd, true);
                 break;
             }
+            case CommandRedirectionType::ForceAppend:
             case CommandRedirectionType::Append: {
                 if (redirection.value.empty()) {
                     return -1;
                 }
                 const int target_fd = redirection.fd >= 0 ? redirection.fd : STDOUT_FILENO;
                 planned.push_back({PlannedAction::Kind::Open, target_fd, -1,
-                                   O_WRONLY | O_CREAT | O_APPEND, redirection.value.c_str()});
+                                   append_flags(redirection.type), redirection.value.c_str()});
                 set_fd_state(target_fd, true);
                 break;
             }
@@ -2523,6 +2532,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         [](const CommandRedirection& redirection) {
                             return redirection.type == CommandRedirectionType::Output ||
                                    redirection.type == CommandRedirectionType::ForceOutput ||
+                                   redirection.type == CommandRedirectionType::ForceAppend ||
                                    redirection.type == CommandRedirectionType::Append ||
                                    redirection.type == CommandRedirectionType::StderrOutput;
                         });

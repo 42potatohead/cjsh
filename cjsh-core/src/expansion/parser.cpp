@@ -82,6 +82,7 @@ int CommandRedirection::destination_fd() const {
         case CommandRedirectionType::BothOutput:
             return STDOUT_FILENO;
         case CommandRedirectionType::Append:
+        case CommandRedirectionType::ForceAppend:
         case CommandRedirectionType::ForceOutput:
             return fd >= 0 ? fd : STDOUT_FILENO;
         case CommandRedirectionType::StderrOutput:

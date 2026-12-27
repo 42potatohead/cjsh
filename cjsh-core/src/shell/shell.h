@@ -118,6 +118,8 @@ enum class ShellOption : std::uint8_t {
     ShWordSplit,
     GlobSubst,
     BadPattern,
+    AppendCreate,
+    ClobberEmpty,
     KshArrays,
     FunctionArgZero,
     Rcs,

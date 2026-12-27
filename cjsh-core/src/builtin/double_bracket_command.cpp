@@ -34,8 +34,8 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "shopt_command.h"
-#include "test_expression_utils.h"
 #include "string_utils.h"
+#include "test_expression_utils.h"
 
 #include <regex.h>
 #include <cstddef>
@@ -49,6 +49,12 @@ bool evaluate_unary_condition(const std::string& op, const std::string& operand)
         }
         if (config::is_zsh_mode()) {
             return zsh_option_enabled(operand, shell.get());
+        }
+        if (config::is_ksh_mode()) {
+            const bool exists = !operand.empty() && operand.front() == '?';
+            bool enabled = true;
+            const auto option = parse_ksh_option(exists ? operand.substr(1) : operand, enabled);
+            return option && (exists || (shell && shell->get_shell_option(*option) == enabled));
         }
         const auto option = parse_shell_option(operand);
         return option && shell && shell->get_shell_option(*option);

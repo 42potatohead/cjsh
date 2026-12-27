@@ -1058,6 +1058,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                     const std::string_view cmd_name =
                         source.substr(head.span.begin, head.span.end - head.span.begin);
                     if (is_fast_standalone_builtin(cmd_name) &&
+                        !(config::is_ksh_mode() && (cmd_name == "test" || cmd_name == "[")) &&
                         !shell->get_builtins()->is_builtin_disabled(std::string(cmd_name)) &&
                         (functions.empty() || !has_function(std::string(cmd_name))) &&
                         std::none_of(stage.words.begin(), stage.words.end(),
@@ -2571,16 +2572,9 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             return *result ? 0 : 1;
         }
         try {
-            std::optional<double> lhs;
-            std::optional<double> rhs;
-            const auto x = evaluate_arithmetic_expression(left, &lhs);
-            const auto y = evaluate_arithmetic_expression(right, &rhs);
-            const bool match = lhs || rhs
-                                   ? test_expression_utils::evaluate_numeric_comparison(
-                                         lhs.value_or(static_cast<double>(x)), op,
-                                         rhs.value_or(static_cast<double>(y)))
-                                   : test_expression_utils::evaluate_numeric_comparison(x, op, y);
-            return match ? 0 : 1;
+            return test_expression_utils::evaluate_arithmetic_comparison(*this, left, op, right)
+                       ? 0
+                       : 1;
         } catch (const ArithmeticError& error) {
             if (config::is_ksh_mode() || config::is_zsh_mode()) {
                 throw;
@@ -8756,6 +8750,20 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 scalar_operands = (alias_operands || declaration_utility(prepared.args[name])) &&
                                   (!config::is_zsh_mode() || literal_utility);
             }
+        }
+    }
+    // ksh93 supplies fd 1 for a literal test -t before it expands the words.
+    if (config::is_ksh_mode() && literal_utility && prepared.args.size() >= first + 2 &&
+        prepared.args.size() - first == command.words.size()) {
+        auto& args = prepared.args;
+        const bool bracket = args[first] == "[" && args.back() == "]";
+        const auto operand = first + (args[first + 1] == "!" ? 2 : 1);
+        if ((bracket || args[first] == "test") && operand + (bracket ? 2 : 1) == args.size() &&
+            args[operand] == "-t" &&
+            std::none_of(command.words.begin(), command.words.end(), [](const syntax::Word& word) {
+                return std::any_of(word.parts.begin(), word.parts.end(), word_part_has_expansion);
+            })) {
+            args.insert(args.end() - (bracket ? 1 : 0), "1");
         }
     }
     // The environment of a command has no array elements.

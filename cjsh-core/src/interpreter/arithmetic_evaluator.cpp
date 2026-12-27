@@ -167,6 +167,11 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
     peek_pos_ = std::string_view::npos;
     skip_ = 0;
     skip_spaces();
+    // ksh93 ignores leading plus signs and preserves an assignment target after them.
+    while (floating_ && !floating_->zsh && peek_op().op == Op::Add) {
+        ++pos_;
+        skip_spaces();
+    }
     if (pos_ >= text_.size()) {
         return 0;
     }

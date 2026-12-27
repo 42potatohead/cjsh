@@ -82,6 +82,8 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None, arguments
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ('test -t wrong 2>/dev/null; echo "$?"; [ -t ]; echo "$?"', '1\n1\n'),
+    ('test \'\' -eq 0; echo "$?"; test \' \' -lt 1; echo "$?"', '0\n0\n'),
     ('alias cj_sub=echo; echo "$(cj_sub sub)"', 'sub\n'),
     ('alias cj_alias=echo; eval "cj_alias ok"', 'ok\n'),
     ("alias cj_probe=echo; echo 'cj_probe ok' >child; . ./child", 'ok\n'),
@@ -150,6 +152,10 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ('[ -a / ] 2>/dev/null; echo "$?"; test -N / 2>/dev/null; echo "$?"; test -e /; echo "$?"',
+         '2\n2\n0\n'),
+        ('[ -z -a ] ] 2>/dev/null; echo "$?"; [ -z -a -a ]; echo "$?"; test -n -a x 2>/dev/null; echo "$?"',
+         '2\n1\n2\n'),
         ('alias cj_a=echo; alias -p cj_a 2>/dev/null; echo "$?"', "'cj_a=echo'\n1\n"),
         ('command local a=b; echo "$?:${a-unset}"; command local -; echo "$?"', '0:unset\n0\n'),
         ('f() { return 360; }; f; echo "$?"; f() { return " 42 "; }; f; echo "$?"', '360\n42\n'),
@@ -231,6 +237,21 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('echo "$(( + )):$(( + + ))"; i=1; echo "$((+i=42)):$i"; test + -eq 0; echo "$?"', '0:0\n42:42\n0\n'),
+        ('test ! -a /; echo "$?"; test ! -o glob; echo "$?"; test ! -a \'\'; echo "$?"', '1\n1\n0\n'),
+        ('op=-t; test $op; echo "$?"; test -t; echo "$?"; test -t $missing; echo "$?"; test ! -t; echo "$?"',
+         '0\n1\n0\n0\n'),
+        ('test -t; echo "$?"\n[ -t ]; echo "$?"\ntest ! -t; echo "$?"', '1\n1\n0\n'),
+        ('set -u; test not_defined -eq 0 2>/dev/null; echo "$?"', '2\n'),
+        ('a=3; test \'a+1\' -eq 4; echo "$?"; [ \'a+=2\' -eq 5 ]; echo "$?:$a"; test b -eq 0; echo "$?"',
+         '0\n0:5\n0\n'),
+        ('[ 0xff -eq 255 ]; echo "$?"; [ -64#a -eq -10 ]; echo "$?"; test 1.5 -lt 1.75; echo "$?"',
+         '0\n0\n0\n'),
+        ('test 1/0 -eq 0 2>/dev/null; echo "$?"; [ 1+ -eq 1 ] 2>/dev/null; echo "$?"', '2\n2\n'),
+        ('test -o glob; echo "$?"; test -o \'?errexit\'; echo "$?"; test -o \'?missing\'; echo "$?"; set -f; [[ -o glob ]]; echo "$?"',
+         '0\n0\n1\n1\n'),
+        ('[ -z -a ] ]; echo "$?"; [ -z -a -a ] 2>/dev/null; echo "$?"; test -n x extra; echo "$?"; test -z y extra; echo "$?"',
+         '1\n2\n0\n1\n'),
         ('alias cj_a=echo cj_b=\'a b\'; alias -p cj_b; alias cj_a none 2>/dev/null; echo "$?"',
          "alias cj_b='a b'\ncj_a=echo\n1\n"),
         ('alias cj_a=echo nonexistent_cj; echo "$?"; alias cj_b=foo cj_a; echo "$?"; alias cj_a',
@@ -507,6 +528,13 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('touch -t 202001020305 f; [ -N f ]; echo "$?"; [[ -N f ]]; echo "$?"', '0\n0\n'),
+        ('test -a / 2>/dev/null; echo "$?"; test -R HOME 2>/dev/null; echo "$?"; test -o nounset 2>/dev/null; echo "$?"',
+         '2\n2\n2\n'),
+        ('[ / -nt missing ]; echo "$?"; test missing -ot /; echo "$?"; [[ / -nt missing ]]; echo "$?"; [[ missing -ot / ]]; echo "$?"',
+         '1\n1\n1\n1\n'),
+        ('test \' 1\' -eq 1; echo "$?"; test \'1 \' -eq 1 2>/dev/null; echo "$?"; [ - -eq 0 ]; echo "$?"',
+         '0\n2\n0\n'),
         ('alias cj_a=echo cj_b=\'a b\'; alias -L cj_b; alias cj_a none; echo "$?"',
          "alias cj_b='a b'\ncj_a=echo\n1\n"),
         ('alias cj_a=echo; alias -p cj_a 2>/dev/null; echo "$?"; unalias 2>/dev/null; echo "$?"', '1\n1\n'),

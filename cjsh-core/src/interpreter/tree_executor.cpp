@@ -3603,6 +3603,7 @@ struct ShellScriptInterpreter::ArrayFields {
     std::string_view operation;
     bool prefix_names = false;
     std::optional<std::string_view> join = std::nullopt;
+    bool unique = false;
 };
 
 namespace {
@@ -3620,7 +3621,8 @@ std::string_view zsh_array_flag(std::string_view& expr) {
             return {};
         }
         end = close + 1;
-    } else if (expr[1] != '@' && expr[1] != 'k' && expr[1] != 'v' && expr[1] != 'P') {
+    } else if (expr[1] != '@' && expr[1] != 'k' && expr[1] != 'v' && expr[1] != 'P' &&
+               expr[1] != 'u') {
         return {};
     }
     if (expr[end] != ')') {
@@ -3875,6 +3877,20 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
         values.push_back(std::move(array.keys ? key : value));
     }
     return values;
+}
+
+void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values) {
+    if (!array.unique) {
+        return;
+    }
+    std::vector<std::string> unique;
+    unique.reserve(values.size());
+    for (auto& value : values) {
+        if (std::find(unique.begin(), unique.end(), value) == unique.end()) {
+            unique.push_back(std::move(value));
+        }
+    }
+    values = std::move(unique);
 }
 
 // The text of an array where the shell does not split fields, as in an assignment.
@@ -4728,6 +4744,7 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
                 if (!flag.empty() && flag.front() == 'j') {
                     array.join = flag.substr(2, flag.size() - 3);
                 }
+                array.unique = flag == "u";
                 return array;
             }
         }
@@ -5907,6 +5924,7 @@ bool ShellScriptInterpreter::expand_parameter_value(
     if (array) {
         auto values = is_array_slice(array->operation) ? std::vector<std::string>{}
                                                        : array_values(variable_manager, *array);
+        apply_zsh_array_flags(*array, values);
         const auto operand = apply_array_operation(part, source, quoted, *array, parameter, values);
         out += operand ? expand_parameter_operand(part, source, quoted, *operand, emit_default)
                        : join_array(values, *array, quoted);
@@ -7929,6 +7947,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     auto values = is_array_slice(array->operation)
                                       ? std::vector<std::string>{}
                                       : array_values(variable_manager, *array);
+                    apply_zsh_array_flags(*array, values);
                     if (const auto operand = apply_array_operation(part, source, quoted, *array,
                                                                    parameter, values)) {
                         if (quoted && operand->begin == operand->end) {

@@ -435,6 +435,9 @@ def main():
            "typeset -a a=( one 'two words' )\n"
            "typeset -A assoc=( [x]='y z' )\n"
            "typeset empty=''\ntypeset empty=''\n", flags=zsh)
+    native("Zsh unique array flag",
+           'a=(x y x "two words" y); print -l -- ${(u)a}',
+           "x\ny\ntwo words\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

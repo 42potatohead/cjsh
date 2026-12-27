@@ -735,6 +735,8 @@ def main():
            "(( 1 )); echo status:$?", "status:127\n", flags=dash)
     native("dash treats unset arithmetic variables as zero",
            'set -u; x=$(( y + 5 )); echo "x=$x"', "x=5\n", flags=dash)
+    native("dash rejects quotes in arithmetic expansion",
+           'echo $(( "1 + 2" * 3 ))', "", 2, dash)
     native("dash empty aliases keep arithmetic-looking commands as subshells",
            "alias a=\n\na (( var = 0 ))\necho done", "done\n", flags=dash)
     native("dash treats [[ as a command", "[[ 1 == 1 ]]; echo \"$?\"", "127\n", flags=dash)

@@ -698,10 +698,14 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                               (!operand.has_assignment ||
                                (local_scope && !variable_manager.is_associative_array(base_name))));
 
+        if (config::is_zsh_mode() && opts.readonly_action == AttributeAction::Clear) {
+            readonly_manager_clear(base_name);
+        }
+
         // a readonly name keeps its value and type, and a function cannot shadow it.
         if (readonly_manager_is_declared(base_name) &&
             (operand.has_assignment || local_scope || associative || indexed ||
-             opts.readonly_action == AttributeAction::Clear ||
+             (opts.readonly_action == AttributeAction::Clear && !config::is_zsh_mode()) ||
              opts.nameref_action == AttributeAction::Set)) {
             fail(base_name + ": readonly variable");
             continue;

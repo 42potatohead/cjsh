@@ -444,6 +444,9 @@ def main():
            "typeset -g x=global\nexport y=exported\ntypeset z=local\n", flags=zsh)
     native("Zsh typeset rejects namerefs", 'typeset -n ref=target; echo "status=$?"',
            "status=1\n", flags=zsh)
+    native("Zsh typeset clears readonly attributes",
+           'readonly r=r1; typeset +r r=r2; echo "status=$? r=$r"; r=r3; echo "r=$r"',
+           "status=0 r=r2\nr=r3\n", flags=zsh)
     native("Zsh unique array flag",
            'a=(x y x "two words" y); print -l -- ${(u)a}',
            "x\ny\ntwo words\n", flags=zsh)

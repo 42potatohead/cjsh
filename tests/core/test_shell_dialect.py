@@ -456,6 +456,10 @@ def main():
     native("dash echo maps invalid hex escapes to NUL",
            "echo '\\x' '\\xg' | od -A n -t x1 | awk '{ $1=$1; print }'",
            "00 20 00 67 0a\n\n", flags=dash)
+    native("dash removes positional prefix and suffix from edge values",
+           'set -- 1a 2a 3a; printf "<%s>\\n" ${@%a} ${*%a}; set -- a1 a2 a3; '
+           'printf "<%s>\\n" ${@#a}',
+           "<1a>\n<2a>\n<3>\n<1a>\n<2a>\n<3>\n<1>\n<a2>\n<a3>\n", flags=dash)
     native("dash unset reveals outer locals",
            "value=global; inner() { local value=inner; unset value; echo $value; }; "
            "outer() { local value=outer; inner; echo $value; unset value; echo $value; }; outer",

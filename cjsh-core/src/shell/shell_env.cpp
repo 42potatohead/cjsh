@@ -447,6 +447,9 @@ void setup_environment_variables(const char* argv0) {
         env_vars().insert_or_assign("PATH", cjsh_filesystem::default_utility_path());
     }
     // POSIX: OPTIND is 1 when the shell starts, whatever the environment held.
+    if (config::is_zsh_mode() && getenv("OPTARG") == nullptr) {
+        env_vars().insert_or_assign("OPTARG", "");
+    }
     if (getenv("OPTIND") != nullptr) {
         (void)cjsh_env::set_process_env("OPTIND", "1", 1);
     } else {

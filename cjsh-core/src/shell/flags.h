@@ -59,6 +59,13 @@ const std::vector<std::string>& get_positional_parameters();
 std::string get_positional_parameter(size_t index);
 size_t get_positional_parameter_count();
 
+// dash keeps the option cursor with the positional parameters. OPTIND reports its position.
+struct GetoptsPosition {
+    int argument = 1;
+    int character = 1;
+};
+GetoptsPosition& dash_getopts();
+
 class ScopedPositionalParameters {
    public:
     explicit ScopedPositionalParameters(std::vector<std::string> params);
@@ -73,6 +80,7 @@ class ScopedPositionalParameters {
     std::vector<std::string> saved_;
     size_t saved_offset_;
     bool saved_assigned_;
+    GetoptsPosition saved_getopts_;
     bool keep_ = false;
 };
 

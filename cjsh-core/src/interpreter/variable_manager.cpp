@@ -94,7 +94,8 @@ void reset_getopts_pos_if_optind(const std::string& name, std::string_view value
         return;
     }
     int parsed_optind = 0;
-    if (!numeric_utils::parse_int_strict(value, parsed_optind) || parsed_optind <= 1) {
+    if (!numeric_utils::parse_int_strict(value, parsed_optind) || parsed_optind <= 0 ||
+        (parsed_optind == 1 && !config::is_zsh_mode())) {
         (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
     }
 }

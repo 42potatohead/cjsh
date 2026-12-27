@@ -625,7 +625,13 @@ void compact_positional_parameters() {
 
 }  // namespace
 
+GetoptsPosition& dash_getopts() {
+    static GetoptsPosition position;
+    return position;
+}
+
 void set_positional_parameters(const std::vector<std::string>& params) {
+    dash_getopts() = {};
     positional_parameters = params;
     positional_offset = 0;
     positional_assigned = true;
@@ -634,7 +640,8 @@ void set_positional_parameters(const std::vector<std::string>& params) {
 ScopedPositionalParameters::ScopedPositionalParameters(std::vector<std::string> params)
     : saved_(std::move(params)),
       saved_offset_(positional_offset),
-      saved_assigned_(positional_assigned) {
+      saved_assigned_(positional_assigned),
+      saved_getopts_(std::exchange(dash_getopts(), {})) {
     positional_parameters.swap(saved_);
     positional_offset = 0;
     positional_assigned = false;
@@ -652,6 +659,7 @@ ScopedPositionalParameters::~ScopedPositionalParameters() {
     positional_parameters.swap(saved_);
     positional_offset = saved_offset_;
     positional_assigned = saved_assigned_;
+    dash_getopts() = saved_getopts_;
 }
 
 // discard leading positional arguments without changing $0. this storage helper
@@ -662,6 +670,7 @@ int shift_positional_parameters(int count) {
         return 1;
     }
 
+    dash_getopts() = {};
     if (static_cast<std::size_t>(count) >= get_positional_parameter_count()) {
         positional_parameters.clear();
         positional_offset = 0;

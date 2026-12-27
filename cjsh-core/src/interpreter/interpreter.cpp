@@ -456,6 +456,10 @@ int ShellScriptInterpreter::execute_function_call(
         ++shared_function_depth_;
     } else {
         variable_manager.push_scope(config::is_ksh_mode());
+        if (config::is_zsh_mode() || config::is_ksh_mode()) {
+            variable_manager.set_local_variable("OPTIND", "1");
+            (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
+        }
     }
     const size_t active_func_depth = variable_manager.function_scope_depth();
     const std::string call_source =

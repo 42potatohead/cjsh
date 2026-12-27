@@ -537,6 +537,10 @@ def main():
            'echo "${a[1,3]}|${a[-2,-1]}|${a[-1]:u}|${#a[1,-1]}"', "one z | x|X|10000001\n", flags=zsh)
     native("Zsh sparse array length", 'a=(one); a[10000002]=x; echo "$#a:${#a[@]}"; echo "$a"',
            "10000002:10000002\n", 1, zsh)
+    native("Zsh ignores out-of-range negative array unsets",
+           'a=(one); unset -v "a[-2]"; echo "status=$? value=${a[1]}"; '
+           'unset -v "a[-3]"; echo "status=$? value=${a[1]}"',
+           "status=0 value=one\nstatus=0 value=one\n", flags=zsh)
     native("Zsh function description", "f() { :; }; whence -v f", "f is a shell function from zsh\n", flags=zsh)
     native("Zsh missing name", "whence", "", 1, zsh)
     native("KornShell missing name", "whence", "", 2, ksh)

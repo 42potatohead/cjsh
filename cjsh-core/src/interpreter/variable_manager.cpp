@@ -1772,7 +1772,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         }
         bool out_of_bounds = false;
         const auto index = evaluate_array_index_expression(parsed.index, array, &out_of_bounds);
-        if (out_of_bounds && !config::is_posix_mode()) {
+        if (out_of_bounds && !config::is_posix_mode() && !config::is_zsh_mode()) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "unset",
                          "[" + parsed.index + "]: bad array subscript",

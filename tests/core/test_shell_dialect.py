@@ -408,6 +408,9 @@ def main():
     native("dash skips invalid substitutions in unselected branches",
            'if test -f /; then echo ${%}; else echo ok; fi', "ok\n", flags=dash)
     native("dash rejects invalid substitutions when reached", 'echo ${%}', "", 2, dash)
+    native("dash test resolves ambiguous parentheses before ==",
+           "test '(' == ')'; echo status:$?; test 0 -eq 0 -a '(' == ')'; echo status:$?",
+           "status:0\nstatus:0\n", flags=dash)
     for source in ("file", "eval", "dot", "source", "stdin"):
         result = run(cjsh, ["--no-config", *dash], "echo ${%}\necho after", source=source)
         check("dash invalid substitution in " + source, result[:2], (2, ""))

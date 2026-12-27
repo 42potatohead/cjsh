@@ -4896,8 +4896,11 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const bool check_null = array.operation.front() == ':';
     const char symbol = array.operation[check_null ? 1 : 0];
     const auto operand = operand_span(part, source, array.operation.size() - (check_null ? 2 : 1));
-    const bool null = quoted && array.star ? join_array(values, array, quoted).empty()
-                                           : values.size() == 1 && values.front().empty();
+    const bool positional_parameter = array.name == "@" || array.name == "*";
+    const bool null = ((config::is_dash_mode() && positional_parameter) ||
+                       (quoted && array.star))
+                          ? join_array(values, array, quoted).empty()
+                          : values.size() == 1 && values.front().empty();
     const bool present = !values.empty() && !(check_null && null);
     if (symbol == '+') {
         if (present) {
@@ -8029,6 +8032,10 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         if (quoted) {
                             fields.quoted(values[i]);
                         } else {
+                            if (config::is_dash_mode() && ifs.empty() &&
+                                (array->name == "@" || array->name == "*") && values[i].empty()) {
+                                fields.mark_started();
+                            }
                             fields.expansion(values[i], split_fields);
                         }
                     }

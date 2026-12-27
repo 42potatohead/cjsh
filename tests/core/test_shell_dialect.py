@@ -463,6 +463,25 @@ def main():
            "printf '%s\\n' 'echo src:$1:$2' > src; set -- one two; . ./src args to src; "
            "echo after:$1:$2:$#",
            "src:one:two\nafter:one:two:2\n", flags=dash)
+    dash_empty_ifs_fields = (
+        'set -- "" "" "" "" ""; IFS=; printf "<%s>\\n" =$@=; printf "<%s>\\n" =$*='
+    )
+    expected_empty_ifs_fields = "<=>\n<>\n<>\n<>\n<=>\n<=>\n<>\n<>\n<>\n<=>\n"
+    if dash_reference:
+        check("reference dash preserves empty positional fields with empty IFS",
+              run(dash_reference, [], dash_empty_ifs_fields, source="command")[:2],
+              (0, expected_empty_ifs_fields))
+    native("dash preserves empty positional fields with empty IFS", dash_empty_ifs_fields,
+           expected_empty_ifs_fields, flags=dash)
+    dash_empty_ifs_test = (
+        'set -- "" ""; IFS=; printf "<%s>\\n" "${*:+plus}:${@:+plus}:${*+plus}:${@+plus}"'
+    )
+    if dash_reference:
+        check("reference dash tests joined positional parameters with empty IFS",
+              run(dash_reference, [], dash_empty_ifs_test, source="command")[:2],
+              (0, "<::plus:plus>\n"))
+    native("dash tests joined positional parameters with empty IFS", dash_empty_ifs_test,
+           "<::plus:plus>\n", flags=dash)
     dash_dot_args = (
         "printf '%s\\n' 'echo source-args:$@' >source.sh; . ./source.sh foo bar; echo status:$?"
     )

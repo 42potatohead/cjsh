@@ -32,6 +32,7 @@
 #include "builtin_help.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
@@ -74,6 +75,7 @@ struct DeclareOptions {
     bool function_name_only = false;
     bool global_scope = false;
     bool inherit = false;
+    std::optional<int> float_precision;
 };
 
 bool is_typeset_alias(const std::string& command_name) {
@@ -149,17 +151,38 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             return true;
         case 'l':
             opts.lowercase_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
+            if (config::is_ksh_mode() && prefix == '-') {
+                opts.uppercase_action = AttributeAction::Clear;
+                opts.capitalize_action = AttributeAction::Clear;
+            }
             return true;
         case 'u':
             opts.uppercase_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
+            if (config::is_ksh_mode() && prefix == '-') {
+                opts.lowercase_action = AttributeAction::Clear;
+                opts.capitalize_action = AttributeAction::Clear;
+            }
             return true;
         case 'c':
             opts.capitalize_action =
                 (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
+            if (config::is_ksh_mode() && prefix == '-') {
+                opts.lowercase_action = AttributeAction::Clear;
+                opts.uppercase_action = AttributeAction::Clear;
+            }
             return true;
         default:
             return print_invalid_option(command_name, prefix, option);
     }
+}
+
+bool parse_float_precision(std::string_view text, int& precision) {
+    if (text.empty()) {
+        return false;
+    }
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), precision);
+    return error == std::errc{} && end == text.data() + text.size() && precision >= 0 &&
+           precision <= 999;
 }
 
 bool parse_declare_options(const std::vector<std::string>& args, const std::string& command_name,
@@ -184,6 +207,28 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
 
         const char prefix = token[0];
         for (size_t j = 1; j < token.size(); ++j) {
+            if (token[j] == 'F' && command_name == "typeset" && config::is_ksh_mode()) {
+                if (j + 1 < token.size()) {
+                    int precision = 0;
+                    if (!parse_float_precision(std::string_view(token).substr(j + 1), precision)) {
+                        return print_invalid_option(command_name, token);
+                    }
+                    opts.float_precision = precision;
+                    if (!apply_option_char(prefix, token[j], command_name, opts)) {
+                        return false;
+                    }
+                    break;
+                } else if (i + 1 < args.size() && !args[i + 1].empty() &&
+                           std::all_of(args[i + 1].begin(), args[i + 1].end(),
+                                       [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) {
+                    int precision = 0;
+                    if (!parse_float_precision(args[i + 1], precision)) {
+                        return print_invalid_option(command_name, args[i + 1]);
+                    }
+                    opts.float_precision = precision;
+                    ++i;
+                }
+            }
             if (!apply_option_char(prefix, token[j], command_name, opts)) {
                 return false;
             }
@@ -194,8 +239,9 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
 
     // Two letter case attributes cancel each other, as in Bash.
     const auto sets = [](AttributeAction action) { return action == AttributeAction::Set; };
-    if (sets(opts.lowercase_action) + sets(opts.uppercase_action) + sets(opts.capitalize_action) >
-        1) {
+    if (!config::is_ksh_mode() &&
+        sets(opts.lowercase_action) + sets(opts.uppercase_action) + sets(opts.capitalize_action) >
+            1) {
         opts.lowercase_action = AttributeAction::Clear;
         opts.uppercase_action = AttributeAction::Clear;
         opts.capitalize_action = AttributeAction::Clear;
@@ -392,6 +438,43 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
     return true;
 }
 
+std::string quote_ksh_value(std::string_view value) {
+    if (value.empty()) {
+        return "''";
+    }
+    const bool plain = std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+        return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+               std::string_view("_+-./:=,").find(ch) != std::string_view::npos;
+    });
+    if (plain) {
+        return std::string(value);
+    }
+    if (std::any_of(value.begin(), value.end(),
+                    [](unsigned char ch) { return ch < ' ' || ch == 0x7f; })) {
+        return cjsh_env::quote_declared_value(value);
+    }
+    return cjsh_env::quote_shell_value(std::string(value));
+}
+
+std::string format_ksh_array_assignment(
+    const std::vector<std::pair<std::string, std::string>>& entries, bool associative) {
+    std::string result = "(";
+    bool dense = !associative;
+    for (size_t i = 0; dense && i < entries.size(); ++i) {
+        dense = entries[i].first == std::to_string(i);
+    }
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i != 0) {
+            result += ' ';
+        }
+        if (associative || !dense) {
+            result += '[' + quote_ksh_value(entries[i].first) + "]=";
+        }
+        result += quote_ksh_value(entries[i].second);
+    }
+    return result + ')';
+}
+
 void print_variable_declaration(const std::string& name, ShellScriptInterpreter* interpreter) {
     std::string attrs;
     const auto& variables = interpreter->get_variable_manager();
@@ -430,7 +513,52 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         attrs.push_back('u');
     }
 
-    std::cout << "declare -" << (attrs.empty() ? "-" : attrs);
+    const bool ksh = config::is_ksh_mode();
+    std::vector<char> ksh_attrs;
+    if (ksh) {
+        if (variables.is_exported(name)) {
+            ksh_attrs.push_back('x');
+        }
+        if (readonly_manager_is(name)) {
+            ksh_attrs.push_back('r');
+        }
+        if (is_associative) {
+            ksh_attrs.push_back('A');
+        } else if (is_indexed) {
+            ksh_attrs.push_back('a');
+        }
+        if ((var_attrs & VariableManager::AttrFloat) != 0) {
+            ksh_attrs.push_back('F');
+        }
+        if ((var_attrs & VariableManager::AttrInteger) != 0) {
+            ksh_attrs.push_back('i');
+        }
+        if (is_nameref) {
+            ksh_attrs.push_back('n');
+        }
+        if ((var_attrs & VariableManager::AttrLowercase) != 0) {
+            ksh_attrs.push_back('l');
+        }
+        if ((var_attrs & VariableManager::AttrCapitalize) != 0) {
+            ksh_attrs.push_back('c');
+        }
+        if ((var_attrs & VariableManager::AttrUppercase) != 0) {
+            ksh_attrs.push_back('u');
+        }
+    }
+    const bool has_attrs = ksh ? !ksh_attrs.empty() : !attrs.empty();
+    if (!ksh) {
+        std::cout << "declare -" << (attrs.empty() ? "-" : attrs);
+    } else if (has_attrs) {
+        std::cout << "typeset";
+        for (const char attr : ksh_attrs) {
+            std::cout << " -" << attr;
+        }
+        if ((var_attrs & VariableManager::AttrFloat) != 0 &&
+            variables.get_float_precision(name) != 10) {
+            std::cout << ' ' << variables.get_float_precision(name);
+        }
+    }
 
     std::string value;
     bool has_value = false;
@@ -441,7 +569,9 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         const auto entries = variables.get_array_entries(name);
         std::cout << ' ' << name;
         if (!entries.empty() || (var_attrs & VariableManager::AttrUnassigned) == 0) {
-            std::cout << '=' << cjsh_env::format_array_assignment(entries, is_associative);
+            std::cout << '='
+                      << (ksh ? format_ksh_array_assignment(entries, is_associative)
+                              : cjsh_env::format_array_assignment(entries, is_associative));
         }
         std::cout << '\n';
         return;
@@ -456,8 +586,16 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     }
 
     if (has_value) {
-        std::cout << ' ' << name << '=' << cjsh_env::quote_declared_value(value);
+        if (ksh && !has_attrs) {
+            std::cout << name << '=' << quote_ksh_value(value);
+        } else {
+            std::cout << ' ' << name << '='
+                      << (ksh ? quote_ksh_value(value) : cjsh_env::quote_declared_value(value));
+        }
     } else {
+        if (ksh && !has_attrs) {
+            return;
+        }
         std::cout << ' ' << name;
     }
     std::cout << '\n';
@@ -691,6 +829,11 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                                         action == AttributeAction::Set, local_scope,
                                                         force_global_scope);
             }
+        }
+
+        if (opts.float_precision) {
+            variable_manager.set_float_precision(base_name, *opts.float_precision, local_scope,
+                                                  force_global_scope);
         }
 
         if (!local_scope && (opts.export_action == AttributeAction::Set ||

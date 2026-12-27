@@ -818,7 +818,7 @@ bool ShellScriptInterpreter::should_interpret_as_cjsh_script(const std::string& 
 
 // wire arithmetic reads and writes to live variable scope. assignments update an
 // existing local binding first; POSIX readonly failures become expansion errors.
-std::string ShellScriptInterpreter::format_decimal(double value, bool fixed) {
+std::string ShellScriptInterpreter::format_decimal(double value, bool fixed, int precision) {
     const bool zsh = config::is_zsh_mode();
     if (std::isnan(value)) {
         return zsh ? "NaN" : "nan";
@@ -829,7 +829,7 @@ std::string ShellScriptInterpreter::format_decimal(double value, bool fixed) {
     std::ostringstream stream;
     stream.imbue(std::locale::classic());
     if (fixed) {
-        stream << std::fixed << std::setprecision(10);
+        stream << std::fixed << std::setprecision(precision);
     } else {
         stream << std::setprecision(zsh ? 17 : 15);
     }

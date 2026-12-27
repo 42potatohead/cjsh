@@ -375,7 +375,8 @@ int test_command(const std::vector<std::string>& args) {
     const size_t begin = args.empty() ? 0 : 1;
     const size_t end = (!args.empty() && args[0] == "[") ? args.size() - 1 : args.size();
 
-    if (config::is_posix_mode() && end - begin == 3 && args[begin + 1] == "==") {
+    if (config::is_posix_mode() && !config::is_dash_mode() && end - begin == 3 &&
+        args[begin + 1] == "==") {
         print_error(
             {ErrorType::SYNTAX_ERROR, command_name, "'==' is disabled in POSIX mode; use '='", {}});
         return 2;

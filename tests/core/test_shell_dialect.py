@@ -381,6 +381,10 @@ def main():
            "cd no_such_directory/..; echo status:$?", "status:0\n", flags=dash)
     native("dash cd without OLDPWD succeeds", "cd - >/dev/null; echo status:$?",
            "status:0\n", flags=dash)
+    native("dash readonly rejects subscript names with status 2", "readonly value[0]=x",
+           "", 2, dash)
+    native("dash export rejects subscript names with status 2", "export value[0]=x",
+           "", 2, dash)
     native("dash pwd keeps the logical path after its directory is removed",
            'mkdir gone; cd gone; rmdir "$PWD"; test "$(pwd)" = "$PWD"; echo status:$?',
            "status:0\n", flags=dash)

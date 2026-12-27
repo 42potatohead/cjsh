@@ -291,7 +291,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         }
     }
 
-    return all_successful ? 0 : 1;
+    return all_successful ? 0 : config::is_dash_mode() ? 2 : 1;
 }
 
 int unset_command(const std::vector<std::string>& args, Shell* shell) {

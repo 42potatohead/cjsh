@@ -326,7 +326,7 @@ int readonly_command(const std::vector<std::string>& args) {
             if (!cjsh_env::is_valid_env_name(target_name)) {
                 print_error(
                     {ErrorType::INVALID_ARGUMENT, "readonly", "invalid name: " + operand.name, {}});
-                return 1;
+                return config::is_dash_mode() ? 2 : 1;
             }
 
             if (!readonly_manager_can_assign(target_name, "readonly")) {

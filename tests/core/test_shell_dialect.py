@@ -82,6 +82,11 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ('printf \'%s\\n\' \'a\\,b,\' | { read -d , word; printf \'<%s>\' "$word"; }', '<ab>'),
+    ('printf \'%s\\n\' \'a\\\' \'b,\' | { read -d , a b; printf \'<%s|%s>\' "$a" "$b"; }', '<a\nb|>'),
+    ('printf \'%s\\n\' \'hello\\ world  test\' | { IFS=\'\\ \' read a b; printf \'<%s|%s>\' "$a" "$b"; }',
+     '<hello|world  test>'),
+    ('printf \'%s\\n\' \'x\\  \\ \' | { IFS=\'x \' read a b; printf \'<%s|%s>\' "$a" "$b"; }', '<|>'),
     ('f() { return -7; }; f; echo "$?"; f() { return 360; }; f; echo "$?"', '-7\n360\n'),
     ("trap 'echo bye' RETURN 2>/dev/null; echo $?; trap", '1\n'),
     ('echo "${PIPESTATUS-notset}"; false | true; echo "${PIPESTATUS-notset}"; PIPESTATUS=chosen; echo "$PIPESTATUS"',
@@ -213,6 +218,10 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('printf \'  foo\\nbar\\n\' | { read -rd \'\' v; printf \'%s:<%s>\' "$?" "$v"; }', '1:<foo\nbar\n>'),
+        ('printf \'foo\\nbar,\' | { read -d , a b; printf \'<%s|%s>\' "$a" "$b"; }', '<foo\nbar|>'),
+        ('read -n -1 </dev/null 2>/dev/null; echo status=$?; read -N invalid </dev/null 2>/dev/null; echo status=$?',
+         'status=1\nstatus=2\n'),
         ('x=\'a b\'; cmd=typeset; $cmd y=$x; command $cmd z=$x; echo "$y:$z"', 'a:a\n'),
         ('x=\'a b\'; cmd=export; "$cmd" y=$x; command typeset z=$x; \'typeset\' w=$x; echo "$y:$z:$w"',
          'a:a b:a b\n'),
@@ -392,6 +401,11 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('printf \'a:b:\\n\' | { IFS=: read a b; printf \'<%s|%s>\' "$a" "$b"; }', '<a|b:>'),
+        ('printf \'xx\\n\' | { IFS=x read a b; printf \'<%s|%s>\' "$a" "$b"; }', '<|x>'),
+        ('printf \'yes\\n\' >data; read -t v <data; echo "$?:$v"; read -t </dev/null 2>/dev/null; echo "$?"',
+         '0:yes\n1\n'),
+        ('printf \'%s\\n\' \'a\\b\\c\' | { IFS=\'\\\' read a b; printf \'<%s|%s>\' "$a" "$b"; }', '<a|bc>'),
         ('cd /; pushd /tmp; popd xyz; echo $OLDPWD; cd /; cd +0; echo $OLDPWD; dirs', '/tmp\n/\n/\n'),
         ('cd /; dirs /bad-missing-dir-cjsh /tmp; pushd +1 2>/dev/null; echo st:$?; dirs; popd 2>/dev/null; echo st:$?; dirs',
          'st:1\n/ /bad-missing-dir-cjsh /tmp\nst:1\n/ /tmp\n'),
@@ -659,6 +673,9 @@ def main():
            "st:1\nst:1\n", flags=("--dialect=zsh",))
     native("Zsh command lookup runs in the parent", "command -v no-such-*; echo bad",
            "", 1, flags=("--dialect=zsh",))
+    for operand in ("-n -1", "-t -0.5", "bad-name", "-A bad-name"):
+        native("Zsh read rejects " + operand, "read " + operand + " </dev/null\necho bad",
+               "", 1, flags=("--dialect=zsh",))
     for mode, result in (("dash", 2), ("ksh93", 3), ("zsh", 7)):
         for command in ("exit", "return"):
             native(f"{mode} {command} status operand", f"{command} 3+4; echo bad", "", result,

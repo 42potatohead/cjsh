@@ -782,8 +782,9 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     char quote = '\0';  // The quote character, or $ for $'...'.
     size_t parentheses = 0;
     size_t braces = 0;
-    // In ${x////y}, the slash after // is the pattern.
-    for (size_t i = global && replacement_expr[0] == '/' ? 1 : 0; i < replacement_expr.size();
+    // Bash treats the slash after // as pattern text. Ksh treats it as the empty-pattern delimiter.
+    const size_t scan_begin = global && replacement_expr[0] == '/' && !config::is_ksh_mode() ? 1 : 0;
+    for (size_t i = scan_begin; i < replacement_expr.size();
          ++i) {
         const char ch = replacement_expr[i];
         if (escaped) {
@@ -872,7 +873,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         }
     }
 
-    if (pattern.empty()) {
+    if (pattern.empty() && !config::is_ksh_mode()) {
         return value;
     }
 

@@ -456,6 +456,23 @@ def main():
     if reference:
         result = run(reference, [], ksh_match_script)
         check("Ksh reference regex captures", result[:2], (0, ksh_match_output))
+    ksh_slash_script = r"""x=/_/
+echo ${x////c}
+echo ${x//'/'/c}
+HOST_PATH=/foo/bar/baz
+echo ${HOST_PATH////\\/}
+echo ${HOST_PATH//'/'/\\/}
+"""
+    ksh_slash_output = r"""/c//c_/c//c
+c_c
+/\///\/f/\/o/\/o/\///\/b/\/a/\/r/\///\/b/\/a/\/z/\/
+\/foo\/bar\/baz
+"""
+    native("Ksh parses slash delimiters in empty patterns", ksh_slash_script,
+           ksh_slash_output, flags=ksh)
+    if reference:
+        result = run(reference, [], ksh_slash_script)
+        check("Ksh reference slash delimiters", result[:2], (0, ksh_slash_output))
     native("Ksh global empty pattern matches every boundary",
            'x=-foo-; foo=; bar=; echo "${x//$foo$bar/bar}"; '
            'echo "${x/$foo$bar/bar}"; x=; echo "${x//$foo$bar/bar}"',

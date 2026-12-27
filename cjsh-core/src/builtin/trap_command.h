@@ -49,7 +49,13 @@ std::optional<int> trap_manager_active_return_status(size_t current_func_depth,
                                                      size_t current_source_depth);
 
 void trap_manager_initialize();
-void trap_manager_enter_subshell();
+enum class TrapSubshell {
+    Group,
+    Pipeline,
+    Substitution
+};
+void trap_manager_enter_subshell(TrapSubshell context = TrapSubshell::Group);
+void trap_manager_discard_inherited_listing();
 
 void trap_manager_set_shell(Shell* shell);
 

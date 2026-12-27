@@ -990,7 +990,7 @@ bool SignalHandler::startup_interrupted() {
 void SignalHandler::prepare_substitution_child() {
     SignalMask mask({SIGHUP, SIGTERM});
     enter_subshell();
-    trap_manager_enter_subshell();
+    trap_manager_enter_subshell(TrapSubshell::Substitution);
     // The parent owns the jobs that existed before the fork.
     shell->executor->abandon_all_child_processes();
     s_substitution_pid = getpid();

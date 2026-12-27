@@ -1551,10 +1551,44 @@ ShellScriptInterpreter::SubstitutionRead ShellScriptInterpreter::substitution_re
     return lines ? SubstitutionRead::Text : SubstitutionRead::Tree;
 }
 
+namespace {
+const syntax::Pipeline* single_substitution_pipeline(const syntax::List& body) {
+    if (body.items.size() != 1) {
+        return nullptr;
+    }
+    const auto& item = body.items.front();
+    if (item.background || item.and_or.pipelines.size() != 1) {
+        return nullptr;
+    }
+    const auto& pipeline = item.and_or.pipelines.front();
+    if (pipeline.negated || pipeline.timed || pipeline.commands.size() != 1 ||
+        pipeline.auto_background != syntax::AutoBackground::None) {
+        return nullptr;
+    }
+    return &pipeline;
+}
+
+bool dash_trap_query(const syntax::List& body, std::string_view source) {
+    const auto* pipeline = single_substitution_pipeline(body);
+    if (!pipeline) {
+        return false;
+    }
+    const auto& command = pipeline->commands.front();
+    if (command.kind != syntax::CommandKind::Simple || command.words.empty()) {
+        return false;
+    }
+    const auto span = command.words.front().span;
+    return source.substr(span.begin, span.end - span.begin) == "trap";
+}
+}  // namespace
+
 // Run the body of a substitution. LINE counts the source lines before the body.
 int ShellScriptInterpreter::run_substitution_body(SubstitutionRead read, const syntax::List& body,
                                                   std::string_view source, size_t begin,
                                                   size_t line, std::string_view text) {
+    if (config::is_dash_mode() && !dash_trap_query(body, source)) {
+        trap_manager_discard_inherited_listing();
+    }
     if (read == SubstitutionRead::Tree) {
         return execute_tree_list(body, source, begin, line, true);
     }
@@ -5263,20 +5297,14 @@ bool inline_safe_quoted_text(std::string_view text) {
 bool ShellScriptInterpreter::try_input_redirection_substitution(const syntax::List& body,
                                                                 std::string_view source,
                                                                 std::string& output, int& status) {
-    if (config::is_posix_mode() || body.items.size() != 1 ||
-        shell->get_shell_option(ShellOption::Noexec)) {
+    if (config::is_posix_mode() || shell->get_shell_option(ShellOption::Noexec)) {
         return false;
     }
-    const auto& item = body.items.front();
-    if (item.background || item.and_or.pipelines.size() != 1) {
+    const auto* pipeline = single_substitution_pipeline(body);
+    if (!pipeline) {
         return false;
     }
-    const auto& pipeline = item.and_or.pipelines.front();
-    if (pipeline.negated || pipeline.timed || pipeline.commands.size() != 1 ||
-        pipeline.auto_background != syntax::AutoBackground::None) {
-        return false;
-    }
-    const auto& command = pipeline.commands.front();
+    const auto& command = pipeline->commands.front();
     if (command.kind != syntax::CommandKind::Simple || !command.words.empty() ||
         !command.assignments.empty() || command.redirections.size() != 1) {
         return false;
@@ -5362,20 +5390,15 @@ bool ShellScriptInterpreter::try_input_redirection_substitution(const syntax::Li
 bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
                                                      std::string_view source, std::string& output,
                                                      int& status) {
-    if (body.items.size() != 1 || shell->get_shell_option(ShellOption::Xtrace) ||
+    if (shell->get_shell_option(ShellOption::Xtrace) ||
         shell->get_shell_option(ShellOption::Noexec)) {
         return false;
     }
-    const auto& item = body.items.front();
-    if (item.background || item.and_or.pipelines.size() != 1) {
+    const auto* pipeline = single_substitution_pipeline(body);
+    if (!pipeline) {
         return false;
     }
-    const auto& pipeline = item.and_or.pipelines.front();
-    if (pipeline.negated || pipeline.timed || pipeline.commands.size() != 1 ||
-        pipeline.auto_background != syntax::AutoBackground::None) {
-        return false;
-    }
-    const auto& command = pipeline.commands.front();
+    const auto& command = pipeline->commands.front();
     if (command.kind != syntax::CommandKind::Simple || !command.assignments.empty() ||
         !command.redirections.empty() || command.words.empty() || command.words.size() > 8) {
         return false;
@@ -5549,27 +5572,22 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
 bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
                                                     std::string_view source, std::string& output,
                                                     int& status) {
-    if (body.items.size() != 1 || shell->get_shell_option(ShellOption::Xtrace) ||
+    if (shell->get_shell_option(ShellOption::Xtrace) ||
         shell->get_shell_option(ShellOption::Noexec)) {
         return false;
     }
-    const auto& item = body.items.front();
-    if (item.background || item.and_or.pipelines.size() != 1) {
+    const auto* pipeline = single_substitution_pipeline(body);
+    if (!pipeline) {
         return false;
     }
-    const auto& pipeline = item.and_or.pipelines.front();
-    if (pipeline.negated || pipeline.timed || pipeline.commands.size() != 1 ||
-        pipeline.auto_background != syntax::AutoBackground::None) {
-        return false;
-    }
-    const auto& command = pipeline.commands.front();
+    const auto& command = pipeline->commands.front();
     if (command.kind != syntax::CommandKind::Simple || !command.assignments.empty() ||
         command.words.empty()) {
         return false;
     }
     if (config::is_posix_mode() && !skip_validation_mode &&
         (posix_tree_issue(body, source, false).has_value() ||
-         posix_pipeline_issue(pipeline, source, true, true).has_value())) {
+         posix_pipeline_issue(*pipeline, source, true, true).has_value())) {
         return false;
     }
 
@@ -7851,8 +7869,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
     const auto has_zsh_split_parameter = [&](const auto& self,
                                              const syntax::WordPart& part) -> bool {
         if (part.kind == syntax::WordPartKind::Parameter) {
-            const auto text =
-                source.substr(part.span.begin, part.span.end - part.span.begin);
+            const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
             const auto joined = joined_parameter_source(text);
             const auto logical_text = joined ? std::string_view(joined->text) : text;
             std::optional<IndirectParameter> indirect;
@@ -7866,8 +7883,8 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                            [&](const syntax::WordPart& child) { return self(self, child); });
     };
     if (config::is_zsh_mode()) {
-        zsh_split_parameter = std::any_of(
-            word.parts.begin(), word.parts.end(), [&](const syntax::WordPart& part) {
+        zsh_split_parameter =
+            std::any_of(word.parts.begin(), word.parts.end(), [&](const syntax::WordPart& part) {
                 return has_zsh_split_parameter(has_zsh_split_parameter, part);
             });
     }

@@ -82,6 +82,7 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ("trap 'echo bye' RETURN 2>/dev/null; echo $?; trap", '1\n'),
     ('echo "${PIPESTATUS-notset}"; false | true; echo "${PIPESTATUS-notset}"; PIPESTATUS=chosen; echo "$PIPESTATUS"',
      'notset\nnotset\nchosen\n'),
     ('RANDOM=42; a=$RANDOM; RANDOM=42; b=$RANDOM; test "$a" = "$b" && test "$a" != 42 && test "$a" -ge 0 && test "$a" -le 32767 && echo ok',
@@ -132,6 +133,16 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ("trap 'echo bye' EXIT; trap 'echo go' INT; trap EXIT; trap; trap INT; trap",
+         "trap -- 'echo go' INT\n"),
+        ('trap \'echo bye\' EXIT; (trap); echo ONE; echo "$(trap)"; echo TWO; trap | cat',
+         "ONE\ntrap -- 'echo bye' EXIT\nTWO\nbye\n"),
+        ('trap \'echo bye\' EXIT; echo "$(echo ok; trap)"; trap \'\' INT; (trap); trap | cat',
+         "ok\ntrap -- '' INT\ntrap -- '' INT\nbye\n"),
+        ("trap 'echo hello' INT; trap - SIGINT 2>/dev/null; echo $?; trap; trap - int; echo $?; trap",
+         "1\ntrap -- 'echo hello' INT\n0\n"),
+        ('trap \'echo hi\' INT; trap \'echo end\' EXIT; echo "`trap`"; echo "$(trap; echo a)"; trap 0',
+         "trap -- 'echo end' EXIT\ntrap -- 'echo hi' INT\na\n"),
         ('false | true; echo "${PIPESTATUS-unset}"; PIPESTATUS=mine; false; echo "$PIPESTATUS"',
          'unset\nmine\n'),
         ('wait %% 2>/dev/null; echo "$?"; wait %foo 2>/dev/null; echo "$?"; wait -n 2>/dev/null; echo "$?"',
@@ -196,6 +207,15 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ("trap 'echo bye' EXIT; trap 'echo go' INT; trap '' TERM; trap; trap -p TERM INT HUP; trap - EXIT",
+         "trap -- '' TERM\ntrap -- 'echo go' INT\ntrap -- 'echo bye' EXIT\n\necho go\n"),
+        ('trap \'echo bye\' EXIT; (trap); echo ONE; echo "$(trap)"; echo TWO; trap | cat',
+         "trap -- 'echo bye' EXIT\nONE\ntrap -- 'echo bye' EXIT\nTWO\nbye\n"),
+        ("trap 'echo end' EXIT; trap 'echo start\necho second' USR1; trap true HUP; trap -p",
+         "trap -- $'echo start\\necho second' USR1\ntrap -- true HUP\ntrap -- 'echo end' EXIT\nend\n"),
+        ("trap 'echo bye' EXIT; trap -p EXIT; trap 0; trap -p EXIT; echo $?", 'echo bye\n0\n'),
+        ("trap 'echo hello' INT; command trap INT 2>/dev/null; echo $?; trap -p INT; trap - INT; trap -p INT",
+         '1\necho hello\n'),
         ('echo "${UID-unset}:${EUID-unset}"; UID=hello; EUID=there; echo "$UID-$EUID"',
          'unset:unset\nhello-there\n'),
         ('echo "${HOSTNAME-unset}:${HOSTTYPE-unset}:${OSTYPE-unset}:${MACHTYPE-unset}"',
@@ -343,6 +363,17 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('trap \'echo bye\' EXIT; (trap); echo ONE; echo "$(trap)"; echo TWO; trap | cat', 'ONE\n\nTWO\nbye\n'),
+        ("trap 'echo start; echo second' USR1; trap '# nothing' INT; trap true HUP; trap",
+         "trap -- true HUP\ntrap -- '' INT\ntrap -- $'echo start\\necho second' USR1\n"),
+        ("trap 'echo hello' HUP; trap foo; trap -p; trap -l; trap; trap -p INT; trap; trap -; trap",
+         "trap -- 'echo hello' HUP\ntrap -- 'echo hello' HUP\ntrap -- -p INT\n"),
+        ("trap 'echo hello' HUP; trap - hup 2>/dev/null; echo $?; trap; trap - SIGHUP; echo $?; trap",
+         "1\ntrap -- 'echo hello' HUP\n0\n"),
+        ("trap 'echo <' EXIT 2>/dev/null; echo $?; trap - EXIT", '1\n'),
+        ("trap 'echo alert' ZERR; trap; trap - ERR; trap", "trap -- 'echo alert' ZERR\n"),
+        ("trap 'echo go' INT; trap 'echo end' EXIT; (trap); trap | cat; trap INT EXIT; trap",
+         "trap -- 'echo go' INT\n"),
         ('test "$HOST" = "$(hostname)" && echo host; test "$GID" = "$(id -g)" && echo gid; test "$EGID" = "$(id -g)" && echo egid; echo "${HOSTTYPE-unset}:${HOSTNAME-unset}"',
          'host\ngid\negid\nunset:unset\n'),
         ('echo "${DIRSTACK+set}:${SRANDOM+set}:${EPOCHSECONDS+set}:${EPOCHREALTIME+set}:${HISTCMD+set}"',
@@ -544,6 +575,11 @@ def main():
     native("runtime switches", "cjshopt dialect posix; cjshopt dialect status; cjshopt dialect cjsh; cjshopt dialect status", "posix\ncjsh\n")
     native("invalid dialect preserves selection", "cjshopt dialect typo 2>/dev/null; cjshopt dialect status", "cjsh\n")
     native("native pipeline representation", 'false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"', "<1 0>\n")
+    for option in ("-p", "-l"):
+        native(f"dash rejects trap {option}", f"trap {option}; echo bad", "", 2, flags=("--dialect=dash",))
+    native("ksh trap needs a signal", "trap 'echo done' EXIT; trap EXIT; echo bad", "done\n", 1,
+           flags=("--dialect=ksh93",))
+    native("ksh trap rejects -l", "trap -l; echo bad", "", 2, flags=("--dialect=ksh93",))
     native("pipeline status follows the active dialect",
            'cjshopt dialect posix; false | true; echo "$PIPESTATUS"; '
            'cjshopt dialect ksh93; echo "${PIPESTATUS-unset}"; PIPESTATUS=mine; '

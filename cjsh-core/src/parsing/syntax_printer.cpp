@@ -618,4 +618,10 @@ std::string print_function(const std::string& name, const Command& body, std::st
     return printer.finish();
 }
 
+std::string print_list(const List& list, std::string_view source) {
+    Printer printer(source, false);
+    printer.list(list);
+    return printer.finish();
+}
+
 }  // namespace syntax

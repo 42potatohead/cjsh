@@ -614,8 +614,7 @@ std::string create_process_substitution_directory() {
 }
 
 [[noreturn]] void child_exit_with_error(ErrorType type, const std::string& command,
-                                        const std::string& message,
-                                        int status = EXIT_FAILURE) {
+                                        const std::string& message, int status = EXIT_FAILURE) {
     ErrorInfo info{type, ErrorSeverity::ERROR, command, message, {}};
     print_error(info);
     _exit(status);
@@ -2738,7 +2737,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 try {
                     if (cmd.prepare_in_child || cmd.tree_action) {
                         SignalHandler::enter_subshell();
-                        trap_manager_enter_subshell();
+                        trap_manager_enter_subshell(TrapSubshell::Pipeline);
                     }
                     if (cmd.prepare_in_child) {
                         Command expanded;
@@ -2804,7 +2803,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                             (name > 0 ||
                              !(interpreter && interpreter->resolves_to_function("trap")))) {
                             SignalHandler::enter_subshell();
-                            trap_manager_enter_subshell();
+                            trap_manager_enter_subshell(TrapSubshell::Pipeline);
                             finish_shell_child(execute_builtin_with_redirections(std::move(cmd)));
                         }
                     }
@@ -2820,7 +2819,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     }
                     if (interpreter && interpreter->resolves_to_function(cmd.args[0])) {
                         SignalHandler::enter_subshell();
-                        trap_manager_enter_subshell();
+                        trap_manager_enter_subshell(TrapSubshell::Pipeline);
                         finish_shell_child(interpreter->invoke_function(cmd.args));
                     }
                     const auto path_override = has_temporary_env
@@ -2830,7 +2829,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         resolve_command_exec_plan(cmd.args, std::nullopt, false, path_override);
                     if (plan.is_builtin) {
                         SignalHandler::enter_subshell();
-                        trap_manager_enter_subshell();
+                        trap_manager_enter_subshell(TrapSubshell::Pipeline);
                     } else if (path_override.has_value() && plan.cached_exec_path.empty()) {
                         report_exec_failure(cmd.args, ENOENT);
                     }

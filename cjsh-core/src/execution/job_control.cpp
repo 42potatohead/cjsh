@@ -30,6 +30,7 @@
 
 #include "cjsh_filesystem.h"
 #include "exec.h"
+#include "exec_internal.h"
 #include "isocline.h"
 #include "numeric_utils.h"
 #include "shell.h"
@@ -583,11 +584,11 @@ void JobControlJob::record_wait_status(pid_t pid, int wait_status) {
     } else if (WIFEXITED(wait_status) || WIFSIGNALED(wait_status)) {
         status = wait_status;
         const size_t index = static_cast<size_t>(std::distance(pids.begin(), position));
-        pipeline_statuses[index] = wait_status_utils::to_exit_code(wait_status);
+        pipeline_statuses[index] = exec_internal::extract_exit_code(wait_status);
         if (pid == last_pid || last_pid <= 0) {
             last_status = wait_status;
             termination_signal = WIFSIGNALED(wait_status) ? WTERMSIG(wait_status) : 0;
-            exit_status = wait_status_utils::to_exit_code(wait_status);
+            exit_status = exec_internal::extract_exit_code(wait_status);
         }
         stopped_pids.erase(pid);
         remaining_pids.erase(pid);
@@ -952,7 +953,7 @@ void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
         if (completed_pid_statuses.size() >= 256) {
             completed_pid_statuses.erase(completed_pid_statuses.begin());
         }
-        completed_pid_statuses[pid] = wait_status_utils::to_exit_code(status);
+        completed_pid_statuses[pid] = exec_internal::extract_exit_code(status);
     }
 
     auto job = get_job_by_pid(pid);

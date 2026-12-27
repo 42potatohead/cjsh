@@ -33,8 +33,6 @@
 #include <csignal>
 #include <string>
 
-#include "shell_dialect.h"
-
 namespace wait_status_utils {
 
 std::string signal_text(int signal_number) {
@@ -60,13 +58,12 @@ std::string signal_message(int status) {
     return message;
 }
 
-int to_exit_code(int status, int fallback) {
+int to_exit_code(int status, int fallback, int signal_base) {
     if (WIFEXITED(status)) {
         return WEXITSTATUS(status);
     }
     if (WIFSIGNALED(status)) {
-        // ksh93 distinguishes a signal from a child that explicitly exits with 128 + signal.
-        return (config::is_ksh_mode() ? 256 : 128) + WTERMSIG(status);
+        return signal_base + WTERMSIG(status);
     }
     return fallback;
 }

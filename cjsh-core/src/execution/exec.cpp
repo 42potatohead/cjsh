@@ -1622,7 +1622,8 @@ pid_t spawn_external_command_with_actions(
 #endif
 
 int extract_exit_code(int status) {
-    return wait_status_utils::to_exit_code(status, 1);
+    // ksh93 distinguishes a signal from a child that explicitly exits with 128 + signal.
+    return wait_status_utils::to_exit_code(status, 1, config::is_ksh_mode() ? 256 : 128);
 }
 
 int flush_command_output(const std::string& command_name, int status) {

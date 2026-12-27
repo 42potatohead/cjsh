@@ -54,6 +54,7 @@
 #include "builtin_option_parser.h"
 #include "error_out.h"
 #include "exec.h"
+#include "exec_internal.h"
 #include "job_control.h"
 #include "numeric_utils.h"
 #include "readonly_command.h"
@@ -746,7 +747,7 @@ int wait_command(const std::vector<std::string>& args) {
             }
 
             publish_waited_id(pid);
-            return wait_status_utils::to_exit_code(status);
+            return exec_internal::extract_exit_code(status);
         }
     }
 
@@ -824,7 +825,7 @@ int wait_command(const std::vector<std::string>& args) {
             return 127;
         }
         last_exit_status =
-            WIFSTOPPED(status) ? 128 + WSTOPSIG(status) : wait_status_utils::to_exit_code(status);
+            WIFSTOPPED(status) ? 128 + WSTOPSIG(status) : exec_internal::extract_exit_code(status);
         job_manager.handle_child_status(waited, status);
         if (auto interrupted = dispatch_signals(false)) {
             return *interrupted;

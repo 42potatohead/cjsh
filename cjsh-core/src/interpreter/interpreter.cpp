@@ -64,6 +64,7 @@
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exec.h"
+#include "exec_internal.h"
 #include "flags.h"
 #include "function_evaluator.h"
 #include "function_ref.h"
@@ -379,7 +380,7 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
                 !message.empty()) {
                 print_error({ErrorType::UNKNOWN_ERROR, std::string(text), message, {}});
             }
-            return set_last_status(wait_status_utils::to_exit_code(status, 1));
+            return set_last_status(exec_internal::extract_exit_code(status));
         }
     }
     SignalHandler::enter_subshell();

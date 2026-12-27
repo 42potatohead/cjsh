@@ -164,6 +164,8 @@ bool append_with_escapes(std::string& out, const std::string& input, bool echo =
                 unsigned int value = 0;
                 if (parse_hex_byte(input, i, value)) {
                     out += static_cast<char>(static_cast<unsigned char>(value));
+                } else if (config::is_dash_mode()) {
+                    out += '\0';
                 } else {
                     out += "\\x";
                 }

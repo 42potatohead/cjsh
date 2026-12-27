@@ -437,6 +437,9 @@ def main():
            "builtin:2\nexternal:2\n", flags=dash)
     native("dash treats subscript assignment as a command", "value[0]=x; echo status:$?",
            "status:127\n", flags=dash)
+    native("dash echo maps invalid hex escapes to NUL",
+           "echo '\\x' '\\xg' | od -A n -t x1 | awk '{ $1=$1; print }'",
+           "00 20 00 67 0a\n\n", flags=dash)
     native("POSIX keeps rejecting [[ syntax", "[[ 1 == 1 ]]", "", 2, ("--posix", "-n"))
     native("POSIX keeps rejecting declare", "declare -f missing", "", 2, ("--posix",))
     native("POSIX keeps rejecting subscript assignment", "value[0]=x", "", 2, ("--posix",))

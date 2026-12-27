@@ -1841,7 +1841,11 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
         const bool reference = config::is_bash_mode() && is_nameref(name);
         const auto value = reference ? get_nameref_target(name) : get_variable_if_set(name);
         declare_local_unset(name);
-        if (value && (!reference || !value->empty())) {
+        if (value && config::is_dash_mode() && readonly_manager_is_declared(name)) {
+            // A bare local declaration copies the binding without assigning to the name.
+            local_variable_stack.back()[name] = *value;
+            reset_getopts_pos_if_optind(name, *value);
+        } else if (value && (!reference || !value->empty())) {
             set_local_variable(name, *value);
         }
     }

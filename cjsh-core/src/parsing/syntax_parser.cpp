@@ -2571,10 +2571,11 @@ Command Parser::parse_command() {
             }
             case '[':
                 if (word == "[[") {
-                    if (!rules_.double_bracket_test) {
+                    if (rules_.double_bracket_test) {
+                        command = parse_test();
+                    } else if (rules_.dialect == config::ShellDialect::Posix) {
                         not_available("'[['", token.span.begin);
                     }
-                    command = parse_test();
                 }
                 break;
             case '!':

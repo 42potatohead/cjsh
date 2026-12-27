@@ -355,6 +355,9 @@ def main():
                 check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     dash = ("--dialect", "dash")
+    native("dash treats [[ as a command", "[[ 1 == 1 ]]; echo \"$?\"", "127\n", flags=dash)
+    native("dash syntax check treats [[ as a command", "[[ 1 == 1 ]]", "", flags=(*dash, "-n"))
+    native("POSIX keeps rejecting [[ syntax", "[[ 1 == 1 ]]", "", 2, ("--posix", "-n"))
     for script in ("set -h", "set -o hashall", 'echo "$((1,2))"', 'echo "$((2**3))"',
                    'echo "$((n++))"', 'echo "$((2#101))"'):
         native("dash rejects " + script, script + "; echo bad", "", 2, dash)

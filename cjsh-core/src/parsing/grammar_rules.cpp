@@ -89,6 +89,7 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     rules.extended_glob = true;
     rules = enable_native_extensions(rules);
     if (config::uses_posix_grammar(rules.dialect)) {
+        rules.double_bracket_test = rules.dialect != config::ShellDialect::Dash;
         rules.redirect_output_and_error = false;
         rules.ampersand_ends_command = true;
         rules.repeated_bang = false;

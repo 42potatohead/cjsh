@@ -490,7 +490,7 @@ constexpr std::array<BuiltinEntry, 82> kBuiltins = {{
      kFlagNone},
     {"whence",
      [](Built_ins& s, const std::vector<std::string>&
-                          a) { return ::command_command(a, BuiltinDispatch::owner_shell(s)); },
+                          a) { return ::type_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagKshZsh},
     {"which",
      [](Built_ins& s, const std::vector<std::string>&

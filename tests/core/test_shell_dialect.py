@@ -116,6 +116,15 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ('type -t pwd 2>/dev/null; echo "$?"; type -a pwd 2>/dev/null; echo "$?"', "2\n2\n"),
+        ('alias hi="echo hello"; f() { :; }; type hi f if : no_cjsh_cmd; echo "$?"',
+         "hi is an alias for echo hello\nf is a shell function\nif is a shell keyword\n"
+         ": is a special shell builtin\nno_cjsh_cmd: not found\n127\n"),
+        ("alias hi='echo hello'; command -v hi pwd; command -V hi; command -v no_cjsh_cmd; echo \"$?\"",
+         "alias 'hi=echo hello'\nhi is an alias for echo hello\n127\n"),
+        ('PATH=/bin; type sh; command -V sh; type /bin/sh',
+         "sh is /bin/sh\nsh is a tracked alias for /bin/sh\n/bin/sh is /bin/sh\n"),
+        ('command -V no_cjsh_cmd; echo "$?"; command -v pwd if', "no_cjsh_cmd: not found\n127\npwd\n"),
         ('x=2; echo "$((++x)):$x/$((--x)):$x"', "2:2/2:2\n"),
         ('set -euaCf; case $- in *uaC*fe*) echo ok;; esac', "ok\n"),
         ('case $- in *h*) echo unexpected;; *) echo ok;; esac', "ok\n"),
@@ -127,6 +136,17 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ("alias hi='echo hello'; f() { :; }; PATH=/bin; type if hi : f sh; type -a pwd; command -v hi",
+         "if is a keyword\nhi is an alias for 'echo hello'\n: is a special shell builtin\n"
+         "f is a function\nsh is a tracked alias for /bin/sh\npwd is a shell builtin\n"
+         "pwd is /bin/pwd\n'echo hello'\n"),
+        ('PATH=/bin; whence -q no_cjsh_cmd; echo "$?"; whence -t if pwd sh; type -p pwd; '
+         'type -P pwd; command -V typeset', "1\nkeyword\nbuiltin\nfile\n/bin/pwd\n/bin/pwd\n"
+         "typeset is a special shell builtin\n"),
+        ('f() { :; }; whence -f f 2>/dev/null; echo "$?"; type -q f; echo "$?"', "1\n0\n"),
+        ('type 2>/dev/null; echo "$?"; command -v 2>/dev/null; echo "$?"', "2\n2\n"),
+        (': > nested/ex; chmod +x nested/ex; PATH=nested; x=$(type -p ex); '
+         'test "$x" = "$PWD/nested/ex" && echo yes', "yes\n"),
         (r'''printf 'a b\n' | read -a arr; echo "$?:${arr[0]}:${arr[1]}"''', "0:a:b\n"),
         ('case abc in @(abc|def)) echo match;; esac', "match\n"),
         (': > nested/foo.cc; : > nested/bar.h; echo nested/@(*.cc|*.h)', "nested/bar.h nested/foo.cc\n"),
@@ -156,6 +176,22 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('PATH=/bin; type -p sh; type -P sh 2>/dev/null; echo "$?"; type -t if 2>/dev/null; echo "$?"',
+         "sh is /bin/sh\n1\n1\n"),
+        ('PATH=/bin; type -w if pwd sh no_cjsh_cmd; echo "$?"',
+         "if: reserved\npwd: builtin\nsh: command\nno_cjsh_cmd: none\n1\n"),
+        ('PATH=/bin; type -a typeset; whence -a pwd; which if pwd sh',
+         "typeset is a reserved word\ntypeset is a shell builtin\npwd\n/bin/pwd\n"
+         "if: shell reserved word\npwd: shell built-in command\n/bin/sh\n"),
+        ('f() { echo one; echo two; }; type -f f; which f; command -V if :',
+         "f () {\n\techo one\n\techo two\n}\nf () {\n\techo one\n\techo two\n}\n"
+         "if is a reserved word\n: is a shell builtin\n"),
+        ("alias hi='echo hello'; command -v hi; type hi; whence -c hi; command -V hi",
+         "alias hi='echo hello'\nhi is an alias for echo hello\nhi: aliased to echo hello\n"
+         "hi is an alias for echo hello\n"),
+        ('type foo_no_cjsh; echo "$?"; type -a print foo_no_cjsh; echo "$?"',
+         "foo_no_cjsh not found\n1\nprint is a shell builtin\n0\n"),
+        ('type; echo "$?"; command -V; echo "$?"', "1\n1\n"),
         ('coproc { print -r -- ready; }; read -p x; echo "$?:$x"', "0:ready\n"),
         ('read -q x 2>/dev/null; echo "$?:$x"', "1:\n"),
         (r'''printf 'a' | read -u0 -k 3 x; echo "$?:$x"''', "1:a\n"),
@@ -479,7 +515,8 @@ def main():
     for dialect in ("cjsh", "bash", "posix", "dash"):
         # Some systems install an external print command.
         native(dialect + " excludes other dialect builtins",
-               'PATH="$PWD/nested"; command -v print whence setopt unsetopt', "", 1, ("--dialect", dialect))
+               'PATH="$PWD/nested"; for b in print whence setopt unsetopt; do command -v "$b"; done',
+               "", 127 if dialect == "dash" else 1, ("--dialect", dialect))
         native(dialect + " can still find an external print",
                ': > print; chmod +x print; PATH="$PWD"; test "$(command -v print)" = "$PWD/print"',
                "", flags=("--dialect", dialect))

@@ -118,24 +118,28 @@ struct SpecialBuiltinScope {
     }
 };
 
-constexpr std::uint8_t kFlagNone = 0;
-constexpr std::uint8_t kFlagPosixSpecial = 1U << 0U;
-constexpr std::uint8_t kFlagPosixRestricted = 1U << 1U;
-constexpr std::uint8_t kFlagFirstBoot = 1U << 2U;
-constexpr std::uint8_t kFlagCjshopt = 1U << 3U;
-constexpr std::uint8_t kFlagNoSpecialAbort = 1U << 4U;
-constexpr std::uint8_t kFlagPosixCustomReject = 1U << 5U;
-constexpr std::uint8_t kFlagKshZsh = 1U << 6U;
-constexpr std::uint8_t kFlagZsh = 1U << 7U;
+constexpr std::uint16_t kFlagNone = 0;
+constexpr std::uint16_t kFlagPosixSpecial = 1U << 0U;
+constexpr std::uint16_t kFlagPosixRestricted = 1U << 1U;
+constexpr std::uint16_t kFlagFirstBoot = 1U << 2U;
+constexpr std::uint16_t kFlagCjshopt = 1U << 3U;
+constexpr std::uint16_t kFlagNoSpecialAbort = 1U << 4U;
+constexpr std::uint16_t kFlagPosixCustomReject = 1U << 5U;
+constexpr std::uint16_t kFlagKshZsh = 1U << 6U;
+constexpr std::uint16_t kFlagZsh = 1U << 7U;
+constexpr std::uint16_t kFlagDash = 1U << 8U;
 
-bool available_in_dialect(std::uint8_t flags) {
+bool available_in_dialect(std::uint16_t flags) {
+    if ((flags & kFlagDash) != 0 && !config::is_dash_mode()) {
+        return false;
+    }
     if ((flags & kFlagKshZsh) != 0) {
         return config::is_ksh_mode() || config::is_zsh_mode();
     }
     return (flags & kFlagZsh) == 0 || config::is_zsh_mode();
 }
 
-bool is_posix_hidden_builtin(std::uint8_t flags) {
+bool is_posix_hidden_builtin(std::uint16_t flags) {
     return (flags & (kFlagPosixRestricted | kFlagPosixCustomReject)) != 0;
 }
 
@@ -144,7 +148,7 @@ using BuiltinHandler = int (*)(Built_ins&, const std::vector<std::string>&);
 struct BuiltinEntry {
     std::string_view name;
     BuiltinHandler handler;
-    std::uint8_t flags;
+    std::uint16_t flags;
 };
 
 // POSIX mode does not have this builtin. The status is that of a missing command.
@@ -250,7 +254,7 @@ int invoke_help_builtin(Built_ins& self, const std::vector<std::string>& args) {
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 82> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 83> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -290,6 +294,7 @@ constexpr std::array<BuiltinEntry, 82> kBuiltins = {{
      },
      kFlagPosixRestricted},
     {"cd", &BuiltinDispatch::invoke_cd, kFlagNone},
+    {"chdir", &BuiltinDispatch::invoke_cd, kFlagDash},
     {"cjsh-widget",
      [](Built_ins&, const std::vector<std::string>& a) { return ::widget_builtin(a); },
      kFlagPosixRestricted},

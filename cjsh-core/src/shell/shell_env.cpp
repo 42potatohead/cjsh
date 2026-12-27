@@ -543,6 +543,10 @@ void variable_changed(std::string_view name) {
         }
         return;
     }
+    if (config::is_dash_mode()) {
+        // dash keeps the process locale that it selected at startup.
+        return;
+    }
     auto lookup_nonempty = [](const char* var_name) -> std::optional<std::string> {
         if (cjsh_env::shell_variable_is_set(var_name)) {
             std::string val = cjsh_env::get_shell_variable_value(var_name);

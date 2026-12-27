@@ -355,15 +355,42 @@ def main():
                 check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     dash = ("--dialect", "dash")
+    if "en_us.utf-8" in subprocess.run(["locale", "-a"], capture_output=True,
+                                     text=True, check=False).stdout.lower():
+        native("dash keeps startup locale after LC_ALL is unset",
+               'env LC_ALL=en_US.UTF-8 "$0" --no-config --dialect dash -c '
+               '"unset LC_ALL; touch hello hello.py hello_preamble.sh hello-test.sh; echo h*"',
+               "hello hello_preamble.sh hello-test.sh hello.py\n", flags=dash)
     native("dash wildcard patterns include dot and dot-dot", "echo hi .*", "hi . ..\n", flags=dash)
     native("POSIX wildcard patterns keep dot and dot-dot hidden", "echo hi .*", "hi .*\n",
            flags=("--posix",))
+    native("POSIX does not expose dash chdir", "chdir /tmp; echo status:$?",
+           "status:127\n", flags=("--posix",))
     native("dash leaves unset underscore unset", 'echo "${_-unset}"', "unset\n", flags=dash)
     native("dash preserves inherited underscore", 'env _=inherited "$0" --no-config --dialect dash -c \'echo "[$_]"\'',
            "[inherited]\n", flags=dash)
     native("dash does not synthesize HOSTNAME",
            'env -u HOSTNAME "$0" --no-config --dialect dash -c \'echo "${HOSTNAME-unset}"\'',
            "unset\n", flags=dash)
+    native("dash cd ignores extra operands",
+           'mkdir foo; cd foo bar; echo status:$?; printf "%s\\n" "${PWD##*/}"',
+           "status:0\nfoo\n", flags=dash)
+    native("dash cd to a nonexistent directory returns status 2",
+           "cd no_such_directory; echo status:$?", "status:2\n", flags=dash)
+    native("dash cd cancels a nonexistent component before dot-dot",
+           "cd no_such_directory/..; echo status:$?", "status:0\n", flags=dash)
+    native("dash cd without OLDPWD succeeds", "cd - >/dev/null; echo status:$?",
+           "status:0\n", flags=dash)
+    native("dash pwd keeps the logical path after its directory is removed",
+           'mkdir gone; cd gone; rmdir "$PWD"; test "$(pwd)" = "$PWD"; echo status:$?',
+           "status:0\n", flags=dash)
+    native("dash provides chdir as a cd synonym", "chdir /tmp; pwd", "/tmp\n", flags=dash)
+    native("dash parses arithmetic-looking commands as subshells",
+           "(( 1 )); echo status:$?", "status:127\n", flags=dash)
+    native("dash treats unset arithmetic variables as zero",
+           'set -u; x=$(( y + 5 )); echo "x=$x"', "x=5\n", flags=dash)
+    native("dash empty aliases keep arithmetic-looking commands as subshells",
+           "alias a=\n\na (( var = 0 ))\necho done", "done\n", flags=dash)
     native("dash treats [[ as a command", "[[ 1 == 1 ]]; echo \"$?\"", "127\n", flags=dash)
     native("dash syntax check treats [[ as a command", "[[ 1 == 1 ]]", "", flags=(*dash, "-n"))
     native("dash rejects extglob command syntax", "[[ x == @(x|y) ]]; echo after", "", 2, dash)
@@ -402,6 +429,10 @@ def main():
     native("POSIX keeps rejecting function syntax", "function f { :; }", "", 2, ("--posix",))
     native("POSIX keeps rejecting declare", "declare -f missing", "", 2, ("--posix",))
     native("POSIX keeps rejecting subscript assignment", "value[0]=x", "", 2, ("--posix",))
+    native("POSIX keeps rejecting arithmetic commands", "(( 1 )); echo bad", "", 2,
+           ("--posix",))
+    native("POSIX nounset still rejects unset arithmetic variables",
+           'set -u; x=$(( y + 5 )); echo "x=$x"', "", 2, ("--posix",))
     native("POSIX invalid unset keeps status 1", "unset %", "", 1, ("--posix",))
     native("POSIX redirection errors keep status 1",
            "true < missing; echo builtin:$?; cat < missing; echo external:$?",

@@ -478,7 +478,8 @@ int jobs_command(const std::vector<std::string>& args) {
 }
 
 int wait_command(const std::vector<std::string>& args) {
-    if (!config::is_dash_mode() && builtin_handle_help(args,
+    if (!config::is_dash_mode() &&
+        builtin_handle_help(args,
                             {"Usage: wait [-fn] [-p VARNAME] [ID ...]",
                              "Wait for specified jobs or processes. Without IDs, wait for all.",
                              "  -f          Wait for termination instead of a stop",
@@ -496,8 +497,8 @@ int wait_command(const std::vector<std::string>& args) {
     const bool dash = config::is_dash_mode();
     const bool ksh = config::is_ksh_mode();
     const bool zsh = config::is_zsh_mode();
-    if ((dash || ksh || zsh) && args.size() > 1 && args[1].size() > 1 &&
-        args[1].front() == '-' && args[1] != "--") {
+    if ((dash || ksh || zsh) && args.size() > 1 && args[1].size() > 1 && args[1].front() == '-' &&
+        args[1] != "--") {
         print_error({ErrorType::INVALID_ARGUMENT, "wait", "invalid operand: " + args[1], {}});
         return zsh ? 127 : 2;
     }
@@ -506,8 +507,7 @@ int wait_command(const std::vector<std::string>& args) {
     if (!builtin_parse_short_options_ex(
             args, operand_index, "wait",
             [](char option) {
-                return !config::is_dash_mode() &&
-                       (option == 'n' || option == 'f' || option == 'p');
+                return !config::is_dash_mode() && (option == 'n' || option == 'f' || option == 'p');
             },
             [](char option) { return option == 'p'; }, options)) {
         return 2;
@@ -1140,7 +1140,8 @@ int kill_command(const std::vector<std::string>& args) {
                             std::cout << SignalHandler::signal_to_name(number, true) << '\n';
                             continue;
                         }
-                    } else if (ksh && (operand == "EXIT" || operand == "ERR" || operand == "DEBUG")) {
+                    } else if (ksh &&
+                               (operand == "EXIT" || operand == "ERR" || operand == "DEBUG")) {
                         std::cout << (operand == "EXIT" ? 0 : operand == "ERR" ? 128 : 130) << '\n';
                         continue;
                     } else if (!dash && !operand.empty() &&
@@ -1185,7 +1186,8 @@ int kill_command(const std::vector<std::string>& args) {
                     return 1;
                 }
 
-                const bool sig_prefix = string_utils::to_lower_copy(signal_str).rfind("sig", 0) == 0;
+                const bool sig_prefix =
+                    string_utils::to_lower_copy(signal_str).rfind("sig", 0) == 0;
                 if ((dash && (args[1] == "-n" || sig_prefix)) ||
                     ((dash || ksh || zsh) && signal_str.empty())) {
                     signal = -1;

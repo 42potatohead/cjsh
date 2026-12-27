@@ -150,7 +150,8 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
             optind = 1;
         }
         if (!numeric_utils::parse_int_strict(cjsh_env::get_shell_variable_value("GETOPTS_POS"),
-                                             char_index) || char_index < 1) {
+                                             char_index) ||
+            char_index < 1) {
             char_index = 1;
         }
     }
@@ -195,7 +196,8 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     if (plus) {
         opt_val.insert(opt_val.begin(), '+');
     }
-    const bool optarg_set = !zsh || (interpreter && interpreter->get_variable_manager().variable_is_set("OPTARG"));
+    const bool optarg_set =
+        !zsh || (interpreter && interpreter->get_variable_manager().variable_is_set("OPTARG"));
     const auto set_arg = [&](const std::string& value) {
         if (optarg_set) {
             set_special_var(shell, "OPTARG", value);
@@ -219,7 +221,8 @@ int getopts_parse(const std::vector<std::string>& args, Shell* shell) {
     const bool silent_errors = !optstring.empty() && optstring.front() == ':';
     const auto report = [&](const std::string& message) {
         // OPTERR is a Bash variable. POSIX mode ignores it.
-        if (config::is_posix_mode() || ksh || zsh || cjsh_env::get_shell_variable_value("OPTERR") != "0") {
+        if (config::is_posix_mode() || ksh || zsh ||
+            cjsh_env::get_shell_variable_value("OPTERR") != "0") {
             print_error({ErrorType::INVALID_ARGUMENT, "getopts", message + opt, {}});
         }
     };

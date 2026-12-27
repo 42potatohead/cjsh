@@ -398,8 +398,7 @@ bool parse_numeric_limit(const std::string& input, const OptionDescriptor& entry
     }
 
     const auto multiplier = static_cast<unsigned long long>(multiplier_of(entry));
-    const bool dash_file_limit_wrap =
-        config::is_dash_mode() && entry.resource == RLIMIT_FSIZE;
+    const bool dash_file_limit_wrap = config::is_dash_mode() && entry.resource == RLIMIT_FSIZE;
     if (!dash_file_limit_wrap &&
         base > std::numeric_limits<unsigned long long>::max() / multiplier) {
         errno = ERANGE;

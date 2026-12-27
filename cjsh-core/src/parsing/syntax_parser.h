@@ -383,7 +383,7 @@ class Parser {
     // The first one ended at the end of the source, and the others have no body yet.
     std::vector<HereDocument> open_bodies_;
     std::optional<std::string> open_body_line_;
-    mutable size_t continuation_end_ = 0;   // the offset after the last line continuation
+    mutable size_t continuation_end_ = 0;  // the offset after the last line continuation
     std::optional<size_t> newline_error_;  // the offset of an unexpected newline
 };
 

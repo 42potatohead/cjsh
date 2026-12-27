@@ -3298,6 +3298,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             definition->tree_line = line + definition->header_lines;
             definition->defined_source =
                 !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
+            definition->sticky_dialect = config::sticky_dialect_for_definitions();
             functions[command.name] = std::move(definition);
             // As in Bash, allexport also exports each function that the shell defines.
             if (exported_function_manager_is(command.name) ||

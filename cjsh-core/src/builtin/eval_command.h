@@ -29,11 +29,16 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_EVAL_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_EVAL_COMMAND_H
 
+#include <cstddef>
 #include <string>
 #include <vector>
+
+#include "shell_dialect.h"
 
 class Shell;
 
 int eval_command(const std::vector<std::string>& args, Shell* shell);
+int eval_strings_in_dialect(config::ShellDialect dialect, const std::vector<std::string>& args,
+                            size_t start_index, Shell* shell);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_EVAL_COMMAND_H

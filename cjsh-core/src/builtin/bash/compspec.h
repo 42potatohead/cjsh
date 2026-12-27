@@ -37,6 +37,8 @@
 #include <utility>
 #include <vector>
 
+#include "shell_dialect.h"
+
 class Shell;
 
 namespace bash_completion {
@@ -66,6 +68,7 @@ struct CompSpec {
     std::string filter_pattern;
     std::vector<std::string> actions;
     std::vector<std::string> options;
+    config::StickyDialectPtr sticky_dialect;
 };
 
 struct ProgrammableCompletionRegistry {

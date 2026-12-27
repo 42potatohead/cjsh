@@ -443,7 +443,8 @@ int change_directory(const std::string& dir, std::string& current_directory,
 
         previous_directory = old_directory;
 
-        if (shell != nullptr && old_directory != current_directory && !config::is_posix_mode()) {
+        if (shell != nullptr && old_directory != current_directory &&
+            !config::is_session_posix_mode()) {
             shell->execute_hooks(HookType::Chpwd);
         }
 

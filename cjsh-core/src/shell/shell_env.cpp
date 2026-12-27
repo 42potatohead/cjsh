@@ -1602,6 +1602,11 @@ int script_error_exit(int status) {
 // POSIX has no exception for an interactive shell. dash and Bash end that shell too.
 int errexit_exit(int status) {
     if (status != 0 && (config::is_posix_mode() || config::is_bash_mode())) {
+        if (config::interactive_mode && !SignalHandler::is_forked_child() &&
+            config::in_scoped_dialect() && !config::uses_posix_grammar(config::session_dialect()) &&
+            config::session_dialect() != config::ShellDialect::Bash) {
+            return status;
+        }
         set_exit_code(status);
         request_exit();
         return status;

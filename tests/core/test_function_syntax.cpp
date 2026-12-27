@@ -218,6 +218,39 @@ bool test_function_validation_after_dialect_change() {
     return ok;
 }
 
+bool test_sticky_function_dialect_isolation() {
+    const auto original_dialect = config::shell_dialect();
+    config::set_shell_dialect(config::ShellDialect::Cjsh);
+
+    bool ok = expect(
+        shell->execute("cjshopt dialect eval bash "
+                       "'shopt -s extglob; sticky_bash() { [[ abc == @(abc|def) ]]; }'") == 0,
+        "scoped bash eval defines sticky function with init-time extglob");
+    ok = expect(config::shell_dialect() == config::ShellDialect::Cjsh &&
+                    !shell->get_shell_option(ShellOption::Extglob),
+                "scoped bash eval restores cjsh dialect and isolates extglob") &&
+         ok;
+    ok = expect(shell->get_interpreter()->has_sticky_function_dialect("sticky_bash"),
+                "sticky_bash records a sticky dialect") &&
+         ok;
+    ok = expect(shell->execute("sticky_bash") == 0,
+                "sticky_bash succeeds from cjsh with its own extglob override") &&
+         ok;
+    ok = expect(config::shell_dialect() == config::ShellDialect::Cjsh &&
+                    !shell->get_shell_option(ShellOption::Extglob),
+                "calling sticky_bash restores outer cjsh dialect and options") &&
+         ok;
+
+    config::set_shell_dialect(config::ShellDialect::Posix);
+    ok = expect(shell->execute("sticky_bash") == 0 &&
+                    config::shell_dialect() == config::ShellDialect::Posix,
+                "sticky_bash still runs in bash even when session switches to posix") &&
+         ok;
+
+    config::set_shell_dialect(original_dialect);
+    return ok;
+}
+
 bool test_compound_function_header_and_body_end() {
     bool ok = expect(!function_evaluator::parse_function_header("() {}").has_value(),
                      "empty function name must fail header parsing");
@@ -285,6 +318,9 @@ int main() {
     if (!test_function_validation_after_dialect_change()) {
         ++failures;
     }
+    if (!test_sticky_function_dialect_isolation()) {
+        ++failures;
+    }
     if (!test_compound_function_header_and_body_end()) {
         ++failures;
     }
@@ -294,10 +330,10 @@ int main() {
     shell.reset();
 
     if (failures != 0) {
-        (void)std::fprintf(stderr, "%zu/7 function syntax tests failed\n", failures);
+        (void)std::fprintf(stderr, "%zu/8 function syntax tests failed\n", failures);
         return 1;
     }
 
-    (void)std::printf("All 7 function syntax tests passed\n");
+    (void)std::printf("All 8 function syntax tests passed\n");
     return 0;
 }

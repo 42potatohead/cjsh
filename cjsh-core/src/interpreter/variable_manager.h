@@ -44,6 +44,7 @@
 #include <vector>
 
 #include "associative_array.h"
+#include "shell_dialect.h"
 
 class VariableManager {
    public:
@@ -140,6 +141,15 @@ class VariableManager {
     void restore_temporary_scalar(const TempScalarSnapshot& snapshot);
     void set_environment_variable(const std::string& name, const std::string& value);
     void set_pipeline_status_array(const std::vector<int>& statuses);
+    bool pipestatus_from_executor() const {
+        return pipestatus_from_executor_;
+    }
+    void set_pipestatus_from_executor(bool value) {
+        pipestatus_from_executor_ = value;
+    }
+    config::StickyDialectPtr get_prompt_variable_dialect(std::string_view name) const;
+    void set_prompt_variable_dialect(std::string_view name, config::StickyDialectPtr dialect);
+    void clear_prompt_variable_dialect(std::string_view name);
     bool assign_variable(const std::string& target, const std::string& value, bool append = false,
                          bool expand_subscript = true);
     // Append suffix to the scalar value of target, as assign_variable with append.
@@ -299,6 +309,10 @@ class VariableManager {
     mutable std::optional<std::uint32_t> random_state_;
     std::string bash_command_;
     mutable std::uint32_t last_random_ = 0;
+    bool pipestatus_from_executor_ = true;
+    std::unordered_map<std::string, config::StickyDialectPtr> prompt_var_dialects_;
+
+    void record_global_variable_write(std::string_view name);
 
     std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> saved_env_stack;
 

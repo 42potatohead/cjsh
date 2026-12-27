@@ -110,6 +110,51 @@ bool is_zsh_glob_qualifier(std::string_view suffix) {
                std::string_view::npos;
 }
 
+bool has_zsh_ksh_glob_operator(std::string_view text) {
+    bool escaped = false;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (escaped) {
+            escaped = false;
+        } else if (text[i] == '\\') {
+            escaped = true;
+        } else if (i + 1 < text.size() && text[i + 1] == '(' &&
+                   std::string_view("?*+@!").find(text[i]) != std::string_view::npos &&
+                   !is_zsh_glob_qualifier(text.substr(i + 1))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool has_zsh_unclosed_glob_bracket(std::string_view text) {
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\') {
+            ++i;
+        } else if (text[i] == '[') {
+            size_t close = i + 1;
+            if (close < text.size() && (text[close] == '!' || text[close] == '^')) {
+                ++close;
+            }
+            if (close < text.size() && text[close] == ']') {
+                ++close;
+            }
+            while (close < text.size()) {
+                if (text[close] == '\\' && close + 1 < text.size()) {
+                    ++close;
+                } else if (text[close] == ']') {
+                    break;
+                }
+                ++close;
+            }
+            if (close == text.size()) {
+                return true;
+            }
+            i = close;
+        }
+    }
+    return false;
+}
+
 GrammarRules current_grammar_rules() {
     return grammar_rules(config::shell_dialect(), config::extglob_enabled);
 }

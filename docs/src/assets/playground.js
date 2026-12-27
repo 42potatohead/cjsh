@@ -4,6 +4,7 @@ import { FitAddon } from "./playground/addon-fit.mjs"
 const playground = document.querySelector(".playground")
 const screen = playground.querySelector(".screen")
 const status = playground.querySelector("output")
+const previous = playground.querySelector(".previous")
 const encoder = new TextEncoder()
 
 // xterm.js measures the font once, so load the font first.
@@ -39,26 +40,28 @@ function start() {
   input = ""
   worker?.terminate()
   terminal.reset()
+  previous.disabled = true
   status.value = "Starting Linux and cjsh…"
   // The worker owns the shell, so a busy loop cannot freeze the page.
   const url = new URL("./playground/worker.js", import.meta.url)
   url.hash = terminal.cols + "x" + terminal.rows
   worker = new Worker(url, { type: "module" })
-  let ready = false
   worker.onmessage = ({ data }) => {
     if (!data) {
+      previous.disabled = true
       status.value = "cjsh stopped. Select Restart to start a new session."
       return
     }
-    if (!ready) {
-      ready = true
-      status.value = "cjsh runs in this page. Press ↑ for examples or Ctrl+R to search history."
+    if (previous.disabled) {
+      previous.disabled = false
+      status.value = "cjsh runs in this page."
     }
     terminal.write(data)
   }
   worker.onerror = event => {
     event.preventDefault()
     worker.terminate()
+    previous.disabled = true
     status.value = "The playground stopped with an error. Check your connection and WebAssembly support. Select Restart to try again."
   }
 }
@@ -69,7 +72,11 @@ terminal.onData(text => {
 })
 terminal.onResize(({ rows, cols }) => worker.postMessage({ size: [cols, rows] }))
 new ResizeObserver(() => fit.fit()).observe(screen)
-playground.querySelector("button").addEventListener("click", () => {
+previous.addEventListener("click", () => {
+  terminal.focus()
+  terminal.input("\x1b[A")
+})
+playground.querySelector(".restart").addEventListener("click", () => {
   start()
   terminal.focus()
 })

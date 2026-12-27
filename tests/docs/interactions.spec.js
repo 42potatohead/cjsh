@@ -113,9 +113,11 @@ test('playground reports a missing emulator', async ({ page }) => {
   await page.route('**/v86.wasm', route => route.fulfill({ status: 404 }))
   await page.goto('playground/')
   await expect(page.locator('.playground output')).toContainText('stopped with an error')
+  await expect(page.getByRole('button', { name: 'Previous command' })).toBeDisabled()
 })
 
 test('playground runs pipelines, executables and interactive commands, then starts fresh', async ({ page }) => {
+  test.slow() // This test boots Linux twice.
   await page.goto('playground/')
   const screen = page.locator('.playground .xterm-rows')
   const status = page.locator('.playground output')
@@ -130,20 +132,17 @@ test('playground runs pipelines, executables and interactive commands, then star
     await expect(screen).toContainText('help: f1')
   }
   async function expectPrompt() {
-    await expect(status).toContainText('cjsh runs in this page')
+    await expect(status).toContainText('cjsh runs in this page', { timeout: 30_000 })
     await expect(screen).toContainText('Created 2024 @ Abilene Christian University')
     await expect(screen).toContainText('help: f1')
     await expect(screen).not.toContainText('give us a star')
     await expect(screen).not.toContainText('firstboot')
   }
-  async function recallPipeline() {
-    await page.keyboard.press('ArrowUp')
-    await expect(screen).toContainText("ls | grep '[.]sh$'")
-    await run('', 'hello.sh')
-  }
   await expectPrompt()
   await page.locator('.playground .screen').click()
-  await recallPipeline()
+  await page.keyboard.press('ArrowUp')
+  await expect(screen).toContainText("ls | grep '[.]sh$'")
+  await run('', 'hello.sh')
   await page.keyboard.press('Control+r')
   await page.keyboard.type('404')
   await expect(screen).toContainText('logs/requests.log')
@@ -192,10 +191,19 @@ test('playground runs pipelines, executables and interactive commands, then star
   await page.getByRole('button', { name: 'Restart' }).click()
   await expect(screen).not.toContainText('nested')
   await expectPrompt()
-  await recallPipeline()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const previous = page.getByRole('button', { name: 'Previous command' })
+  await previous.click()
+  await expect(screen).toContainText("ls | grep '[.]sh$'")
+  await expect(screen).not.toContainText('hello.sh')
+  await previous.click()
+  await expect(screen).toContainText('logs/requests.log')
+  await run('', '2 /guide')
+  await page.setViewportSize({ width: 1440, height: 900 })
   await run('test ! -e demo && echo "reset $((2 + 3))"', 'reset 5')
   await submit('exit', 'cjsh exit')
   await expect(status).toContainText('cjsh stopped')
+  await expect(previous).toBeDisabled()
 })
 
 async function expectRecording(page, filename, state) {

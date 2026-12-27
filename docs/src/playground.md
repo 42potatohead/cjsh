@@ -1,20 +1,21 @@
 # Playground
 
-Try cjsh in a temporary Linux session. Select the terminal. Press ++arrow-up++ for an example or type your own command.
+Try cjsh in a temporary Linux session. Select **↑ Previous** for an example or type your own command in the terminal.
 
 <link rel="stylesheet" href="../assets/playground/xterm.css">
 <div class="playground">
   <div class="screen"></div>
   <div class="session">
     <output>Starting Linux and cjsh…</output>
-    <button type="button">Restart</button>
+    <button class="previous" type="button" aria-label="Previous command" disabled>↑ Previous</button>
+    <button class="restart" type="button">Restart</button>
   </div>
 </div>
 <script type="module" src="../assets/playground.js"></script>
 
 ## Try a pipeline
 
-Press ++arrow-up++ to recall `ls | grep '[.]sh$'`. Press ++enter++ to list the shell scripts.
+Select **↑ Previous** or press ++arrow-up++ to recall `ls | grep '[.]sh$'`. Press ++enter++ to list the shell scripts.
 
 Press ++ctrl+r++ and type `404` to find this example in the [history](how-to/using-cjsh.md#history).
 Press ++tab++ to edit it or ++enter++ to run it.

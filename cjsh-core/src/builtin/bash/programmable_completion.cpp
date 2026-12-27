@@ -59,6 +59,7 @@
 #include "programmable_completion.h"
 #include "readline_keys.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
@@ -307,6 +308,10 @@ std::string expand_filter_pattern(std::string_view pattern, const std::string& w
 int generate_completions_from_spec(CompSpec& spec, const std::string& word,
                                    const std::string& cmd_name, const std::string& prev_word,
                                    Shell& shell, bool from_editor, std::vector<std::string>& out) {
+    std::optional<config::ScopedDialect> dialect_scope;
+    if (spec.sticky_dialect) {
+        dialect_scope.emplace(spec.sticky_dialect, true);
+    }
     int func_status = 0;
 
     for (const auto& action : spec.actions) {
@@ -590,7 +595,14 @@ ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, cons
                                                               bool is_command_pos) {
     ProgrammableCompletionResult result;
     if (shell == nullptr || shell->get_interpreter() == nullptr ||
-        !shell->get_shell_option(ShellOption::Progcomp)) {
+        config::is_session_posix_mode()) {
+        return result;
+    }
+
+    const auto& reg = bash_completion::completion_registry();
+    const bool session_progcomp = shell->get_shell_option(ShellOption::Progcomp);
+    if (!session_progcomp && reg.commands.empty() && !reg.default_spec.has_value() &&
+        !reg.empty_spec.has_value() && !reg.initial_spec.has_value()) {
         return result;
     }
 
@@ -603,7 +615,6 @@ ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, cons
     size_t cur_start = 0;
     split_comp_line_words(line, cursor_pos, wordbreaks, comp_words, comp_cword, cur_start);
 
-    const auto& reg = bash_completion::completion_registry();
     auto& vm = shell->get_interpreter()->get_variable_manager();
 
     for (int attempt = 0; attempt < kMaxCompletionRetries; ++attempt) {
@@ -611,6 +622,15 @@ ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, cons
             lookup_completion_spec(reg, comp_words, is_empty_line, is_command_pos);
         if (stored_spec == nullptr) {
             return result;
+        }
+        if (!session_progcomp) {
+            if (!stored_spec->sticky_dialect) {
+                return result;
+            }
+            const config::ScopedDialect check_scope(stored_spec->sticky_dialect, false);
+            if (!shell->get_shell_option(ShellOption::Progcomp)) {
+                return result;
+            }
         }
 
         bash_completion::CompSpec active_spec = *stored_spec;

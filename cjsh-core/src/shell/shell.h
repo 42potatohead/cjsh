@@ -46,6 +46,7 @@
 
 #include "error_out.h"
 #include "parser.h"
+#include "shell_dialect.h"
 #include "signal_handler.h"
 
 namespace cjsh_env {
@@ -234,6 +235,21 @@ class Shell {
     void clear_hooks(HookType hook_type);
     void execute_hooks(HookType hook_type, const std::vector<std::string>& arguments = {});
 
+    struct OptionSnapshot {
+        std::array<bool, static_cast<size_t>(ShellOption::Count)> values{};
+        std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_flags{};
+        bool extglob = false;
+        bool history_expansion = false;
+    };
+
+    static bool is_session_interactive_option(ShellOption option);
+    OptionSnapshot capture_option_snapshot() const;
+    void apply_scoped_dialect_options(config::ShellDialect target,
+                                      const std::vector<std::pair<ShellOption, bool>>& overrides);
+    std::vector<std::pair<ShellOption, bool>> collect_scoped_option_overrides(
+        config::ShellDialect target) const;
+    void restore_option_snapshot(const OptionSnapshot& snapshot);
+
     void apply_startup_options(const std::vector<std::pair<std::string, bool>>& options);
     void set_shell_option(ShellOption option, bool value);
     void set_globignore_dotglob(bool enabled);
@@ -344,7 +360,11 @@ class Shell {
     ErrorSeverity errexit_severity_level = ErrorSeverity::ERROR;
     unsigned errexit_suppression_depth = 0;
 
-    std::array<std::vector<std::string>, static_cast<size_t>(HookType::Count)> hooks;
+    struct HookEntry {
+        std::string target;
+        config::StickyDialectPtr sticky_dialect;
+    };
+    std::array<std::vector<HookEntry>, static_cast<size_t>(HookType::Count)> hooks;
 };
 
 extern std::unique_ptr<Shell> shell;

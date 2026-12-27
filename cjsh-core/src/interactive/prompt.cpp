@@ -1316,6 +1316,14 @@ static std::string render_primary_template() {
 }
 
 std::string render_primary_prompt() {
+    std::optional<config::ScopedDialect> dialect_scope;
+    if (shell && shell->get_interpreter()) {
+        if (auto sticky =
+                shell->get_interpreter()->get_variable_manager().get_prompt_variable_dialect(
+                    "PS1")) {
+            dialect_scope.emplace(std::move(sticky), true);
+        }
+    }
     g_primary_template = primary_prompt_template();
     g_primary_callback = bash_prompt_callback(g_primary_template);
     g_primary_expansions.clear();
@@ -1407,6 +1415,14 @@ void write_trace_line(std::string_view text) {
 
 std::string render_right_prompt() {
     if (cjsh_env::shell_variable_is_set("RPROMPT")) {
+        std::optional<config::ScopedDialect> dialect_scope;
+        if (shell && shell->get_interpreter()) {
+            if (auto sticky =
+                    shell->get_interpreter()->get_variable_manager().get_prompt_variable_dialect(
+                        "RPROMPT")) {
+                dialect_scope.emplace(std::move(sticky), true);
+            }
+        }
         std::string rprompt = cjsh_env::get_shell_variable_value("RPROMPT");
         if (rprompt.empty()) {
             return {};
@@ -1418,6 +1434,14 @@ std::string render_right_prompt() {
         return {};
     }
 
+    std::optional<config::ScopedDialect> dialect_scope;
+    if (shell && shell->get_interpreter()) {
+        if (auto sticky =
+                shell->get_interpreter()->get_variable_manager().get_prompt_variable_dialect(
+                    "RPS1")) {
+            dialect_scope.emplace(std::move(sticky), true);
+        }
+    }
     std::string rps1 = cjsh_env::get_shell_variable_value("RPS1");
     if (rps1.empty()) {
         return {};
@@ -1431,6 +1455,14 @@ std::string render_secondary_prompt() {
     }
     if (!cjsh_env::shell_variable_is_set("PS2")) {
         return {};
+    }
+    std::optional<config::ScopedDialect> dialect_scope;
+    if (shell && shell->get_interpreter()) {
+        if (auto sticky =
+                shell->get_interpreter()->get_variable_manager().get_prompt_variable_dialect(
+                    "PS2")) {
+            dialect_scope.emplace(std::move(sticky), true);
+        }
     }
     std::string ps2 = cjsh_env::get_shell_variable_value("PS2");
     if (ps2.empty()) {
@@ -1528,18 +1560,26 @@ void execute_prompt_command() {
         const ScopedDebugTrapSuppression suppress_debug_trap;
         const auto& variables = interpreter->get_variable_manager();
         const pipeline_status_utils::ScopedStatus saved_status;
+        const auto prompt_dialect = variables.get_prompt_variable_dialect("PROMPT_COMMAND");
+        auto run_entry = [&](const std::string& entry) {
+            std::optional<config::ScopedDialect> dialect_scope;
+            if (prompt_dialect) {
+                dialect_scope.emplace(prompt_dialect, true);
+            }
+            (void)shell->execute(entry);
+        };
         if (variables.is_indexed_array("PROMPT_COMMAND")) {
             for (const auto& entry : variables.get_array_entries("PROMPT_COMMAND")) {
                 if (!entry.second.empty()) {
                     saved_status.restore();
-                    (void)shell->execute(entry.second);
+                    run_entry(entry.second);
                 }
             }
             return;
         }
         std::string command = get_env("PROMPT_COMMAND");
         if (!command.empty()) {
-            (void)shell->execute(command);
+            run_entry(command);
         }
         return;
     }

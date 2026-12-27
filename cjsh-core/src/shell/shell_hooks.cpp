@@ -37,6 +37,7 @@
 
 #include "interpreter.h"
 #include "pipeline_status_utils.h"
+#include "shell_dialect.h"
 
 // keep native hook registration and dispatch separate from signal traps and exit
 // handlers. callers choose when a hook type applies; this layer preserves command
@@ -78,20 +79,31 @@ void Shell::register_hook(HookType hook_type, const std::string& function_name) 
 
     auto& hook_list = hooks[to_index(hook_type)];
 
-    if (std::find(hook_list.begin(), hook_list.end(), function_name) == hook_list.end()) {
-        hook_list.push_back(function_name);
+    const auto existing =
+        std::find_if(hook_list.begin(), hook_list.end(),
+                     [&](const HookEntry& entry) { return entry.target == function_name; });
+    if (existing == hook_list.end()) {
+        hook_list.push_back({function_name, config::sticky_dialect_for_definitions()});
     }
 }
 
 void Shell::unregister_hook(HookType hook_type, const std::string& function_name) {
     auto& hook_list = hooks[to_index(hook_type)];
-    (void)hook_list.erase(std::remove(hook_list.begin(), hook_list.end(), function_name),
-                          hook_list.end());
+    (void)hook_list.erase(
+        std::remove_if(hook_list.begin(), hook_list.end(),
+                       [&](const HookEntry& entry) { return entry.target == function_name; }),
+        hook_list.end());
 }
 
 // return a snapshot for callers inspecting hooks, not a mutable registration list.
 std::vector<std::string> Shell::get_hooks(HookType hook_type) const {
-    return hooks[to_index(hook_type)];
+    const auto& hook_list = hooks[to_index(hook_type)];
+    std::vector<std::string> names;
+    names.reserve(hook_list.size());
+    for (const auto& entry : hook_list) {
+        names.push_back(entry.target);
+    }
+    return names;
 }
 
 void Shell::clear_hooks(HookType hook_type) {
@@ -108,18 +120,32 @@ void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& ar
     }
 
     const pipeline_status_utils::ScopedStatus saved_status;
-    for (const auto& function_name : hook_list) {
+    for (const auto& entry : hook_list) {
         saved_status.restore();
         // defined functions receive event arguments as distinct words. otherwise
         // evaluate the registered text as shell code without appending arguments.
-        if (interpreter != nullptr && interpreter->has_function(function_name)) {
+        if (interpreter != nullptr && interpreter->has_function(entry.target)) {
+            std::optional<config::ScopedDialect> dialect_scope;
+            if (!interpreter->has_sticky_function_dialect(entry.target)) {
+                if (entry.sticky_dialect) {
+                    dialect_scope.emplace(entry.sticky_dialect, true);
+                } else if (config::in_scoped_dialect()) {
+                    dialect_scope.emplace(config::ScopedDialect::kSession);
+                }
+            }
             std::vector<std::string> hook_arguments;
             hook_arguments.reserve(arguments.size() + 1);
-            hook_arguments.push_back(function_name);
+            hook_arguments.push_back(entry.target);
             hook_arguments.insert(hook_arguments.end(), arguments.begin(), arguments.end());
             (void)interpreter->invoke_function(hook_arguments);
         } else {
-            (void)execute(function_name);
+            std::optional<config::ScopedDialect> dialect_scope;
+            if (entry.sticky_dialect) {
+                dialect_scope.emplace(entry.sticky_dialect, true);
+            } else if (config::in_scoped_dialect()) {
+                dialect_scope.emplace(config::ScopedDialect::kSession);
+            }
+            (void)execute(entry.target);
         }
     }
 }

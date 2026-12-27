@@ -56,6 +56,7 @@
 #include "parser.h"
 #include "readline_keys.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace {
@@ -79,11 +80,14 @@ struct DecodedBinding {
     BindKind kind = BindKind::Function;
     std::string payload;
     std::string raw_keyseq;
+    config::StickyDialectPtr sticky_dialect;
 };
 
 struct ReadlineState {
     // Keymap -> (raw keyseq -> shell command) for bind -x.
     std::map<std::string, std::map<std::string, std::string>> shell_bindings;
+    // Keymap -> (raw keyseq -> sticky dialect) for bind -x.
+    std::map<std::string, std::map<std::string, config::StickyDialectPtr>> shell_binding_dialects;
     // Keymap -> (raw keyseq -> readline function name).
     std::map<std::string, std::map<std::string, std::string>> function_bindings;
     // Keymap -> (raw keyseq -> macro string).
@@ -208,7 +212,7 @@ void rebuild_active_bindings(ReadlineState& state) {
     std::set<ic_keycode_t> needed_first_keys;
 
     auto add_binding = [&](const std::string& keymap, const std::string& raw_keyseq, BindKind kind,
-                           std::string payload) {
+                           std::string payload, config::StickyDialectPtr sticky = nullptr) {
         auto keys = bash_readline::decode_readline_keyseq(raw_keyseq);
         if (keys.empty()) {
             return;
@@ -219,12 +223,14 @@ void rebuild_active_bindings(ReadlineState& state) {
                 existing.kind = kind;
                 existing.payload = std::move(payload);
                 existing.raw_keyseq = raw_keyseq;
+                existing.sticky_dialect = std::move(sticky);
                 needed_first_keys.insert(keys.front());
                 return;
             }
         }
         needed_first_keys.insert(keys.front());
-        list.push_back(DecodedBinding{std::move(keys), kind, std::move(payload), raw_keyseq});
+        list.push_back(DecodedBinding{std::move(keys), kind, std::move(payload), raw_keyseq,
+                                      std::move(sticky)});
     };
 
     // Apply functions, then macros, then bind -x shell commands.
@@ -240,8 +246,16 @@ void rebuild_active_bindings(ReadlineState& state) {
         }
     }
     for (const auto& [keymap, entries] : state.shell_bindings) {
+        const auto dialect_km = state.shell_binding_dialects.find(keymap);
         for (const auto& [keyseq, cmd] : entries) {
-            add_binding(keymap, keyseq, BindKind::ShellCommand, cmd);
+            config::StickyDialectPtr sticky;
+            if (dialect_km != state.shell_binding_dialects.end()) {
+                if (const auto dit = dialect_km->second.find(keyseq);
+                    dit != dialect_km->second.end()) {
+                    sticky = dit->second;
+                }
+            }
+            add_binding(keymap, keyseq, BindKind::ShellCommand, cmd, std::move(sticky));
         }
     }
 
@@ -359,10 +373,12 @@ bool apply_bind_line(const std::string& line, const std::string& keymap, Shell* 
         state.macro_bindings[keymap][keyseq] = bash_readline::strip_matching_quotes(target);
         state.function_bindings[keymap].erase(keyseq);
         state.shell_bindings[keymap].erase(keyseq);
+        state.shell_binding_dialects[keymap].erase(keyseq);
     } else {
         state.function_bindings[keymap][keyseq] = target;
         state.macro_bindings[keymap].erase(keyseq);
         state.shell_bindings[keymap].erase(keyseq);
+        state.shell_binding_dialects[keymap].erase(keyseq);
     }
     rebuild_active_bindings(state);
     return true;
@@ -377,13 +393,19 @@ bool apply_bind_shell_command(const std::string& spec, const std::string& keymap
     command = bash_readline::strip_matching_quotes(command);
     auto& state = readline_state();
     state.shell_bindings[keymap][keyseq] = command;
+    if (auto sticky = config::sticky_dialect_for_definitions()) {
+        state.shell_binding_dialects[keymap][keyseq] = std::move(sticky);
+    } else {
+        state.shell_binding_dialects[keymap].erase(keyseq);
+    }
     state.function_bindings[keymap].erase(keyseq);
     state.macro_bindings[keymap].erase(keyseq);
     rebuild_active_bindings(state);
     return true;
 }
 
-bool execute_readline_shell_command(const std::string& command, Shell* shell) {
+bool execute_readline_shell_command(const std::string& command, Shell* shell,
+                                    config::StickyDialectPtr sticky_dialect = nullptr) {
     if (command.empty() || shell == nullptr) {
         return false;
     }
@@ -402,7 +424,13 @@ bool execute_readline_shell_command(const std::string& command, Shell* shell) {
     (void)cjsh_env::set_shell_variable_value("CJSH_POINT", original_point);
 
     const bool terminal_suspended = ic_suspend_readline_terminal();
-    (void)shell->execute(command);
+    {
+        std::optional<config::ScopedDialect> dialect_scope;
+        if (sticky_dialect) {
+            dialect_scope.emplace(std::move(sticky_dialect), true);
+        }
+        (void)shell->execute(command);
+    }
     if (terminal_suspended) {
         (void)ic_resume_readline_terminal();
     }
@@ -621,7 +649,7 @@ bool execute_decoded_binding(const DecodedBinding& binding, ReadlineState& state
 
     state.consecutive_macro_expansions = 0;
     if (binding.kind == BindKind::ShellCommand) {
-        return execute_readline_shell_command(binding.payload, shell);
+        return execute_readline_shell_command(binding.payload, shell, binding.sticky_dialect);
     }
     return execute_readline_function(binding.payload, shell);
 }
@@ -999,6 +1027,15 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
         erase_matching(state.function_bindings[keymap]);
         erase_matching(state.macro_bindings[keymap]);
         erase_matching(state.shell_bindings[keymap]);
+        auto& dialects = state.shell_binding_dialects[keymap];
+        for (auto it = dialects.begin(); it != dialects.end();) {
+            if (state.shell_bindings[keymap].find(it->first) ==
+                state.shell_bindings[keymap].end()) {
+                it = dialects.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
 
     if (modified_bindings) {

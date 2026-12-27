@@ -28,6 +28,7 @@
 
 #include "eval_command.h"
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,14 +38,72 @@
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_dialect.h"
+#include "shell_env.h"
 #include "string_utils.h"
+
+int eval_strings_in_dialect(config::ShellDialect dialect, const std::vector<std::string>& args,
+                            size_t start_index, Shell* shell) {
+    size_t first = start_index;
+    if (first < args.size() && args[first] == "--") {
+        ++first;
+    }
+    if (args.size() <= first) {
+        return 0;
+    }
+    if (!shell || !shell->get_interpreter()) {
+        print_error({ErrorType::FATAL_ERROR, "eval", "shell not initialized properly", {}});
+        return 1;
+    }
+
+    const std::string command_to_eval = string_utils::join_strings(args, " ", first);
+    config::ScopedDialect dialect_scope(dialect, true, true);
+    const int status = shell->get_interpreter()->execute_eval(command_to_eval);
+    if (status != 0 || cjsh_env::exit_requested()) {
+        dialect_scope.discard_captured_options();
+    }
+    if (!cjsh_env::exit_requested()) {
+        shell->get_interpreter()->clear_input_stop();
+    }
+    return status;
+}
 
 int eval_command(const std::vector<std::string>& args, Shell* shell) {
     if (builtin_handle_help(
-            args, {"Usage: eval STRING [STRING ...]",
-                   "Join STRING operands with spaces and evaluate them in the current shell."})) {
+            args,
+            {"Usage: eval [--dialect NAME] [--] STRING [STRING ...]",
+             "Join STRING operands with spaces and evaluate them in the current shell.",
+             "  --dialect NAME  evaluate STRING in a scoped dialect (native cjsh mode only)"})) {
         return 0;
     }
+
+    if (config::shell_dialect() == config::ShellDialect::Cjsh && args.size() > 1) {
+        std::optional<std::string> dialect_arg;
+        size_t next_index = 1;
+        if (args[1] == "--dialect") {
+            if (args.size() < 3) {
+                print_error(
+                    {ErrorType::INVALID_ARGUMENT, "eval", "--dialect requires a dialect name", {}});
+                return 2;
+            }
+            dialect_arg = args[2];
+            next_index = 3;
+        } else if (args[1].rfind("--dialect=", 0) == 0) {
+            dialect_arg = args[1].substr(10);
+            next_index = 2;
+        }
+        if (dialect_arg.has_value()) {
+            const auto parsed = config::parse_shell_dialect(*dialect_arg);
+            if (!parsed.has_value()) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "eval",
+                             "invalid dialect: " + *dialect_arg,
+                             {"Valid dialects: cjsh, posix, sh, bash, dash, ksh93, zsh"}});
+                return 2;
+            }
+            return eval_strings_in_dialect(*parsed, args, next_index, shell);
+        }
+    }
+
     // POSIX eval accepts "--". Dash treats it as command text.
     const bool dash_mode = config::is_dash_mode();
     const size_t first = !dash_mode && args.size() > 1 && args[1] == "--" ? 2 : 1;

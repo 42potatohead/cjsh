@@ -126,8 +126,14 @@ void ScopedStatus::restore() const {
         shell->get_interpreter()->get_variable_manager().set_pipeline_status_array(pipeline);
     } else if (scalar) {
         (void)cjsh_env::set_shell_variable_value("PIPESTATUS", *scalar);
+        if (shell && shell->get_interpreter()) {
+            shell->get_interpreter()->get_variable_manager().set_pipestatus_from_executor(true);
+        }
     } else {
         (void)cjsh_env::unset_shell_variable_value("PIPESTATUS");
+        if (shell && shell->get_interpreter()) {
+            shell->get_interpreter()->get_variable_manager().set_pipestatus_from_executor(true);
+        }
     }
 }
 
@@ -161,6 +167,9 @@ void apply_execution_status_env(int status_code, Exec* executor) {
             cjsh_env::process_env_may_have(pipestatus_name)) {
             (void)cjsh_env::unset_shell_variable_value(pipestatus_name);
         }
+        if (shell && shell->get_interpreter()) {
+            shell->get_interpreter()->get_variable_manager().set_pipestatus_from_executor(true);
+        }
         return;
     }
 
@@ -168,6 +177,9 @@ void apply_execution_status_env(int status_code, Exec* executor) {
     const std::uint64_t seq = executor->get_pipeline_status_seq();
     if (cached_slot != nullptr && cached_epoch == epoch && cached_executor == executor &&
         cached_seq == seq && !cjsh_env::env_vars().empty()) {
+        if (shell && shell->get_interpreter()) {
+            shell->get_interpreter()->get_variable_manager().set_pipestatus_from_executor(true);
+        }
         return;
     }
 
@@ -198,6 +210,9 @@ void apply_execution_status_env(int status_code, Exec* executor) {
             *cached_slot = *desired;
             cjsh_env::mirror_set_to_process_env(pipestatus_name, *desired);
         }
+        if (shell && shell->get_interpreter()) {
+            shell->get_interpreter()->get_variable_manager().set_pipestatus_from_executor(true);
+        }
         cached_executor = executor;
         cached_seq = seq;
         return;
@@ -218,6 +233,9 @@ void apply_execution_status_env(int status_code, Exec* executor) {
             cjsh_env::mirror_set_to_process_env(pipestatus_name, *desired);
         }
         cached_slot = &current->second;
+    }
+    if (shell && shell->get_interpreter()) {
+        shell->get_interpreter()->get_variable_manager().set_pipestatus_from_executor(true);
     }
     cached_executor = executor;
     cached_seq = seq;

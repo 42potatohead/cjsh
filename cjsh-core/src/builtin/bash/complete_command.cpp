@@ -35,6 +35,7 @@
 #include "builtin_help.h"
 #include "compspec.h"
 #include "error_out.h"
+#include "shell_dialect.h"
 
 namespace {
 
@@ -212,6 +213,7 @@ int complete_command(const std::vector<std::string>& args, Shell*) {
         return 2;
     }
 
+    parsed.spec.sticky_dialect = config::sticky_dialect_for_definitions();
     if (parsed.default_flag) {
         reg.default_spec = parsed.spec;
     }

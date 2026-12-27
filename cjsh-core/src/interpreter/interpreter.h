@@ -46,6 +46,7 @@
 #include "function_ref.h"
 #include "parser.h"
 #include "pattern_matcher.h"
+#include "shell_dialect.h"
 #include "syntax_tree.h"
 #include "variable_manager.h"
 
@@ -151,6 +152,8 @@ class ShellScriptInterpreter {
     std::vector<SyntaxError> validate_heredoc_syntax(const std::vector<std::string>& lines);
 
     bool has_function(const std::string& name) const;
+    bool has_sticky_function_dialect(const std::string& name) const;
+    std::vector<std::pair<std::string, config::ShellDialect>> get_sticky_function_dialects() const;
     // The first line of a function and the file that defined it.
     std::string function_location(const std::string& name) const;
     std::string function_source(const std::string& name) const;
@@ -237,6 +240,9 @@ class ShellScriptInterpreter {
                            bool force_global, bool associative_declaration);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
+    void clear_input_stop() {
+        input_stop_depth = 0;
+    }
     int stop_failed_expansion();
     // True after an error stopped the commands of the line.
     bool line_stopped() const {

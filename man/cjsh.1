@@ -271,7 +271,13 @@ Use
 to print the active dialect.
 Use
 .BI "cjshopt dialect " name
-to change the dialect for subsequent commands.
+to change the session dialect for subsequent commands.
+Use
+.BI "cjshopt dialect eval " "name string ..." ,
+.BI "cjshopt dialect source " "name file ..." ,
+or
+.BI "cjshopt dialect run " "name command ..."
+to run code in a scoped dialect with sticky function and callback dialects without changing the session dialect.
 All modes use the cjsh parser and executor.
 .TP
 .B cjsh

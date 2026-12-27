@@ -473,6 +473,18 @@ def main():
     native("Zsh sparse scalar array joins preserve holes",
            'a=(one); a[3]=three; print -r -- "<$a>:<${a-default}>"',
            '<one  three>:<one  three>\n', flags=zsh)
+    native("Zsh scalar assignment replaces associative arrays",
+           'typeset -A assoc; assoc[1]=1; assoc[2]=2; assoc=string; '
+           'print -r -- "${assoc[1]} ${assoc[2]} ${assoc}"; '
+           'typeset -A appended; appended[1]=old; appended+=string; '
+           'print -r -- "${appended[1]} ${appended[2]} ${appended}"',
+           "s t string\ns t string\n", flags=zsh)
+    native("Zsh local scalar assignment replaces associative arrays",
+           'f() { local -A assoc; assoc[1]=1; assoc[2]=2; assoc=string; '
+           'print -r -- "${assoc[1]} ${assoc[2]} ${assoc}"; '
+           'local -A appended; appended[1]=old; appended+=string; '
+           'print -r -- "${appended[1]} ${appended[2]} ${appended}"; }; f',
+           "s t string\ns t string\n", flags=zsh)
     native("Zsh bare arrays join with IFS in parameter defaults",
            'a=(one two); IFS=:; printf "default=<%s>\\n" "${a-default}"; '
            'printf "scalar=<%s>\\n" $a',

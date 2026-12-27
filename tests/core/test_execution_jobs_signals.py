@@ -121,6 +121,25 @@ echo survived
         self.assert_result("f() { echo func; }; f > g & wait; cat g", "func\n")
         self.assert_result("f() { echo func; }; f & wait", "func\n")
 
+    def test_script_dialects_keep_interrupts_from_a_foreground_child(self) -> None:
+        child = """/bin/sh -c 'kill -s INT "$PPID"'"""
+        for name in ("dash", "ksh93", "zsh"):
+            args = ["--dialect", name]
+            with self.subTest(name=name):
+                result, _ = self.run_shell(child + "; echo survived", args)
+                self.assertEqual((result.returncode, result.stdout), (-signal.SIGINT, ""))
+                result, _ = self.run_shell("trap 'echo caught' INT; " + child + "; echo after", args)
+                self.assertEqual((result.returncode, result.stdout), (0, "caught\nafter\n"))
+                result, _ = self.run_shell("trap '' INT; " + child + "; echo after", args)
+                self.assertEqual((result.returncode, result.stdout), (0, "after\n"))
+
+    def test_script_dialects_ignore_interactive_term_until_a_trap(self) -> None:
+        script = "kill -s TERM $$; echo alive; trap 'echo caught' TERM; kill -s TERM $$"
+        for name in ("dash", "ksh93", "zsh"):
+            with self.subTest(name=name):
+                result, _ = self.run_shell(script, ["--dialect", name, "-i"])
+                self.assertEqual((result.returncode, result.stdout), (0, "alive\ncaught\n"))
+
     def test_background_subshell_keeps_redirections(self) -> None:
         self.assert_result("(echo sub) > log 2>&1 & wait; cat log", "sub\n")
 

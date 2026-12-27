@@ -3065,6 +3065,11 @@ std::string VariableManager::normalize_associative_key(std::string_view key, boo
             return literal;
         }
     }
+    if (config::is_zsh_mode() && key.size() >= 2 &&
+        ((key.front() == '\'' && key.back() == '\'') ||
+         (key.front() == '"' && key.back() == '"'))) {
+        return std::string(key);
+    }
     auto* interpreter = shell ? shell->get_interpreter() : nullptr;
     return !expand || interpreter == nullptr ||
                    key.find_first_of("$`\\\"'~") == std::string_view::npos

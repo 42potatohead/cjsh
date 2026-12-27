@@ -7325,6 +7325,23 @@ bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target
                                                       std::string_view source, bool expand_tilde,
                                                       std::string& out, bool key_only) {
     const auto text = source.substr(target.span.begin, target.span.end - target.span.begin);
+    const size_t subscript_open = text.find('[');
+    const size_t subscript_close = text.rfind(']');
+    if (config::is_zsh_mode() && subscript_open != std::string_view::npos &&
+        subscript_close > subscript_open &&
+        variable_manager.is_associative_array(
+            std::string(text.substr(0, subscript_open)))) {
+        const auto subscript = text.substr(subscript_open + 1,
+                                           subscript_close - subscript_open - 1);
+        if (subscript.size() >= 2 &&
+            ((subscript.front() == '\'' && subscript.back() == '\'') ||
+             (subscript.front() == '"' && subscript.back() == '"')) &&
+            subscript.find('$') == std::string_view::npos &&
+            subscript.find(static_cast<char>(0x60)) == std::string_view::npos) {
+            out.assign(text);
+            return true;
+        }
+    }
     const size_t open = text.find("[~");
     const size_t close = text.rfind(']');
     if (expand_tilde && open < close && close != std::string_view::npos) {

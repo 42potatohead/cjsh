@@ -402,6 +402,12 @@ def main():
     native("Zsh keeps quoted Ksh glob text", 'echo "@(cjsh_no_match)"', "@(cjsh_no_match)\n", flags=zsh)
     native("Zsh rejects unclosed bracket glob", "echo [cjsh", "", 1, zsh)
     native("Zsh keeps quoted unclosed bracket glob", "echo '[cjsh'", "[cjsh\n", flags=zsh)
+    native("Zsh empty array default operators", 'a1=(); a2=(""); a3=("" ""); '
+           'echo "a1: [${a1[@]-unset}] [${a1[@]:-empty}]"; '
+           'echo "a2: [${a2[@]-unset}] [${a2[@]:-empty}]"; '
+           'echo "a3: [${a3[@]-unset}] [${a3[@]:-empty}]"; set --; '
+           'echo "positionals: [${@-unset}] [${@:-empty}]"',
+           "a1: [] [empty]\na2: [] []\na3: [ ] [ ]\npositionals: [] [empty]\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

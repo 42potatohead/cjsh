@@ -4823,9 +4823,16 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const bool check_null = array.operation.front() == ':';
     const char symbol = array.operation[check_null ? 1 : 0];
     const auto operand = operand_span(part, source, array.operation.size() - (check_null ? 2 : 1));
-    const bool null = quoted && array.star ? join_array(values, array, quoted).empty()
-                                           : values.size() == 1 && values.front().empty();
-    const bool present = !values.empty() && !(check_null && null);
+    const bool positional = array.name == "@" || array.name == "*";
+    const bool zsh_array = config::is_zsh_mode() &&
+                           (positional || variable_manager.is_indexed_array(array.name) ||
+                            variable_manager.is_associative_array(array.name));
+    const bool null = zsh_array ? values.empty()
+                                : quoted && array.star ? join_array(values, array, quoted).empty()
+                                                       : values.size() == 1 && values.front().empty();
+    const bool is_set = positional || zsh_array || variable_manager.variable_is_set(array.name);
+    const bool present = zsh_array ? is_set && !(check_null && null)
+                                   : !values.empty() && !(check_null && null);
     if (symbol == '+') {
         if (present) {
             return operand;
@@ -4840,7 +4847,6 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     if (symbol == '-') {
         return operand;
     }
-    const bool positional = array.name == "@" || array.name == "*";
     std::string name = positional ? array.name : array.name + (array.star ? "[*]" : "[@]");
     if (symbol == '=') {
         if (parameter != nullptr) {

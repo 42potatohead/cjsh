@@ -3606,6 +3606,8 @@ struct ShellScriptInterpreter::ArrayFields {
     bool unique = false;
     char case_transform = '\0';
     std::string_view split_separator;
+    bool sort = false;
+    bool reverse_sort = false;
 };
 
 namespace {
@@ -3624,7 +3626,8 @@ std::string_view zsh_array_flag(std::string_view& expr) {
         }
         end = close + 1;
     } else if (expr[1] != '@' && expr[1] != 'k' && expr[1] != 'v' && expr[1] != 'P' &&
-               expr[1] != 'u' && expr[1] != 'U' && expr[1] != 'L' && expr[1] != 'C') {
+               expr[1] != 'u' && expr[1] != 'U' && expr[1] != 'L' && expr[1] != 'C' &&
+               expr[1] != 'o' && expr[1] != 'O') {
         return {};
     }
     if (expr[end] != ')') {
@@ -3916,6 +3919,12 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
                     word_start = std::isspace(byte) != 0;
                 }
             }
+        }
+    }
+    if (array.sort || array.reverse_sort) {
+        std::sort(values.begin(), values.end());
+        if (array.reverse_sort) {
+            std::reverse(values.begin(), values.end());
         }
     }
     if (!array.unique) {
@@ -4791,6 +4800,8 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
                 }
                 array.unique = flag == "u";
                 array.case_transform = flag.size() == 1 ? flag.front() : '\0';
+                array.sort = flag == "o";
+                array.reverse_sort = flag == "O";
                 return array;
             }
         }

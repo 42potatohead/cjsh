@@ -453,6 +453,8 @@ def main():
     native("Zsh unique array attribute",
            'typeset -U a; a=(x y x); print -l -- $a; a+=(z x); print -l -- $a; typeset -p a',
            "x\ny\nx\ny\nz\ntypeset -aU a=( x y z )\n", flags=zsh)
+    native("Zsh array order flags", 'a=(z a b); print -l -- ${(o)a}; print -l -- ${(O)a}',
+           "a\nb\nz\nz\nb\na\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

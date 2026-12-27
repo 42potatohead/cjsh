@@ -46,6 +46,7 @@ static_assert(std::atomic<ShellDialect>::is_always_lock_free);
 std::atomic<ShellDialect> current_dialect{ShellDialect::Cjsh};
 std::atomic<ShellDialect> pre_posix_dialect{ShellDialect::Cjsh};
 std::array<bool, 6> saved_native_settings{};
+bool saved_extglob = false;
 std::optional<std::string> saved_posixly_correct;
 std::optional<std::string> saved_posixly_correct_variable;
 
@@ -144,6 +145,9 @@ void set_shell_dialect(ShellDialect dialect) {
         pre_posix_dialect.store(shell_dialect(), std::memory_order_relaxed);
     }
     const auto settings = posix_settings();
+    if (is_ksh_mode()) {
+        extglob_enabled = saved_extglob;
+    }
     if (is_posix_mode()) {
         for (size_t i = 0; i < settings.size(); ++i) {
             *settings[i] = saved_native_settings[i];
@@ -179,7 +183,10 @@ void set_shell_dialect(ShellDialect dialect) {
             (void)unsetenv("POSIXLY_CORRECT");
         }
     }
-    if (uses_posix_grammar(dialect)) {
+    if (dialect == ShellDialect::Ksh93) {
+        saved_extglob = extglob_enabled;
+        extglob_enabled = true;
+    } else if (uses_posix_grammar(dialect)) {
         for (size_t i = 0; i < settings.size(); ++i) {
             saved_native_settings[i] = *settings[i];
             *settings[i] = false;

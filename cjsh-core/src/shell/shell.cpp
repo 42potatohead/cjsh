@@ -1060,6 +1060,15 @@ void Shell::set_shell_option(ShellOption option, bool value) {
     }
 }
 
+// A pattern in GLOBIGNORE changes the Bash default without changing other dialects.
+void Shell::set_globignore_dotglob(bool enabled) {
+    const auto index = to_index(ShellOption::Dotglob);
+    if (config::uses_bash_variables() || !explicit_shell_options[index]) {
+        shell_options[index] = enabled;
+        explicit_shell_options[index] = false;
+    }
+}
+
 void Shell::change_shell_option(ShellOption option, bool value) {
     explicit_shell_options[to_index(option)] = true;
     if (option == ShellOption::Noexec && config::interactive_mode) {
@@ -1130,8 +1139,11 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
     }
     if (!explicit_shell_options[to_index(option)]) {
         switch (option) {
+            case ShellOption::Dotglob:
+                return config::uses_bash_variables() && shell_options[to_index(option)];
             case ShellOption::Lastpipe:
                 return config::is_ksh_mode() || config::is_zsh_mode();
+            case ShellOption::Globstar:
             case ShellOption::Failglob:
                 return config::is_zsh_mode();
             case ShellOption::Emacs:

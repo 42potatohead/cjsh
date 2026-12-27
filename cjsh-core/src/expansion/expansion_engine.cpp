@@ -309,8 +309,9 @@ ParsedGlobPattern parse_glob_pattern(const std::string& pattern, bool globstar) 
     while (pos < pattern.size()) {
         const size_t end = std::min(pattern.find('/', pos), pattern.size());
         const size_t next = std::min(pattern.find_first_not_of('/', end), pattern.size());
+        // Zsh recurses for **/ and treats a final ** as a single *.
         append_component(parsed, pattern.substr(pos, end - pos), pattern.substr(end, next - end),
-                         globstar);
+                         globstar && (end < pattern.size() || !config::is_zsh_mode()));
         pos = next;
     }
     return parsed;
@@ -365,10 +366,11 @@ void append_tree(const std::string& head, const GlobComponent& globstar,
         }
         std::error_code type_ec;
         const bool is_dir = entry.is_directory(type_ec);
-        if (is_dir || globstar.after.empty()) {
+        const bool link = is_dir && entry.is_symlink(type_ec);
+        if ((is_dir && (!link || !config::is_zsh_mode())) || globstar.after.empty()) {
             matches.push_back(head + name + globstar.after);
         }
-        if (is_dir && !entry.is_symlink(type_ec)) {
+        if (is_dir && !link) {
             append_tree(head + name + '/', globstar, matches, opts);
         }
     });
@@ -413,7 +415,7 @@ void walk_pattern(const ParsedGlobPattern& pattern, size_t index, const std::str
             // The walk does not go below a symbolic link to a directory. After a directory
             // prefix, the link itself is a match, as in bash.
             const bool link = entry.is_symlink(type_ec);
-            if (!link || index > 0 || !pattern.root.empty()) {
+            if (!link || (!config::is_zsh_mode() && (index > 0 || !pattern.root.empty()))) {
                 walk_pattern(pattern, index + (link ? 1 : 0), head + name + '/', matches, opts);
             }
         });
@@ -850,7 +852,8 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         (non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Nullglob));
     const bool failglob_enabled =
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Failglob);
-    const std::string globignore = non_posix ? cjsh_env::active_globignore() : std::string{};
+    const std::string globignore =
+        config::uses_bash_variables() ? cjsh_env::active_globignore() : std::string{};
     const bool has_globignore = !globignore.empty();
     const bool globasciiranges_enabled =
         shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);

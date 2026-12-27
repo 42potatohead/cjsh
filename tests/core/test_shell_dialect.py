@@ -82,6 +82,21 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    (r'''printf '\n' | read -A a; echo "$?:${#a[@]}"; read -A a </dev/null; echo "$?:${#a[@]}"''',
+     "0:1\n1:1\n"),
+    (r'''printf '  a b  \n' | read -r; printf '<%s>' "$REPLY"''', "<a b>"),
+    (r'''printf '  a b  \n' | IFS= read; printf '<%s>' "$REPLY"''', "<  a b  >"),
+    (r'''printf 'a:b:c\n' | IFS=: read -rA parts; printf '<%s>' "${parts[@]}"''', "<a><b><c>"),
+    (r'''printf 'a\\ b c\n' | read -A parts; printf '<%s>' "${parts[@]}"''', "<a b><c>"),
+    (r'''printf 'a b\n' | read 'name?Name: '; printf '<%s>' "$name"''', "<a b>"),
+    (r'''printf 'abc\n' > data; read -t 0 word <data; echo "$?:$word"''', "0:abc\n"),
+    ('read -p value </dev/null 2>/dev/null; echo "$?"', "1\n"),
+    ('PATH=$PWD/nested; for b in shopt mapfile readarray compgen bind complete compopt caller help; '
+     'do command -v "$b" || :; done; command -v typeset', "typeset\n"),
+    ('printf "#!/bin/sh\\necho external\\n" > nested/shopt; chmod +x nested/shopt; '
+     'PATH=$PWD/nested; shopt', "external\n"),
+    (': > nested/file.txt; : > nested/ok; : > nested/.hid; GLOBIGNORE="*.txt"; '
+     'printf "%s\\n" nested/*', "nested/file.txt\nnested/ok\n"),
     ('echo "${BASH_VERSINFO-na}:${BASHPID-na}:${BASH_SUBSHELL-na}:${BASH_COMMAND-na}"; '
      'f() { echo "${BASH_SOURCE-na}:${BASH_LINENO-na}:${FUNCNAME-na}"; }; f', "na:na:na:na\nna:na:na\n"),
     ('SHELLOPTS=one; BASHOPTS=two; BASH_VERSINFO=three; echo "$SHELLOPTS:$BASHOPTS:$BASH_VERSINFO"',
@@ -112,6 +127,19 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        (r'''printf 'a b\n' | read -a arr; echo "$?:${arr[0]}:${arr[1]}"''', "0:a:b\n"),
+        ('case abc in @(abc|def)) echo match;; esac', "match\n"),
+        (': > nested/foo.cc; : > nested/bar.h; echo nested/@(*.cc|*.h)', "nested/bar.h nested/foo.cc\n"),
+        ('x=abbb; echo "${x%%+(b)}"', "a\n"),
+        (r'''y=old; printf '  a b\n' | read -n 4 x y; printf '<%s>' "$x" "$y"''', "<  a ><old>"),
+        (r'''printf 'a:b\n' | read -d : -n 3 x; echo "$?:$x"''', "0:a:b\n"),
+        (r'''printf 'a\\b\n' | read -n 3 x; printf '<%s>' "$x"''', "<a\\b>"),
+        (r'''printf 'a\nb\n' | read -N 3 x; printf '<%s>' "$x"''', "<a\nb>"),
+        (r'''x=old; printf a | read -N 2 x; echo "$?:<$x>"''', "1:<>\n"),
+        (r'''printf a | read -n 2 x; echo "$?:<$x>"''', "0:<a>\n"),
+        (r'''read -n invalid </dev/null 2>/dev/null; echo "$?"''', "2\n"),
+        ('PATH=$PWD/nested; for b in declare local dirs popd pushd enable history logout which; '
+         'do command -v "$b" || :; done; command -v typeset', "typeset\n"),
         ("alias say='print hi'; whence -v if say; whence say", "if is a keyword\nsay is an alias for 'print hi'\n'print hi'\n"),
         ('PATH=/bin; whence -v sh :; whence -vp sh', "sh is a tracked alias for /bin/sh\n: is a special shell builtin\n/bin/sh\n"),
         (r'print "line\cend" next; print stuff', "line stuff\n"),
@@ -125,6 +153,36 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('coproc { print -r -- ready; }; read -p x; echo "$?:$x"', "0:ready\n"),
+        ('read -q x 2>/dev/null; echo "$?:$x"', "1:\n"),
+        (r'''printf 'a' | read -u0 -k 3 x; echo "$?:$x"''', "1:a\n"),
+        (r'''printf 'abc\n' | read '?Prompt: '; echo "$?:$REPLY"''', "0:abc\n"),
+        (r'''printf 'x y\n' | read -A '?Prompt: ' arr; echo "${arr[1]}:${arr[2]}"''', "x:y\n"),
+        (r'''x=old; printf '  a  b c\n' | read -e x y; echo "$?:$x:$y"''', "a\nb c\n0:old:\n"),
+        (r'''printf 'a:b\n' | IFS=: read -EA arr; echo "$?:${arr[2]}"''', "a\nb\n0:b\n"),
+        (r'''printf 'a:b\n' | IFS=: read -eA arr; echo "$?:${#arr[@]}"''', "a\nb\n0:0\n"),
+        (r'''printf 'N' | read -e -u0 -q x; echo "$?:$x"''', "n1:\n"),
+        (r'''printf 'x y\n' | read -A arr v 2>/dev/null; echo "$?"''', "1\n"),
+        ('mkdir nested/sub; : > nested/sub/foo; : > nested/foo; ln -s sub nested/link; '
+         'echo nested/**/foo; echo nested/**; echo nested/**/',
+         "nested/foo nested/sub/foo\nnested/foo nested/link nested/sub\nnested/ nested/sub/\n"),
+        ('mkdir nested/sub; : > nested/sub/foo; echo nested/**/**; echo nested/**/*(.)',
+         "nested/sub nested/sub/foo\nnested/sub/foo\n"),
+        (r'''printf 'a b\n' | read -A; printf '<%s>' "${reply[@]}"''', "<a><b>"),
+        (r'''printf 'a::b:\n' | IFS=: read -A arr; printf '<%s>' "${arr[@]}"''', "<a><><b><>"),
+        (r'''printf '1 2\n' | read -n 1 v; echo "$1:$v"''', "1:2\n"),
+        (r'''printf 'ab\n' | read -u0 -k2 v; echo "$?:$v"''', "0:ab\n"),
+        (r'''printf 'a\nb' | read -k 3 -u 0 v; echo "$?:$v"''', "0:a\nb\n"),
+        (r'''printf 'ab\n' | read -ku0 v; echo "$?:$v"''', "0:a\n"),
+        (r'''printf 'Yx' | read -qu0 v; echo "$?:$v"; printf 'x' | read -qu0 v; echo "$?:$v"''',
+         "0:y\n1:n\n"),
+        (r'''read -qu0 v </dev/null; echo "$?:$v"''', "2:n\n"),
+        ('read -N 1 </dev/null 2>/dev/null; echo "$?"; read -a a </dev/null 2>/dev/null; echo "$?"',
+         "1\n1\n"),
+        ('PATH=$PWD/nested; command -v declare local dirs popd pushd enable which',
+         "declare\nlocal\ndirs\npopd\npushd\nenable\nwhich\n"),
+        (': > nested/.hid; : > nested/ok; setopt globdots; GLOBIGNORE="*"; '
+         'echo nested/*; unset GLOBIGNORE; echo nested/*', "nested/.hid nested/ok\n" * 2),
         (': > a; : > b; chmod +x b; print -l -- nested(/) a(.) b(*) [ab](x) missing(N) a(/N)',
          "nested\na\nb\nb\n"),
         (': > "file name"; ln -s "file name" sym; print -l -- "file name"(.) sym(@); '
@@ -228,6 +286,12 @@ def main():
     native("native autocd default", 'shopt -q autocd', "")
     native("autocd defaults follow dialect", 'shopt -q autocd; echo "$?"; cjshopt dialect posix; shopt -q autocd; echo "$?"; cjshopt dialect cjsh; shopt -q autocd', "0\n127\n")
     native("explicit autocd survives dialect changes", 'shopt -u autocd; cjshopt dialect posix; cjshopt dialect cjsh; shopt -q autocd', "", 1)
+    native("pattern defaults follow dialect", 'cjshopt dialect ksh93; x=abbb; echo "${x%%+(b)}"; '
+           'cjshopt dialect posix; cjshopt dialect zsh; mkdir nested/sub; : > nested/sub/x; '
+           'echo **/x; cjshopt dialect cjsh; shopt -q extglob; echo "$?"; shopt -q globstar',
+           "a\nnested/sub/x\n1\n", 1)
+    native("explicit pattern options survive dialect changes", 'shopt -s extglob globstar; '
+           'cjshopt dialect ksh93; cjshopt dialect zsh; cjshopt dialect cjsh; shopt -q extglob globstar', "")
     native("posix suppresses explicit autocd", 'shopt -s autocd; cjshopt dialect posix; nested; printf "%s\\n" "$?"; cjshopt dialect cjsh; shopt -q autocd', "127\n")
     native("startup enables autocd", 'shopt -p autocd', "shopt -s autocd\n", flags=("-O", "autocd"))
     native("startup disables native autocd", 'shopt -p autocd', "shopt -u autocd\n", 1, flags=("+O", "autocd"))
@@ -374,6 +438,11 @@ def main():
         native(dialect + " help as data", "echo --help", "--help\n", flags=flags)
     for dialect in ("ksh93", "zsh"):
         flags = ("--dialect", dialect)
+        native(dialect + " keeps Bash glob filters local to Bash modes",
+               ': > nested/.hid; : > nested/ok; : > nested/no; GLOBIGNORE="*/no"; echo nested/*\n'
+               f'cjshopt dialect {dialect}\necho nested/*\n'
+               'GLOBIGNORE="*/ok"; cjshopt dialect bash\necho nested/*',
+               "nested/.hid nested/ok\nnested/no nested/ok\nnested/.hid nested/no\n", flags=bash)
         native(dialect + " readonly assignment", 'readonly x=ok; x=bad; echo bad\necho next', "", 1, flags)
         native(dialect + " raw print", r'print -r -- "\n" "two words"', "\\n two words\n", flags=flags)
         native(dialect + " command lookup", "whence print; whence -v print; whence missing_cjsh_tool", "print\nprint is a shell builtin\n", 1, flags)
@@ -427,8 +496,14 @@ def main():
     for target, canonical in dialects.items():
         probe = 'cjshopt dialect status; echo "${POSIXLY_CORRECT-unset}"'
         if canonical not in ("posix", "dash"):
-            probe += "; cjshopt smart-cd status; shopt -p autocd extglob expand_aliases huponexit; :"
+            probe += "; cjshopt smart-cd status"
+            if canonical in ("ksh93", "zsh"):
+                probe += '; whence print; command -v shopt; echo "$?"'
+            else:
+                probe += "; shopt -p autocd extglob expand_aliases huponexit; :"
         direct = run(cjsh, ["--no-config", "--dialect", target], probe)
+        if canonical in ("ksh93", "zsh"):
+            check(target + " builtin set", direct[1].splitlines()[-2:], ["print", "1"])
         check(target + " direct status", direct[1].splitlines()[:2],
               [canonical, "1" if canonical == "posix" else "unset"])
         for start in dialects:

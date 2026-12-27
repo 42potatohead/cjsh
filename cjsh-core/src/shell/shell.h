@@ -223,6 +223,7 @@ class Shell {
 
     void apply_startup_options(const std::vector<std::pair<std::string, bool>>& options);
     void set_shell_option(ShellOption option, bool value);
+    void set_globignore_dotglob(bool enabled);
     bool get_shell_option(ShellOption option) const {
         switch (option) {
             case ShellOption::Errexit:

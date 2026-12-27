@@ -42,7 +42,7 @@ bool builtin_parse_short_options_ex(const std::vector<std::string>& args, size_t
                                     const std::function<bool(char)>& is_valid_option,
                                     const std::function<bool(char)>& option_requires_value,
                                     std::vector<BuiltinParsedShortOption>& parsed_options, bool,
-                                    bool passthrough_long_options) {
+                                    bool passthrough_long_options, char optional_count) {
     start_index = 1;
     parsed_options.clear();
 
@@ -80,7 +80,17 @@ bool builtin_parse_short_options_ex(const std::vector<std::string>& args, size_t
                 return false;
             }
 
-            if (option_requires_value(opt)) {
+            if (opt == optional_count) {
+                const char next = j + 1 < option.size() ? option[j + 1]
+                                  : i + 1 < args.size() && !args[i + 1].empty()
+                                      ? args[i + 1].front()
+                                      : '\0';
+                if (next < '0' || next > '9') {
+                    parsed_options.push_back({opt, std::nullopt});
+                    continue;
+                }
+            }
+            if (opt == optional_count || option_requires_value(opt)) {
                 BuiltinParsedShortOption parsed;
                 parsed.option = opt;
 

@@ -53,6 +53,7 @@
 #include <exception>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -60,7 +61,10 @@
 #include <vector>
 
 #include "cjsh_filesystem.h"
+#include "coproc_command.h"
 #include "error_out.h"
+#include "expansion_engine.h"
+#include "flags.h"
 #include "interpreter.h"
 #include "numeric_utils.h"
 #include "parser_utils.h"
@@ -99,6 +103,9 @@ struct ReadOptions {
     bool exact_nchars = false;
     bool silent = false;
     bool use_readline = false;
+    bool explicit_fd = false;
+    bool query = false;
+    char echo = 0;
     int nchars = -1;
     std::string prompt;
     std::string initial_text;
@@ -176,21 +183,32 @@ void clear_input_stream_state() {
 // Return 0, or the exit status of `read` for the first error.
 int parse_read_options(const std::vector<std::string>& args, size_t& start_index,
                        ReadOptions& options) {
+    const bool ksh = config::is_ksh_mode();
+    const bool zsh = config::is_zsh_mode();
     std::vector<BuiltinParsedShortOption> parsed_options;
     const bool options_ok = builtin_parse_short_options_ex(
         args, start_index, kReadCommandName,
-        [](char option) {
+        [ksh, zsh](char option) {
+            if (zsh) {
+                return std::string_view("rseEAnpkqdtu").find(option) != std::string_view::npos;
+            }
+            if (ksh) {
+                return std::string_view("rsAanNpdtu").find(option) != std::string_view::npos;
+            }
             return option == 'r' || option == 's' || option == 'e' || option == 'i' ||
                    option == 'a' || option == 'n' || option == 'N' || option == 'p' ||
                    option == 'd' || option == 't' || option == 'u';
         },
-        [](char option) {
-            return option == 'a' || option == 'i' || option == 'n' || option == 'N' ||
-                   option == 'p' || option == 'd' || option == 't' || option == 'u';
+        [ksh, zsh](char option) {
+            if (option == 'p') {
+                return !ksh && !zsh;
+            }
+            return option == 'a' || option == 'i' || (option == 'n' && !zsh) || option == 'N' ||
+                   option == 'd' || option == 't' || option == 'u';
         },
-        parsed_options);
+        parsed_options, true, false, zsh ? 'k' : '\0');
     if (!options_ok) {
-        return 2;
+        return zsh ? 1 : 2;
     }
 
     for (const auto& option : parsed_options) {
@@ -203,6 +221,9 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
         }
         const std::string option_value = option.value.value_or("");
         switch (option.option) {
+            case 'A':
+                options.array_name.emplace();
+                break;
             case 'a':
                 if (!is_valid_identifier(option_value)) {
                     print_error({ErrorType::INVALID_ARGUMENT,
@@ -220,24 +241,52 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                 options.silent = true;
                 break;
             case 'e':
-                options.use_readline = true;
+            case 'E':
+                if (zsh) {
+                    options.echo = option.option;
+                } else {
+                    options.use_readline = true;
+                }
                 break;
             case 'i':
                 options.initial_text = option_value;
                 break;
+            case 'q':
+                options.query = true;
+                options.nchars = 1;
+                options.exact_nchars = true;
+                options.raw_mode = true;
+                break;
+            case 'k':
             case 'n':
             case 'N':
-                if (!numeric_utils::parse_int_strict(option_value, options.nchars) ||
+                if (zsh && option.option == 'n') {
+                    break;
+                }
+                if (!numeric_utils::parse_int_strict(option.value.value_or("1"), options.nchars) ||
                     options.nchars < 0) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  kReadCommandName,
                                  "invalid number of characters: " + option_value,
                                  {}});
-                    return 1;
+                    return ksh ? 2 : 1;
                 }
-                options.exact_nchars = (option.option == 'N');
+                options.exact_nchars = option.option != 'n';
+                if (ksh || zsh) {
+                    options.raw_mode = true;
+                }
                 break;
             case 'p':
+                if (ksh || zsh) {
+                    options.input_fd = coprocess_input_fd();
+                    if (options.input_fd < 0 || fcntl(options.input_fd, F_GETFD) < 0) {
+                        print_error(
+                            {ErrorType::INVALID_ARGUMENT, "read", "no active coprocess", {}});
+                        return 1;
+                    }
+                    options.explicit_fd = true;
+                    break;
+                }
                 options.prompt = option_value;
                 break;
             case 'd':
@@ -271,6 +320,7 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
                 break;
             }
             case 'u':
+                options.explicit_fd = true;
                 if (!numeric_utils::parse_int_strict(option_value, options.input_fd) ||
                     options.input_fd < 0 || fcntl(options.input_fd, F_GETFD) < 0) {
                     print_error({ErrorType::INVALID_ARGUMENT,
@@ -482,6 +532,9 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
         char c = 0;
         int remaining = options.nchars;
         bool escaped = false;
+        const bool count_chars =
+            remaining > 0 && MB_CUR_MAX > 1 && (config::is_ksh_mode() || config::is_zsh_mode());
+        std::mbstate_t state{};
         while (remaining != 0 && read_char(c)) {
             if (!options.exact_nchars && !escaped && options.delim.find(c) != std::string::npos) {
                 break;
@@ -496,6 +549,15 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
                 continue;
             }
             if (remaining > 0 && (!escaped || c != '\n')) {
+                if (count_chars) {
+                    const size_t used = std::mbrlen(&c, 1, &state);
+                    if (used == static_cast<size_t>(-2)) {
+                        continue;
+                    }
+                    if (used == static_cast<size_t>(-1)) {
+                        state = {};
+                    }
+                }
                 --remaining;
             }
             escaped = false;
@@ -528,7 +590,37 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
     return ReadInputStatus::Success;
 }
 
-bool assign_single_variable(const std::string& var_name, const std::string& value, Shell* shell) {
+int zsh_position(const std::string& name) {
+    int position = 0;
+    if (!config::is_zsh_mode() || name.empty() || name.front() < '0' || name.front() > '9' ||
+        !numeric_utils::parse_int_strict(name, position) || position <= 0 ||
+        static_cast<size_t>(position) >= ExpansionEngine::MAX_EXPANSION_SIZE) {
+        return 0;
+    }
+    return position;
+}
+
+bool assign_single_variable(const std::string& var_name, const std::string& value,
+                            const ReadOptions& options, Shell* shell) {
+    if (options.echo) {
+        std::cout << value;
+        if (options.nchars < 0) {
+            std::cout << '\n';
+        }
+        if (options.echo == 'e') {
+            return true;
+        }
+    }
+    if (const int position = zsh_position(var_name)) {
+        auto parameters = flags::get_positional_parameters();
+        const auto size = static_cast<size_t>(position);
+        if (size > parameters.size()) {
+            parameters.resize(size);
+        }
+        parameters[size - 1] = value;
+        flags::set_positional_parameters(parameters);
+        return true;
+    }
     if (!readonly_manager_can_assign(var_name, kReadCommandName)) {
         return false;
     }
@@ -567,12 +659,16 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
 
     if (var_count == 0 && !options.array_name) {
         static const std::string kReplyVar(kDefaultReplyVariable);
-        return assign_single_variable(kReplyVar, input, shell);
+        return assign_single_variable(kReplyVar, input, options, shell);
+    }
+    if (options.nchars >= 0 && (config::is_ksh_mode() || config::is_zsh_mode()) &&
+        !options.array_name) {
+        return assign_single_variable(args[var_begin], input, options, shell);
     }
     if (options.exact_nchars && !options.array_name) {
         for (size_t i = 0; i < var_count; ++i) {
             const std::string& val = (i == 0) ? input : std::string{};
-            if (!assign_single_variable(args[var_begin + i], val, shell)) {
+            if (!assign_single_variable(args[var_begin + i], val, options, shell)) {
                 return false;
             }
         }
@@ -581,7 +677,7 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
     std::string ifs_storage;
     const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
     if (ifs.empty() && var_count == 1 && !options.array_name) {
-        return assign_single_variable(args[var_begin], input, shell);
+        return assign_single_variable(args[var_begin], input, options, shell);
     }
 
     std::array<std::pair<size_t, size_t>, 16> stack_fields{};
@@ -736,7 +832,7 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
 
     if (options.array_name) {
         const std::string& name = *options.array_name;
-        if (!readonly_manager_can_assign(name, kReadCommandName)) {
+        if (options.echo != 'e' && !readonly_manager_can_assign(name, kReadCommandName)) {
             return false;
         }
         std::vector<std::string> values;
@@ -744,6 +840,19 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         for (size_t i = 0; i < field_count; ++i) {
             const auto [begin, field_end] = get_field(i);
             values.emplace_back(input_data + begin, field_end - begin);
+        }
+        if (field_count == 0
+                ? config::is_ksh_mode() || config::is_zsh_mode()
+                : config::is_zsh_mode() && get_field(field_count - 1).second < input_size) {
+            values.emplace_back();
+        }
+        if (options.echo) {
+            for (const auto& value : values) {
+                std::cout << value << '\n';
+            }
+            if (options.echo == 'e') {
+                return true;
+            }
         }
         return shell->get_interpreter()->get_variable_manager().set_indexed_array_elements(
             name, values, false);
@@ -758,7 +867,7 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         } else {
             field_value.clear();
         }
-        if (!assign_single_variable(var_name, field_value, shell)) {
+        if (!assign_single_variable(var_name, field_value, options, shell)) {
             return false;
         }
     }
@@ -801,20 +910,73 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
             return option_status;
         }
     }
+    const bool zsh = config::is_zsh_mode();
+    const bool ksh = config::is_ksh_mode();
+    std::vector<std::string> operands;
+    std::unique_ptr<FILE, decltype(&std::fclose)> terminal(nullptr, &std::fclose);
+    if (ksh || zsh) {
+        operands.assign(args.begin() + static_cast<std::ptrdiff_t>(start_index), args.end());
+        start_index = 0;
+        if (!operands.empty()) {
+            const auto query = operands.front().find('?');
+            if (query != std::string::npos) {
+                options.prompt = operands.front().substr(query + 1);
+                if (zsh && query == 0) {
+                    operands.erase(operands.begin());
+                } else {
+                    operands.front().resize(query);
+                }
+            }
+        }
+        if (options.array_name && options.array_name->empty()) {
+            if (zsh && operands.size() > 1) {
+                print_error({ErrorType::INVALID_ARGUMENT, "read", "expected one array name", {}});
+                return 1;
+            }
+            if (operands.empty() && ksh) {
+                options.array_name.reset();
+            } else {
+                options.array_name = operands.empty() ? "reply" : operands.front();
+                if (!is_valid_identifier(*options.array_name)) {
+                    print_error({ErrorType::INVALID_ARGUMENT, "read", "invalid array name", {}});
+                    return 1;
+                }
+            }
+        }
+        if (operands.empty()) {
+            operands.emplace_back(kDefaultReplyVariable);
+        }
+        if (ksh && options.nchars >= 0) {
+            options.delim = kDefaultDelimiter;
+        }
+        if (zsh && options.nchars >= 0 && !options.explicit_fd) {
+            terminal.reset(std::fopen("/dev/tty", "r"));
+            if (!terminal) {
+                print_error({ErrorType::RUNTIME_ERROR, "read", "cannot open the terminal", {}});
+                return 1;
+            }
+            options.input_fd = fileno(terminal.get());
+        }
+    }
     if (options.has_timeout && options.timeout_seconds == 0.0) {
         read_command_flush_buffer();
-        return input_is_ready(options.input_fd) ? 0 : 1;
+        const bool ready = input_is_ready(options.input_fd);
+        if (!ready || (!ksh && !zsh)) {
+            return ready ? 0 : 1;
+        }
+        options.has_timeout = false;
     }
 
+    const auto& names = ksh || zsh ? operands : args;
     const size_t var_count =
-        options.array_name || start_index >= args.size() ? 0 : args.size() - start_index;
+        options.array_name || start_index >= names.size() ? 0 : names.size() - start_index;
     for (size_t i = 0; i < var_count; ++i) {
-        const std::string& name = args[start_index + i];
+        const std::string& name = names[start_index + i];
         const size_t bracket = name.find('[');
         const bool valid_indexed = !config::is_posix_mode() && bracket != std::string::npos &&
                                    name.back() == ']' && bracket > 0 && bracket + 2 < name.size() &&
                                    is_valid_identifier(name.substr(0, bracket));
-        if (!is_valid_identifier(name) && !valid_indexed) {
+        if (!is_valid_identifier(name) && !valid_indexed && zsh_position(name) == 0) {
             print_error(
                 {ErrorType::INVALID_ARGUMENT, kReadCommandName, "invalid identifier: " + name, {}});
             return error_status;
@@ -826,10 +988,24 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     std::string input;
-    const ReadInputStatus read_status = collect_input(options, input);
+    ReadInputStatus read_status = collect_input(options, input);
     if ((SignalHandler::startup_interrupted() && !SignalHandler::executing_trap()) ||
         interrupt_ends_read()) {
         return 128 + SIGINT;
+    }
+    if (options.query) {
+        const bool yes = input == "y" || input == "Y";
+        if (!assign_single_variable(names[start_index], yes ? "y" : "n", options, shell)) {
+            return 1;
+        }
+        return read_status == ReadInputStatus::Success ? (yes ? 0 : 1) : 2;
+    }
+    if (ksh && options.nchars > 0 && read_status == ReadInputStatus::EndOfFile) {
+        if (options.exact_nchars) {
+            input.clear();
+        } else {
+            read_status = ReadInputStatus::Success;
+        }
     }
     if (read_status != ReadInputStatus::Success) {
         if (read_status == ReadInputStatus::EndOfFile ||
@@ -837,7 +1013,7 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
             read_status == ReadInputStatus::Timeout ||
             read_status == ReadInputStatus::TimeoutNoData) {
             const bool assigned =
-                assign_read_fields(args, start_index, var_count, input, options, shell);
+                assign_read_fields(names, start_index, var_count, input, options, shell);
             // In POSIX mode, an assignment error counts more than the end of input, as in dash.
             if (!assigned && config::is_posix_mode()) {
                 return error_status;
@@ -845,11 +1021,11 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
         }
         if (read_status == ReadInputStatus::Timeout ||
             read_status == ReadInputStatus::TimeoutNoData) {
-            return 128 + SIGALRM;
+            return ksh || zsh ? 1 : 128 + SIGALRM;
         }
         return 1;
     }
 
-    return assign_read_fields(args, start_index, var_count, input, options, shell) ? 0
-                                                                                   : error_status;
+    return assign_read_fields(names, start_index, var_count, input, options, shell) ? 0
+                                                                                    : error_status;
 }

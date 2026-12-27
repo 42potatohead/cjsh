@@ -142,6 +142,7 @@ SCRIPT_CASES = {
          "echo unquoted_bracket=$?; test -v 'assoc[$key]'; echo quoted_test=$?; "
          "[[ -v 'assoc[$key]' ]]; echo quoted_bracket=$?",
          "unquoted_test=0\nunquoted_bracket=0\nquoted_test=1\nquoted_bracket=1\n"),
+        ('a[4194303]=x; echo "${a[4194303]}"', "x\n"),
         ('typeset -a sparse; sparse[0]=x; sparse[2]=z; typeset -p sparse; '
          'typeset -A map; map[plain]=word; map["two words"]="two words"; typeset -p map',
          "typeset -a sparse=([0]=x [2]=z)\n"
@@ -368,6 +369,9 @@ def main():
            "test=0\nbracket=0\n", flags=bash_assoc)
 
     ksh = ("--dialect", "ksh93")
+    native("Ksh accepts maximum indexed array subscript", "a[4194303]=x; echo ${a[4194303]}",
+           "x\n", flags=ksh)
+    native("Ksh rejects indexed array subscript above maximum", "a[4194304]=x", "", 1, ksh)
     result = run(cjsh, ["--no-config", *ksh], "a=(one); a[-2]=bad; echo after")
     check("Ksh negative array index reports range failure",
           (result[0], "subscript out of range" in result[2]), (1, True))

@@ -2474,6 +2474,16 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         }
         return value;
     };
+    const auto checked_index = [&](long long value) -> std::optional<long long> {
+        constexpr long long kKshMaximumArrayIndex = (1LL << 22) - 1;
+        if (config::is_ksh_mode() && value > kKshMaximumArrayIndex) {
+            if (out_of_bounds != nullptr) {
+                *out_of_bounds = true;
+            }
+            return std::nullopt;
+        }
+        return positive_index(value);
+    };
     if (trimmed.empty()) {
         return 0;
     }
@@ -2487,7 +2497,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         const char* end = begin + trimmed.size();
         const auto parsed = std::from_chars(begin, end, value);
         if (parsed.ec == std::errc{} && parsed.ptr == end && value >= 0) {
-            return positive_index(value);
+            return checked_index(value);
         }
     }
 
@@ -2507,7 +2517,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
             if (parsed.ec == std::errc{} && parsed.ptr == end &&
                 (raw[0] != '0' || raw.size() == 1)) {
                 if (value >= 0) {
-                    return positive_index(value);
+                    return checked_index(value);
                 }
                 if (array != nullptr && !array->empty()) {
                     value = array->rbegin()->first + (value + 1);
@@ -2538,7 +2548,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         result = interpreter->evaluate_value_subscript(trimmed);
     }
     if (result >= 0) {
-        return positive_index(result);
+        return checked_index(result);
     }
     if (array != nullptr && !array->empty()) {
         result = array->rbegin()->first + (result + 1);

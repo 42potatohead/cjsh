@@ -469,10 +469,12 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     } else if (is_associative || is_indexed) {
         const auto entries = variables.get_array_entries(name);
         std::cout << ' ' << name;
-        if (!entries.empty() || (var_attrs & VariableManager::AttrUnassigned) == 0) {
+        if (zsh || !entries.empty() || (var_attrs & VariableManager::AttrUnassigned) == 0) {
             std::cout << '=';
             if (!zsh) {
                 std::cout << cjsh_env::format_array_assignment(entries, is_associative);
+            } else if (is_associative && entries.empty()) {
+                std::cout << "( )";
             } else {
                 std::cout << "( ";
                 for (size_t i = 0; i < entries.size(); ++i) {

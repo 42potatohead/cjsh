@@ -504,6 +504,10 @@ def main():
            "typeset -A a; key=foo; a[foo]=value; unset 'a[$key]'; "
            'print -r -- "<${a[foo]}>"; unset "a[$key]"; print -r -- "<${a[foo]}>"',
            '<value>\n<>\n', flags=zsh)
+    native("Zsh unset keeps literal quoted associative subscripts",
+           "typeset -A a=([key]=value); unset -v 'a[\"key\"]'; "
+           'print -r -- "status=$? value=${a[key]}"',
+           'status=0 value=value\n', flags=zsh)
     native("Zsh quoted unset indexed arrays keep one empty field",
            'print -rl -- 1 "${a[@]}" 2 ${a[@]} 3 "${a[*]}" 4 ${a[*]} 5',
            "1\n\n2\n3\n\n4\n5\n", flags=zsh)

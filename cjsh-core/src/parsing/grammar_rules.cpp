@@ -56,7 +56,7 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
     rules.auto_background =
         rules.dialect == config::ShellDialect::Cjsh || config::uses_posix_grammar(rules.dialect);
     rules.bash_parameter_operators = true;
-    rules.reject_special_builtin_function = false;
+    rules.reject_special_builtin_function = rules.dialect == config::ShellDialect::Dash;
     rules.reject_local_options = false;
     return rules;
 }

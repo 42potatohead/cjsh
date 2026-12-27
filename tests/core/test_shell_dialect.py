@@ -1442,6 +1442,7 @@ c_c
            'a=(one two); echo "${a[-3]}"; echo after', "", 1, ksh)
 
     dash = ("--dialect", "dash")
+    dash_reference = os.environ.get("CJSH_DASH_REFERENCE")
     if "en_us.utf-8" in subprocess.run(["locale", "-a"], capture_output=True,
                                      text=True, check=False).stdout.lower():
         native("dash keeps startup locale after LC_ALL is unset",
@@ -1524,6 +1525,26 @@ c_c
            "printf '%s\\n' 'echo src:$1:$2' > src; set -- one two; . ./src args to src; "
            "echo after:$1:$2:$#",
            "src:one:two\nafter:one:two:2\n", flags=dash)
+    for label, script, status, output in (
+        ("dot searches only PATH", "echo wrong >cmd; . cmd; echo after", 2, ""),
+        ("dot accepts a directory", "mkdir dir; . ./dir; echo status:$?", 0, "status:0\n"),
+        ("dot parses lists in order",
+         "printf 'echo before\\neval() { :; }\\necho after\\n' >bad.sh; . ./bad.sh; echo outer",
+         2, "before\n"),
+        ("eval treats -- as command text", "eval --; echo status:$?", 0, "status:127\n"),
+        ("eval treats options as command text", "eval -z; echo status:$?", 0, "status:127\n"),
+        ("rejects special function names", "echo before; eval() { :; }; echo after", 2, ""),
+        ("checks nested functions", "if false; then eval() { :; }; fi; echo after", 2, ""),
+        ("runs earlier lines", "echo before\neval() { :; }\necho after", 2, "before\n"),
+        ("eval checks complete lists", "eval 'echo before; eval() { :; }'; echo outer", 2, ""),
+        ("eval runs earlier lines", "eval 'echo before\neval() { :; }'; echo outer", 2, "before\n"),
+        ("local inherits readonly names", "readonly y=3; f() { local y; echo $y; }; f", 0, "3\n"),
+        ("local stops on readonly assignments",
+         "f() { readonly y; local x=1 y=$((x)); echo y=$y; }; f; echo after", 2, ""),
+    ):
+        if dash_reference:
+            check("reference dash " + label, run(dash_reference, [], script)[:2], (status, output))
+        native("dash " + label, script, output, status, dash)
     native("dash special builtin assignments keep export state",
            "plain=bar :; printf 'shell:%s\\n' \"$plain\"; "
            "env | grep '^plain=' || echo hidden; export kept=old; kept=new :; "
@@ -1620,7 +1641,6 @@ c_c
         "echo \\\n$\\\n\\\n(\\\n\\\n(\\\n\\\n1\\\n\\\n \\\n + \\\n \\\n2\\\n\\\n)\\\n\\\n)\n"
     )
     expected_continuation = (0, "3\n")
-    dash_reference = os.environ.get("CJSH_DASH_REFERENCE")
     if dash_reference:
         check("reference dash stdin arithmetic continuation",
               run(dash_reference, [], arithmetic_continuation, source="stdin")[:2],

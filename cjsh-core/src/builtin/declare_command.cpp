@@ -881,14 +881,17 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
 
         // a readonly name keeps its value and type, and a function cannot shadow it.
         if (readonly_manager_is_declared(base_name) &&
-            (operand.has_assignment || local_scope || associative || indexed ||
-             opts.readonly_action == AttributeAction::Clear ||
+            (operand.has_assignment || (local_scope && !config::is_dash_mode()) || associative ||
+             indexed || opts.readonly_action == AttributeAction::Clear ||
              opts.nameref_action == AttributeAction::Set)) {
             if (config::is_zsh_mode()) {
                 throw InterpreterError(base_name + ": readonly variable",
                                        InterpreterError::Kind::Parameter);
             }
             fail(base_name + ": readonly variable");
+            if (config::is_dash_mode()) {
+                return cjsh_env::posix_line_error_exit(2);
+            }
             continue;
         }
 

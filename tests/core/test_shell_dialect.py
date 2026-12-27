@@ -357,6 +357,7 @@ def main():
     dash = ("--dialect", "dash")
     native("dash treats [[ as a command", "[[ 1 == 1 ]]; echo \"$?\"", "127\n", flags=dash)
     native("dash syntax check treats [[ as a command", "[[ 1 == 1 ]]", "", flags=(*dash, "-n"))
+    native("dash rejects extglob command syntax", "[[ x == @(x|y) ]]; echo after", "", 2, dash)
     native("dash looks up unsupported builtin names",
            "declare -f missing; echo declare:$?; typeset -p missing; echo typeset:$?; "
            "source missing; echo source:$?",
@@ -373,9 +374,17 @@ def main():
     native("dash echo maps invalid hex escapes to NUL",
            "echo '\\x' '\\xg' | od -A n -t x1 | awk '{ $1=$1; print }'",
            "00 20 00 67 0a\n\n", flags=dash)
+    native("dash unset reveals outer locals",
+           "value=global; inner() { local value=inner; unset value; echo $value; }; "
+           "outer() { local value=outer; inner; echo $value; unset value; echo $value; }; outer",
+           "outer\nouter\nglobal\n", flags=dash)
+    native("dash rejects invalid unset names", "unset %", "", 2, dash)
+    native("dash rejects subscript unset names", "unset 'value[0]'", "", 2, dash)
+    native("dash readonly unset returns status 2", "readonly value=x; unset value; echo bad", "", 2, dash)
     native("POSIX keeps rejecting [[ syntax", "[[ 1 == 1 ]]", "", 2, ("--posix", "-n"))
     native("POSIX keeps rejecting declare", "declare -f missing", "", 2, ("--posix",))
     native("POSIX keeps rejecting subscript assignment", "value[0]=x", "", 2, ("--posix",))
+    native("POSIX invalid unset keeps status 1", "unset %", "", 1, ("--posix",))
     native("POSIX redirection errors keep status 1",
            "true < missing; echo builtin:$?; cat < missing; echo external:$?",
            "builtin:1\nexternal:1\n", flags=("--posix",))

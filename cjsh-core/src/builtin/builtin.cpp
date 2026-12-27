@@ -604,6 +604,12 @@ bool is_posix_special_builtin(const std::string& name) {
     return entry != nullptr && (entry->flags & kFlagPosixSpecial) != 0;
 }
 
+bool builtin_retains_assignments(const std::vector<std::string>& args) {
+    // With a command, dash exec exports the prefix to the new process.
+    return !args.empty() && !config::is_bash_mode() && is_posix_special_builtin(args[0]) &&
+           !(config::is_dash_mode() && args[0] == "exec" && args.size() > 1);
+}
+
 Built_ins::Built_ins() : shell(nullptr) {
 }
 

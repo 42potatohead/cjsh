@@ -1390,6 +1390,13 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                           ? nullptr
                           : &shell_->get_interpreter()->get_variable_manager();
     saved_exports_ = variables == nullptr ? 0 : variables->saved_export_count();
+    if (persist && config::is_dash_mode() && variables != nullptr) {
+        // In dash, a persistent assignment keeps the variable's export attribute.
+        for (const auto& [name, value] : assignments) {
+            (void)variables->assign_variable(name, value);
+        }
+        return;
+    }
     if (!persist) {
         // repeated assignments to one name must restore its value from before
         // the entire prefix, not an intermediate value from another assignment.

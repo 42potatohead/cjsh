@@ -38,6 +38,7 @@
 class Shell;
 
 bool is_posix_special_builtin(const std::string& name);
+bool builtin_retains_assignments(const std::vector<std::string>& args);
 int posix_special_builtin_error(int status);
 // True while a special builtin runs without the command prefix. Its error then ends a
 // non-interactive POSIX shell.

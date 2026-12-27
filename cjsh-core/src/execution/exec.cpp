@@ -475,11 +475,8 @@ void apply_assignments_to_shell_env(
         return;
     }
 
-    if (config::is_dash_mode() && shell->get_interpreter() != nullptr) {
-        auto& variables = shell->get_interpreter()->get_variable_manager();
-        for (const auto& [name, value] : assignments) {
-            (void)variables.assign_variable(name, value);
-        }
+    if (config::is_dash_mode()) {
+        cjsh_env::TemporaryEnvAssignmentScope scope(shell.get(), assignments, true);
         return;
     }
 
@@ -2259,12 +2256,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         const bool runs_function =
             interpreter && !cmd.args.empty() && interpreter->resolves_to_function(cmd.args[0]);
         const bool assignments_persist = has_temporary_env && !cmd.background && !runs_function &&
-                                         !cmd.args.empty() && !config::is_bash_mode() &&
-                                         is_posix_special_builtin(cmd.args[0]);
-        const size_t invocation_command = command_name_index(cmd.args);
-        const bool dash_exec_with_command =
-            config::is_dash_mode() && invocation_command + 1 < cmd.args.size() &&
-            cmd.args[invocation_command] == "exec";
+                                         builtin_retains_assignments(cmd.args);
 
         if (assignments_persist) {
             apply_assignments_to_shell_env(env_assignments);
@@ -2272,10 +2264,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         if (!runs_function && can_execute_in_process(cmd)) {
             int exit_code = 0;
-            if (assignments_persist && dash_exec_with_command) {
-                TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
-                exit_code = execute_builtin_or_special_command(cmd.args);
-            } else if (assignments_persist) {
+            if (assignments_persist) {
                 exit_code = execute_builtin_or_special_command(cmd.args);
             } else {
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
@@ -2303,10 +2292,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         if (is_builtin_or_special_command(cmd.args)) {
             int builtin_exit = 0;
-            if (assignments_persist && dash_exec_with_command) {
-                TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);
-                builtin_exit = execute_builtin_with_redirections(cmd);
-            } else if (assignments_persist) {
+            if (assignments_persist) {
                 builtin_exit = execute_builtin_with_redirections(cmd);
             } else {
                 TemporaryEnvAssignmentScope temp_scope(shell.get(), env_assignments);

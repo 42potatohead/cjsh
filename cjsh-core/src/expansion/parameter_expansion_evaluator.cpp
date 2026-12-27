@@ -894,6 +894,20 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     }
     if (pattern.empty()) {
         const std::string rendered = render_patsub_replacement(replacement, "", patsub_enabled);
+        if (config::is_ksh_mode()) {
+            if (!global) {
+                return rendered + value;
+            }
+            const auto offsets = string_utils::character_offsets(value);
+            std::string result;
+            for (size_t index = 0; index < offsets.size(); ++index) {
+                result += rendered;
+                if (index + 1 < offsets.size()) {
+                    result.append(value, offsets[index], offsets[index + 1] - offsets[index]);
+                }
+            }
+            return result;
+        }
         if (anchor_prefix) {
             return rendered + value;
         }

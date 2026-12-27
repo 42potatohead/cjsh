@@ -1119,6 +1119,13 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     (void)cjsh_env::set_process_env("PWD", current_path.c_str(), 1);
     // Like Bash, OLDPWD has the export attribute before its first value.
     cjsh_env::mark_exported("OLDPWD");
+    if (config::is_zsh_mode()) {
+        for (const auto* name : {"LINES", "COLUMNS"}) {
+            if (getenv(name) == nullptr) {
+                cjsh_env::env_vars().try_emplace(name, "0");
+            }
+        }
+    }
     const std::string ifs(default_ifs());
     if (getenv("IFS") != nullptr) {
         (void)env_vars.emplace_back("IFS", ifs);

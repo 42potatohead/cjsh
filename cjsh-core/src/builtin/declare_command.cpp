@@ -490,6 +490,9 @@ std::string format_typeset_array(const std::vector<std::pair<std::string, std::s
 }
 
 void print_variable_declaration(const std::string& name, ShellScriptInterpreter* interpreter) {
+    if (config::is_zsh_mode() && name == "ZSH_SUBSHELL") {
+        return;
+    }
     const bool zsh = config::is_zsh_mode();
     std::string attrs;
     const auto& variables = interpreter->get_variable_manager();
@@ -531,7 +534,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         attrs.push_back('E');
     }
     if ((var_attrs & VariableManager::AttrInteger) != 0) {
-        attrs.push_back('i');
+        attrs += config::is_zsh_dimension(name) ? "i10" : "i";
     }
     if (is_nameref) {
         attrs.push_back('n');
@@ -845,6 +848,13 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         if (config::is_zsh_mode() && opts.readonly_action == AttributeAction::Clear) {
             readonly_manager_clear(base_name);
         }
+        if (config::is_zsh_dimension(base_name) &&
+            (associative || indexed || opts.integer_action == AttributeAction::Clear ||
+             opts.float_action == AttributeAction::Set ||
+             opts.exponent_action == AttributeAction::Set)) {
+            throw InterpreterError(base_name + ": cannot change the type of a special parameter",
+                                   InterpreterError::Kind::Parameter);
+        }
 
         // a readonly name keeps its value and type, and a function cannot shadow it.
         if (readonly_manager_is_declared(base_name) &&
@@ -1002,18 +1012,18 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         if (local_scope) {
             variable_manager.apply_local_effect(base_name);
         }
-        const bool plain_declaration =
-            opts.export_action == AttributeAction::NoChange &&
-            opts.readonly_action == AttributeAction::NoChange &&
-            opts.array_action == AttributeAction::NoChange &&
-            opts.associative_action == AttributeAction::NoChange &&
-            opts.nameref_action == AttributeAction::NoChange &&
-            opts.float_action == AttributeAction::NoChange &&
-            opts.integer_action == AttributeAction::NoChange &&
-            opts.lowercase_action == AttributeAction::NoChange &&
-            opts.uppercase_action == AttributeAction::NoChange &&
-            opts.capitalize_action == AttributeAction::NoChange &&
-            opts.unique_action == AttributeAction::NoChange && !opts.global_scope && !opts.inherit;
+        const bool plain_declaration = opts.export_action == AttributeAction::NoChange &&
+                                       opts.readonly_action == AttributeAction::NoChange &&
+                                       opts.array_action == AttributeAction::NoChange &&
+                                       opts.associative_action == AttributeAction::NoChange &&
+                                       opts.nameref_action == AttributeAction::NoChange &&
+                                       opts.float_action == AttributeAction::NoChange &&
+                                       opts.integer_action == AttributeAction::NoChange &&
+                                       opts.lowercase_action == AttributeAction::NoChange &&
+                                       opts.uppercase_action == AttributeAction::NoChange &&
+                                       opts.capitalize_action == AttributeAction::NoChange &&
+                                       opts.unique_action == AttributeAction::NoChange &&
+                                       !opts.global_scope && !opts.inherit;
         if (config::is_zsh_mode() && plain_declaration && !operand.has_assignment &&
             had_existing_value && (!local_scope || was_current_local)) {
             print_zsh_value(base_name, variable_manager);

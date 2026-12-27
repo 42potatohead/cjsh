@@ -827,7 +827,7 @@ bool is_simple_case_literal_match(std::string_view value, std::string_view patte
     return false;
 }
 
-bool is_bash_dynamic_variable(std::string_view name);
+bool is_dynamic_parameter(std::string_view name);
 
 }  // namespace
 
@@ -1971,7 +1971,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                                bool allow_unset) -> bool {
         std::string_view param_name;
         if (!extract_plain_param_name(part, source, param_name) || param_name == "_" ||
-            is_bash_dynamic_variable(param_name)) {
+            is_dynamic_parameter(param_name)) {
             return false;
         }
         const std::string name_str(param_name);
@@ -4203,7 +4203,7 @@ bool process_substitution(const syntax::Word& word) {
 }
 
 // Built-in dynamic variables that are always set even under set -u.
-bool is_bash_dynamic_variable(std::string_view name) {
+bool is_dynamic_parameter(std::string_view name) {
     if (name == "PPID" || name == "LINENO" || name == "OPTIND") {
         return true;
     }
@@ -4217,8 +4217,9 @@ bool is_bash_dynamic_variable(std::string_view name) {
         return name == "SECONDS";
     }
     if (config::is_zsh_mode()) {
-        return name == "SECONDS" || name == "HISTCMD" || name == "UID" || name == "EUID" ||
-               name == "GID" || name == "EGID" || name == "OSTYPE" || name == "MACHTYPE";
+        return name == "ZSH_SUBSHELL" || name == "SECONDS" || name == "HISTCMD" || name == "UID" ||
+               name == "EUID" || name == "GID" || name == "EGID" || name == "OSTYPE" ||
+               name == "MACHTYPE";
     }
     if (name == "BASHPID" || name == "BASH_SUBSHELL" || name == "SHELLOPTS" || name == "BASHOPTS" ||
         name == "BASH_COMMAND" || name == "BASH_VERSINFO") {
@@ -4271,7 +4272,7 @@ void check_parameter_set(std::string_view name) {
         return;
     }
     // The variable manager knows if PPID, OPTIND, or LINENO is set.
-    if (name != "PPID" && name != "OPTIND" && name != "LINENO" && is_bash_dynamic_variable(name)) {
+    if (name != "PPID" && name != "OPTIND" && name != "LINENO" && is_dynamic_parameter(name)) {
         return;
     }
     throw InterpreterError(std::string(name) + ": parameter not set",
@@ -4406,7 +4407,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             ++id_end;
         }
         const std::string_view var_view = expr.substr(0, id_end);
-        if (id_end < expr.size() && !is_bash_dynamic_variable(var_view)) {
+        if (id_end < expr.size() && !is_dynamic_parameter(var_view)) {
             const char op0 = expr[id_end];
             const char op1 = (id_end + 1 < expr.size()) ? expr[id_end + 1] : '\0';
             if ((op0 == '#' || op0 == '%') && part.parts().empty()) {
@@ -4548,7 +4549,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                     // Fast path for ${var//$pat/} where pat is a plain scalar (e.g.
                     // vampire_numbers).
                     const std::string_view pat_var = rest.substr(1, rest.size() - 2);
-                    if (is_valid_identifier(pat_var) && !is_bash_dynamic_variable(pat_var)) {
+                    if (is_valid_identifier(pat_var) && !is_dynamic_parameter(pat_var)) {
                         const std::string pat_name(pat_var);
                         const auto pat_lookup = variable_manager.find_plain_scalar_ptr(pat_name);
                         if (pat_lookup.resolved && pat_lookup.value != nullptr &&
@@ -5415,7 +5416,7 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
         } else if (name.size() > 1) {
             name.remove_prefix(1);
         }
-        if (!is_valid_identifier(name) || name == "_" || is_bash_dynamic_variable(name)) {
+        if (!is_valid_identifier(name) || name == "_" || is_dynamic_parameter(name)) {
             return false;
         }
         const std::string var_name(name);
@@ -5607,7 +5608,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
                                          std::string& value) -> bool {
         std::string_view name;
         if (!extract_plain_param_name(part, source, name) || name == "_" ||
-            is_bash_dynamic_variable(name)) {
+            is_dynamic_parameter(name)) {
             return false;
         }
         const std::string var_name(name);
@@ -6072,8 +6073,8 @@ bool ShellScriptInterpreter::expand_parameter_value(
         out += parameter_utils::get_special_parameter_value(std::string(name), shell.get());
         return true;
     }
-    out += is_bash_dynamic_variable(name) ? cjsh_env::get_shell_variable_value(std::string(name))
-                                          : expand_parameter_expression(std::string(name));
+    out += is_dynamic_parameter(name) ? cjsh_env::get_shell_variable_value(std::string(name))
+                                      : expand_parameter_expression(std::string(name));
     return !parameter_expansion_failed();
 }
 
@@ -7761,7 +7762,7 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
                 out.push_back(flags::get_positional_parameter(name.front() - '1'));
                 return true;
             }
-            if (is_valid_identifier(name) && !is_bash_dynamic_variable(name)) {
+            if (is_valid_identifier(name) && !is_dynamic_parameter(name)) {
                 const std::string var_name(name);
                 const auto lookup = variable_manager.find_plain_scalar_ptr(var_name);
                 if (lookup.resolved) {
@@ -7791,7 +7792,7 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
         text.front() == '$' && text.find('\\') == std::string_view::npos &&
         parameter_open_brace(text) == std::string_view::npos) {
         const std::string_view name = text.substr(1);
-        if (is_valid_identifier(name) && !is_bash_dynamic_variable(name) &&
+        if (is_valid_identifier(name) && !is_dynamic_parameter(name) &&
             !nameref_array_fields(variable_manager, name)) {
             static constexpr auto kExpandFlags = [] {
                 std::array<std::uint8_t, 256> flags{};
@@ -8225,7 +8226,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 if (scalar_special_parameter(name)) {
                     value = parameter_utils::get_special_parameter_value(std::string(name),
                                                                          shell.get());
-                } else if (is_bash_dynamic_variable(name)) {
+                } else if (is_dynamic_parameter(name)) {
                     value = cjsh_env::get_shell_variable_value(std::string(name));
                 } else {
                     value = expand_parameter_expression(std::string(name));

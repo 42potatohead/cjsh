@@ -468,33 +468,18 @@ int VariableManager::get_float_precision(const std::string& name) const {
 }
 
 std::uint8_t VariableManager::get_variable_attributes(const std::string& name) const {
-    if (!local_attribute_stack.empty()) {
-        const size_t frame = find_local_frame(name);
-        if (frame < local_attribute_stack.size()) {
-            const auto it = local_attribute_stack[frame].find(name);
-            return it == local_attribute_stack[frame].end() ? AttrNone : it->second;
-        }
-    }
-    const auto it = global_variable_attributes.find(name);
-    return it == global_variable_attributes.end() ? AttrNone : it->second;
+    return attributes_for_frame(name, find_local_frame(name));
 }
 
 std::uint8_t VariableManager::attributes_for_frame(const std::string& name, size_t frame) const {
-    if (frame < local_attribute_stack.size()) {
-        const auto& map = local_attribute_stack[frame];
-        if (!map.empty()) {
-            const auto it = map.find(name);
-            if (it != map.end()) {
-                return it->second;
-            }
-        }
-        return AttrNone;
+    const auto& attributes = frame < local_attribute_stack.size() ? local_attribute_stack[frame]
+                                                                  : global_variable_attributes;
+    const auto it = attributes.find(name);
+    auto bits = it == attributes.end() ? AttrNone : it->second;
+    if (config::is_zsh_dimension(name)) {
+        bits |= AttrInteger;
     }
-    if (global_variable_attributes.empty()) {
-        return AttrNone;
-    }
-    const auto it = global_variable_attributes.find(name);
-    return it == global_variable_attributes.end() ? AttrNone : it->second;
+    return bits;
 }
 
 std::string VariableManager::transform_assigned_value(const std::string& name, size_t frame,
@@ -640,7 +625,8 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
         // A local variable hides the dynamic value, as in Bash.
         return find_local_frame(std::string(name)) >= local_variable_stack.size();
     }
-    return (name == "HISTCMD" && !config::is_ksh_mode()) ||
+    return (name == "ZSH_SUBSHELL" && config::is_zsh_mode()) ||
+           (name == "HISTCMD" && !config::is_ksh_mode()) ||
            ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
              name == "SHELLOPTS" || name == "BASHOPTS") &&
             config::uses_bash_variables());
@@ -668,7 +654,7 @@ std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string
                                  .count();
         return std::to_string(seconds_offset_ + elapsed);
     }
-    if (name == "BASH_SUBSHELL") {
+    if (name == "BASH_SUBSHELL" || name == "ZSH_SUBSHELL") {
         return std::to_string(subshell_level_);
     }
     if (name == "BASH_COMMAND") {
@@ -935,7 +921,7 @@ void VariableManager::set_environment_variable(const std::string& name, const st
         std::string transformed;
         // read, printf -v, and loops write here without a transformation of the value.
         const std::string& stored =
-            global_variable_attributes.empty()
+            global_variable_attributes.empty() && !config::is_zsh_dimension(name)
                 ? value
                 : (transformed = transform_assigned_value(name, local_variable_stack.size(), {},
                                                           value, false));
@@ -1026,7 +1012,7 @@ bool VariableManager::append_to_variable(const std::string& target, std::string_
     if (!has_any_nameref() && is_valid_identifier(target) && shell &&
         local_variable_stack.empty() && global_associative_array_variables.empty() &&
         global_array_variables.empty() && global_variable_attributes.empty() &&
-        !is_assignable_dynamic_scalar(target)) {
+        !is_assignable_dynamic_scalar(target) && !config::is_zsh_dimension(target)) {
         auto& env_vars = cjsh_env::env_vars();
         const auto it = env_vars.find(target);
         if (it != env_vars.end()) {
@@ -1100,6 +1086,10 @@ bool VariableManager::assign_array_literal(const std::string& name,
     const std::string resolved_name = resolve_nameref_reference(name);
     if (resolved_name != name) {
         return assign_array_literal(resolved_name, elements, append, force_global);
+    }
+    if (config::is_zsh_dimension(name)) {
+        throw InterpreterError(name + ": cannot assign an array to this parameter",
+                               InterpreterError::Kind::Parameter);
     }
     if (config::is_zsh_mode() && name.find('[') != std::string::npos) {
         ParsedArrayReference parsed;
@@ -1201,6 +1191,14 @@ bool VariableManager::set_indexed_array_elements(const std::string& name,
     std::string resolved_name = resolve_nameref_reference(name);
     if (resolved_name != name) {
         return set_indexed_array_elements(resolved_name, elements, force_global);
+    }
+    if (config::is_zsh_dimension(name)) {
+        print_error(
+            {ErrorType::INVALID_ARGUMENT, name, "cannot assign an array to this parameter", {}});
+        if (shell && shell->get_interpreter()) {
+            shell->get_interpreter()->abandon_line();
+        }
+        return false;
     }
     if (!writable(name) || !is_valid_identifier(name)) {
         return false;
@@ -1813,18 +1811,19 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
                                                     : get_global_associative_array(parsed.name);
         if (config::is_zsh_mode() && associative == nullptr) {
             const std::string_view index = trim_ascii_view(parsed.index);
-            if (index.size() >= 2 &&
-                ((index.front() == '\'' && index.back() == '\'') ||
-                 (index.front() == '"' && index.back() == '"'))) {
+            if (index.size() >= 2 && ((index.front() == '\'' && index.back() == '\'') ||
+                                      (index.front() == '"' && index.back() == '"'))) {
                 const std::string_view key = index.substr(1, index.size() - 2);
                 long long numeric_key = 0;
-                const auto parsed_key = std::from_chars(key.data(), key.data() + key.size(),
-                                                        numeric_key);
+                const auto parsed_key =
+                    std::from_chars(key.data(), key.data() + key.size(), numeric_key);
                 const bool numeric = !key.empty() && parsed_key.ec == std::errc{} &&
                                      parsed_key.ptr == key.data() + key.size() && numeric_key >= 0;
                 if (!numeric && (variable_is_set(parsed.name) || declared_unset)) {
-                    print_error({ErrorType::INVALID_ARGUMENT, "unset",
-                                 parsed.name + ": assignment to invalid subscript range", {}});
+                    print_error({ErrorType::INVALID_ARGUMENT,
+                                 "unset",
+                                 parsed.name + ": assignment to invalid subscript range",
+                                 {}});
                     if (invalid_subscript != nullptr) {
                         *invalid_subscript = true;
                     }
@@ -2257,9 +2256,9 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             return {include_value ? join_associative_values(array) : std::string{}, !array.empty()};
         }
         const std::string* value =
-            array.find(indexed ? normalize_associative_key(
-                                parsed_index, include_value || !config::is_ksh_mode())
-                          : "0");
+            array.find(indexed ? normalize_associative_key(parsed_index,
+                                                           include_value || !config::is_ksh_mode())
+                               : "0");
         if (value == nullptr && include_value && indexed && parsed_index == "''") {
             print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
         }

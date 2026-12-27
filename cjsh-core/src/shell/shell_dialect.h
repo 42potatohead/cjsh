@@ -70,9 +70,12 @@ bool is_zsh_mode();
 int syntax_error_status(bool sourced_file = false);
 bool is_bash_mode();
 bool uses_bash_variables();
+inline bool is_zsh_dimension(std::string_view name) {
+    return (name == "LINES" || name == "COLUMNS") && is_zsh_mode();
+}
 inline bool is_readonly_dialect_variable(std::string_view name) {
     return ((name == "UID" || name == "EUID") && !is_posix_mode() && !is_ksh_mode()) ||
-           ((name == "GID" || name == "EGID") && is_zsh_mode()) ||
+           ((name == "GID" || name == "EGID" || name == "ZSH_SUBSHELL") && is_zsh_mode()) ||
            ((name == "SHELLOPTS" || name == "BASHOPTS" || name == "BASH_VERSINFO") &&
             uses_bash_variables()) ||
            (name == "PPID" && is_bash_mode());

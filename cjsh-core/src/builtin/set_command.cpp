@@ -259,7 +259,9 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
             ++first;
         }
         auto& variables = shell->get_interpreter()->get_variable_manager();
-        return variables.set_indexed_array_elements(args[2], {first, args.end()}) ? 0 : 1;
+        const bool assigned = variables.set_indexed_array_elements(args[2], {first, args.end()});
+        return assigned || (config::is_zsh_mode() && shell->get_interpreter()->line_stopped()) ? 0
+                                                                                               : 1;
     }
     if (args.size() == 1) {
         auto& manager = shell->get_interpreter()->get_variable_manager();

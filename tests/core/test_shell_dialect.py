@@ -415,6 +415,17 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('typeset -p ZSH_SUBSHELL; echo "$?:$ZSH_SUBSHELL"', '0:0\n'),
+        ('f(){ echo $ZSH_SUBSHELL; }; echo $(f); (echo $(echo $ZSH_SUBSHELL)); f | cat; : | f', '1\n2\n1\n0\n'),
+        ('typeset -p LINES COLUMNS; LINES=3*3; COLUMNS+=7; typeset -p LINES COLUMNS',
+         'typeset -i10 LINES=0\ntypeset -i10 COLUMNS=0\ntypeset -i10 LINES=9\ntypeset -i10 COLUMNS=7\n'),
+        ('unset LINES COLUMNS; echo "$?:${LINES-unset}:${COLUMNS-unset}"; LINES=1+2; COLUMNS=12-5; typeset -p LINES COLUMNS',
+         '0:unset:unset\ntypeset -i10 LINES=3\ntypeset -i10 COLUMNS=7\n'),
+        ('f(){ local LINES=6+3; typeset -p LINES; echo $LINES; }; f; echo $LINES',
+         'typeset -i10 LINES=9\n9\n0\n'),
+        ('echo $ZSH_SUBSHELL; (echo $ZSH_SUBSHELL; (echo $ZSH_SUBSHELL)); echo $(echo $ZSH_SUBSHELL); echo $ZSH_SUBSHELL | cat; : | echo $ZSH_SUBSHELL',
+         '0\n1\n2\n1\n1\n0\n'),
+        ("printf '4+5\\n' | read LINES; echo $LINES; printf -v COLUMNS 3+4; echo $COLUMNS", '9\n7\n'),
         ("echo -e '\\0-'; echo -e '\\0x41!'; echo -e '\\0+101X'; printf '%b' '\\0 7x'",
          '\x00\nA!\n\x081X\n\x07x'),
         ("echo -e '\\0-101X' | od -An -tx1 | tr -d ' \\n'; print '\\0-1'; printf '\\0-1'",
@@ -710,6 +721,12 @@ def main():
            "st:1\nst:1\n", flags=("--dialect=zsh",))
     native("Zsh command lookup runs in the parent", "command -v no-such-*; echo bad",
            "", 1, flags=("--dialect=zsh",))
+    for invalid in ("ZSH_SUBSHELL=9", "unset ZSH_SUBSHELL", "typeset -a LINES", "COLUMNS=(a b)",
+                    "typeset +i COLUMNS", "typeset -F LINES", "read -A LINES </dev/null"):
+        native("Zsh special variable " + invalid, invalid + "\necho bad", "", 1, flags=("--dialect=zsh",))
+    for invalid in ("read -A LINES <<< 'a b'", "set -A COLUMNS 1 2"):
+        native("Zsh keeps the builtin status for " + invalid, invalid + "\necho bad",
+               "", flags=("--dialect=zsh",))
     native("Zsh rejects character constants in arithmetic", "echo $(( '1'+2 )); echo bad",
            "", 1, flags=("--dialect=zsh",))
     native("ksh93 rejects a multi-character constant", "echo $(( 'ab' )); echo bad",

@@ -876,8 +876,11 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
                 return true;
             }
         }
-        return shell->get_interpreter()->get_variable_manager().set_indexed_array_elements(
-            name, values, false);
+        auto* interpreter = shell->get_interpreter();
+        // Zsh keeps the read status when a special parameter rejects the array.
+        return interpreter->get_variable_manager().set_indexed_array_elements(name, values,
+                                                                              false) ||
+               (config::is_zsh_mode() && interpreter->line_stopped());
     }
     // These shells trim IFS whitespace even after a backslash in the final variable.
     if (ksh || zsh) {

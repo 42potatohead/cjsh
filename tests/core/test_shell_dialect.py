@@ -1217,6 +1217,10 @@ def main():
            "alias -- foo=echo\necho status:$?\nfoo x", "status:1\nx\n", flags=dash)
     native("dash named alias output quotes the full assignment",
            "alias foo='echo hi'; alias foo", "'foo=echo hi'\n", flags=dash)
+    native("dash dot ignores positional arguments",
+           "printf '%s\\n' 'echo src:$1:$2' > src; set -- one two; . ./src args to src; "
+           "echo after:$1:$2:$#",
+           "src:one:two\nafter:one:two:2\n", flags=dash)
     native("dash alias list output quotes the full assignment",
            "alias foo='echo hi'; alias", "'foo=echo hi'\n", flags=dash)
     native("dash unalias without operands succeeds", "unalias; echo status:$?", "status:0\n", flags=dash)
@@ -1238,6 +1242,11 @@ def main():
     native("dash treats subscript assignment as a command", "value[0]=x; echo status:$?",
            "status:127\n", flags=dash)
     native("dash echo maps invalid hex escapes to NUL", r"echo '\x' '\xg'", "\0 \0g\n", flags=dash)
+    native("dash dollar quotes map invalid unicode to NUL",
+           "w=$'\\uZ'; x=$'\\u{03bc'; y=$'\\z'; printf '<%s><%s><%s>\\n' \"$w\" \"$x\" \"$y\"",
+           "<><><\\z>\n", flags=dash)
+    native("dash dollar quote control escapes preserve non-letter values",
+           "printf '<%s>\\n' $'\\c0\\c9-'", "<py->\n", flags=dash)
     native("dash removes positional prefix and suffix from edge values",
            'set -- 1a 2a 3a; printf "<%s>\\n" ${@%a} ${*%a}; set -- a1 a2 a3; '
            'printf "<%s>\\n" ${@#a}',

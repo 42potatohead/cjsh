@@ -2773,6 +2773,14 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         if (command.words.empty() && is_assignment(token.word)) {
             command.assignments.push_back(next().word);
             command.span.end = command.assignments.back().span.end;
+            if (rules_.dialect == config::ShellDialect::Ksh93 && peek_operator("(")) {
+                const size_t begin = peek().span.begin;
+                pos_ = begin;
+                peeked_.reset();
+                command.assignments.back().parts.push_back(scan_array_literal(begin));
+                command.assignments.back().span.end = pos_;
+                command.span.end = pos_;
+            }
             save_command();
             continue;
         }

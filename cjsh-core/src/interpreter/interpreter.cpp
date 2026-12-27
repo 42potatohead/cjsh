@@ -244,6 +244,9 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
         case InterpreterError::Kind::Redirect:
             status = 1;
             break;
+        case InterpreterError::Kind::ShellExit:
+            status = cjsh_env::script_error_exit(1);
+            break;
         case InterpreterError::Kind::Arithmetic:
             is_arithmetic = true;
             [[fallthrough]];

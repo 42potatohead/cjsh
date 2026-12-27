@@ -4626,6 +4626,9 @@ std::string ShellScriptInterpreter::expand_parameter_name(const syntax::WordPart
         if (associative) {
             key = cjsh_env::quote_shell_value(key);
         } else if (key.empty() || key.find_first_not_of("0123456789") != std::string::npos) {
+            if (config::is_ksh_mode()) {
+                key.erase(std::remove(key.begin(), key.end(), '\''), key.end());
+            }
             // Evaluate the subscript one time, and report its errors here.
             const long long index = evaluate_subscript(key);
             key = std::to_string(index);
@@ -4748,6 +4751,16 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
     const syntax::WordPart& part, std::string_view source, std::string_view text,
     std::optional<IndirectParameter>& indirect) {
     const auto expr = parameter_name(text);
+    if (config::is_ksh_mode() && !expr.empty() && expr.front() == '!') {
+        const size_t op = operation_offset(part, source, text);
+        const std::string_view reference = expr.substr(0, op);
+        const bool whole_array = reference.size() >= 4 &&
+                                 (reference.compare(reference.size() - 3, 3, "[@]") == 0 ||
+                                  reference.compare(reference.size() - 3, 3, "[*]") == 0);
+        if (whole_array && op < expr.size()) {
+            throw InterpreterError("bad substitution", InterpreterError::Kind::ListAbort);
+        }
+    }
     if (expr == "@" || expr == "*") {
         return ArrayFields{std::string(expr), false, expr == "*", {}, false};
     }
@@ -4895,8 +4908,12 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const bool check_null = array.operation.front() == ':';
     const char symbol = array.operation[check_null ? 1 : 0];
     const auto operand = operand_span(part, source, array.operation.size() - (check_null ? 2 : 1));
-    const bool null = quoted && array.star ? join_array(values, array, quoted).empty()
-                                           : values.size() == 1 && values.front().empty();
+    const bool null = quoted && array.star
+                          ? join_array(values, array, quoted).empty()
+                          : (values.size() == 1 && values.front().empty()) ||
+                                (config::is_ksh_mode() && check_null && !values.empty() &&
+                                 std::all_of(values.begin(), values.end(),
+                                             [](const std::string& value) { return value.empty(); }));
     const bool present = !values.empty() && !(check_null && null);
     if (symbol == '+') {
         if (present) {
@@ -5039,7 +5056,18 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
                     --remaining;
                 }
             } else {
-                start += start > 0 ? -1 : count;
+                if (start > 0) {
+                    --start;
+                } else {
+                    start += count;
+                    if (config::is_ksh_mode() && start < 0) {
+                        if (remaining > 0) {
+                            values.push_back(variable_manager.get_variable_value("0"));
+                            --remaining;
+                        }
+                        start = 0;
+                    }
+                }
             }
             for (; start >= 0 && start < count && remaining > 0; ++start, --remaining) {
                 values.push_back(flags::get_positional_parameter(static_cast<size_t>(start)));
@@ -5074,6 +5102,9 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
         }
     } else if (start < 0) {
         start += size;
+        if (config::is_ksh_mode() && start < 0) {
+            start = 0;
+        }
     }
     if (!length) {
         length = evaluate_length();

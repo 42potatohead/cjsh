@@ -445,6 +445,33 @@ def main():
              "echo {myvar}>/dev/stdout; starting_fd=$myvar; "
              "echo x= {myvar}>/dev/stdout; echo $((myvar-starting_fd))",
              (0, "\nx=\n0\n")),
+            ("quoted indexed subscript uses arithmetic",
+             "a['foo']=bar; echo ${a['foo']}", (0, "bar\n")),
+            ("spaced compound assignment",
+             "a= (1 '2 3'); echo $a", (0, "1\n")),
+            ("out of range assignment stops the script",
+             "a[9]=x; a[-11]=E; echo after", (1, "")),
+            ("out of range read stops the script",
+             "a=(0 1 2 3 4); unset a[1]; unset a[4]; "
+             "echo before; echo ${a[-5]}; echo after",
+             (1, "before\n")),
+            ("negative array slice clamps to the first element",
+             'a=(v0 v1); echo "[${a[@]: -3}]"', (0, "[v0 v1]\n")),
+            ("negative positional slice includes zero",
+             'set -- a b; [[ ${@: -4} == "$0"* ]]; echo status=$?',
+             (0, "status=0\n")),
+            ("all empty array values use the null default",
+             'a=("" ""); echo "${a[@]:-empty}"', (0, "empty\n")),
+            ("nameref assignment to indexed target",
+             "a=(X Y Z); typeset -n ref='a[0]'; ref[0]=foo; "
+             "echo status=$?; echo ${a[@]}",
+             (0, "status=0\nfoo Y Z\n")),
+            ("nameref rejects whole-array subscript",
+             "typeset -n ref='a[@]'; echo after", (1, "")),
+            ("nameref rejects command substitution in subscript",
+             "typeset -n ref='a[$(echo 2) + 1]'; echo after", (1, "")),
+            ("Ksh rejects Bash indirect array defaults",
+             '(echo "${!a[@]-default}"); echo status=$?', (0, "status=1\n")),
         )
         for label, script, expected in reference_cases:
             result = run(reference, [], script)
@@ -466,6 +493,33 @@ def main():
            "echo {myvar}>/dev/stdout; starting_fd=$myvar; "
            "echo x= {myvar}>/dev/stdout; echo $((myvar-starting_fd))",
            "\nx=\n0\n", flags=ksh)
+    native("Ksh evaluates quoted indexed subscripts as arithmetic",
+           "a['foo']=bar; echo ${a['foo']}", "bar\n", flags=ksh)
+    native("Ksh accepts whitespace before an array literal",
+           "a= (1 '2 3'); echo $a", "1\n", flags=ksh)
+    native("Ksh exits after an out of range array assignment",
+           "a[9]=x; a[-11]=E; echo after", "", 1, ksh)
+    native("Ksh exits after an out of range array read",
+           "a=(0 1 2 3 4); unset a[1]; unset a[4]; "
+           "echo before; echo ${a[-5]}; echo after",
+           "before\n", 1, ksh)
+    native("Ksh clamps negative array slice offsets",
+           'a=(v0 v1); echo "[${a[@]: -3}]"', "[v0 v1]\n", flags=ksh)
+    native("Ksh negative positional slice includes zero",
+           'set -- a b; [[ ${@: -4} == "$0"* ]]; echo status=$?',
+           "status=0\n", flags=ksh)
+    native("Ksh uses the null default for empty array values",
+           'a=("" ""); echo "${a[@]:-empty}"', "empty\n", flags=ksh)
+    native("Ksh writes through an indexed nameref subscript",
+           "a=(X Y Z); typeset -n ref='a[0]'; ref[0]=foo; "
+           "echo status=$?; echo ${a[@]}",
+           "status=0\nfoo Y Z\n", flags=ksh)
+    native("Ksh rejects a whole-array nameref target",
+           "typeset -n ref='a[@]'; echo after", "", 1, ksh)
+    native("Ksh rejects command substitution in nameref subscript",
+           "typeset -n ref='a[$(echo 2) + 1]'; echo after", "", 1, ksh)
+    native("Ksh rejects Bash indirect array defaults",
+           '(echo "${!a[@]-default}"); echo status=$?', "status=1\n", flags=ksh)
     native("Ksh regex keeps quoted ERE metacharacters active",
            '[[ + =~ "+" ]]; echo plus=$?; [[ z =~ "." ]]; echo dot=$?',
            "plus=1\ndot=0\n", flags=ksh)

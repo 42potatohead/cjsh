@@ -67,5 +67,9 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
         return config::is_dash_mode() ? cjsh_env::posix_line_error_exit(2) : 1;
     }
 
+    if (config::is_dash_mode() && args.size() == 1) {
+        return 0;
+    }
+
     return declare_command(args, shell);
 }

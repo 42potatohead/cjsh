@@ -440,6 +440,8 @@ def main():
     native("dash splits unquoted dynamic local declarations",
            'f() { local "$1"; echo "x=$x|a=$a"; local $1; echo "x=$x|a=$a"; }; '
            'f "x=y a=b"', "x=y a=b|a=\nx=y|a=b\n", flags=dash)
+    native("dash local without operands prints nothing",
+           'f() { local value=one; local; echo status:$?; }; f', "status:0\n", flags=dash)
     native("dash rejects invalid unset names", "unset %", "", 2, dash)
     native("dash rejects subscript unset names", "unset 'value[0]'", "", 2, dash)
     native("dash readonly unset returns status 2", "readonly value=x; unset value; echo bad", "", 2, dash)

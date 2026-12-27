@@ -2940,7 +2940,9 @@ void VariableManager::replace_global_scalar_with_array(const std::string& name) 
 }
 
 std::string VariableManager::normalize_associative_key(std::string_view key) const {
-    if (config::is_zsh_mode() && key.size() >= 2 && key.front() == '"' && key.back() == '"') {
+    if (config::is_zsh_mode() && key.size() >= 2 &&
+        ((key.front() == '\'' && key.back() == '\'') ||
+         (key.front() == '"' && key.back() == '"'))) {
         return std::string(key);
     }
     // The executor quotes a key after it expands the key.

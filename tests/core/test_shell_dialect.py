@@ -474,6 +474,14 @@ def main():
            'typeset -A a; a["foo"]=bar; print -r -- "<${a[foo]}>:<${a[\\"foo\\"]}>"; '
            'typeset -p a',
            '<>:<bar>\n' + "typeset -A a=( ['\"foo\"']=bar )\n", flags=zsh)
+    native("Zsh preserves single quotes in associative array keys",
+           "typeset -A a=([apple]=red ['banana']=yellow); "
+           "print -r -- \"<${a[apple]}>:<${a['apple']}>:<${a[banana]}>:<${a['banana']}>\"",
+           "<red>:<>:<yellow>:<>\n", flags=zsh)
+    native("Zsh expands quoted dynamic associative keys",
+           'typeset -A a; key=foo; a["$key"]=bar; '
+           'print -r -- "<${a["$key"]}>:<${a[foo]}>"',
+           '<bar>:<>\n', flags=zsh)
     native("Zsh quoted unset indexed arrays keep one empty field",
            'print -rl -- 1 "${a[@]}" 2 ${a[@]} 3 "${a[*]}" 4 ${a[*]} 5',
            "1\n\n2\n3\n\n4\n5\n", flags=zsh)

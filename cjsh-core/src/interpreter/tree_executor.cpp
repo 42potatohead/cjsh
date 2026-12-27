@@ -4631,7 +4631,19 @@ std::string ShellScriptInterpreter::expand_parameter_name(const syntax::WordPart
         // The subscript of an indexed array is arithmetic text, as in double quotes.
         key = expand_parameter_operand(part, source, !associative, subscript, {});
         if (associative) {
-            key = cjsh_env::quote_shell_value(key);
+            if (config::is_zsh_mode()) {
+                const std::string_view raw_key =
+                    source.substr(subscript.begin, subscript.end - subscript.begin);
+                const bool quoted_key =
+                    raw_key.size() >= 2 &&
+                    ((raw_key.front() == '\'' && raw_key.back() == '\'') ||
+                     (raw_key.front() == '"' && raw_key.back() == '"'));
+                if (quoted_key) {
+                    key = std::string(1, raw_key.front()) + key + raw_key.back();
+                }
+            } else {
+                key = cjsh_env::quote_shell_value(key);
+            }
         } else if (key.empty() || key.find_first_not_of("0123456789") != std::string::npos) {
             // Evaluate the subscript one time, and report its errors here.
             const long long index = evaluate_subscript(key);
@@ -4845,7 +4857,21 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
         if (!subscript) {
             throw SubscriptError("invalid subscript");
         }
-        const auto key = expand_parameter_operand(part, source, true, *subscript, {});
+        auto key = expand_parameter_operand(part, source, true, *subscript, {});
+        if (config::is_zsh_mode() && variable_manager.is_associative_array(array.name)) {
+            const std::string_view source_key =
+                source.substr(subscript->begin, subscript->end - subscript->begin);
+            const bool quoted_key =
+                source_key.size() >= 2 &&
+                ((source_key.front() == '\'' && source_key.back() == '\'') ||
+                 (source_key.front() == '"' && source_key.back() == '"'));
+            if (quoted_key) {
+                key = std::string(1, source_key.front()) + key + source_key.back();
+            } else if (source_key.find('$') == std::string_view::npos &&
+                       source_key.find(static_cast<char>(0x60)) == std::string_view::npos) {
+                key.assign(source_key);
+            }
+        }
         const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
         const bool length = parameter_name(text).front() == '#';
         if (variable_manager.is_associative_array(array.name) ||
@@ -7266,10 +7292,26 @@ bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target
                                            subscript_close - subscript_open - 1);
         if (subscript.size() >= 2 &&
             ((subscript.front() == '\'' && subscript.back() == '\'') ||
-             (subscript.front() == '"' && subscript.back() == '"')) &&
-            subscript.find('$') == std::string_view::npos &&
-            subscript.find(static_cast<char>(0x60)) == std::string_view::npos) {
-            out.assign(text);
+             (subscript.front() == '"' && subscript.back() == '"'))) {
+            if (subscript.find('$') == std::string_view::npos &&
+                subscript.find(static_cast<char>(0x60)) == std::string_view::npos) {
+                out.assign(text);
+                return true;
+            }
+            std::string expanded;
+            if (!expand_word_value(target, source, target.span.begin, expanded)) {
+                return false;
+            }
+            const size_t expanded_open = expanded.find('[');
+            const size_t expanded_close = expanded.rfind(']');
+            if (expanded_open == std::string::npos || expanded_close <= expanded_open) {
+                return false;
+            }
+            out.assign(expanded.substr(0, expanded_open + 1));
+            out += subscript.front();
+            out.append(expanded, expanded_open + 1, expanded_close - expanded_open - 1);
+            out += subscript.back();
+            out.append(expanded.substr(expanded_close));
             return true;
         }
     }

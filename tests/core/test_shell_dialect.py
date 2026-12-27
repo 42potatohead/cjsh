@@ -439,6 +439,9 @@ def main():
            "typeset -a a=( one 'two words' )\n"
            "typeset -A assoc=( [x]='y z' )\n"
            "typeset empty=''\ntypeset empty=''\n", flags=zsh)
+    native("Zsh typeset -p scope and export formatting",
+           'x=global; export y=exported; f() { local z=local; typeset -p x y z; }; f',
+           "typeset -g x=global\nexport y=exported\ntypeset z=local\n", flags=zsh)
     native("Zsh typeset rejects namerefs", 'typeset -n ref=target; echo "status=$?"',
            "status=1\n", flags=zsh)
     native("Zsh unique array flag",

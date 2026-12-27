@@ -410,6 +410,8 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     const bool is_associative = !is_nameref && variables.is_associative_array(name);
     const bool is_indexed = !is_nameref && variables.is_indexed_array(name);
     const std::uint8_t var_attrs = variables.get_variable_attributes(name);
+    const bool global_scope = zsh && variables.in_function_scope() &&
+                              !variables.is_local_variable(name);
     // Bash prints the attribute letters in this order.
     if (is_associative) {
         attrs.push_back('A');
@@ -444,8 +446,14 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         attrs.push_back('U');
     }
 
-    if (zsh) {
+    const bool export_only = zsh && attrs == "x" && variables.is_exported(name);
+    if (export_only) {
+        std::cout << "export";
+    } else if (zsh) {
         std::cout << "typeset";
+        if (global_scope) {
+            std::cout << " -g";
+        }
         if (!attrs.empty()) {
             std::cout << " -" << attrs;
         }

@@ -392,6 +392,8 @@ def main():
     native("Zsh rejects Bash indirect expansion", 'target=hello; value=target; echo "${!value}"',
            "", 1, zsh)
     native("Zsh rejects Bash array key expansion", 'a=(one two); echo "${!a[@]}"', "", 1, zsh)
+    native("Zsh rejects odd associative array literals",
+           'typeset -A a; a=(key value dangling); echo after', "", 1, zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

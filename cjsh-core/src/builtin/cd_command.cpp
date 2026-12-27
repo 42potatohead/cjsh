@@ -41,6 +41,7 @@
 
 #include "builtin_help.h"
 #include "cjsh_filesystem.h"
+#include "directory_stack_commands.h"
 #include "error_out.h"
 #include "parser_utils.h"
 #include "shell.h"
@@ -102,6 +103,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     }
 
     bool logical_mode = shell == nullptr || !shell->get_shell_option(ShellOption::Physical);
+    const bool zsh = config::is_zsh_mode();
     bool check_physical_path = false;
     size_t operand_index = 1;
 
@@ -136,7 +138,9 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
                     logical_mode = true;
                 } else if (token[i] == 'P') {
                     logical_mode = false;
-                } else if (token[i] == 'e') {
+                } else if (zsh && token[i] == 'q') {
+                    continue;
+                } else if (!zsh && token[i] == 'e') {
                     check_physical_path = true;
                 } else {
                     valid = false;
@@ -150,7 +154,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
             }
         }
 
-        if (!token.empty() && token[0] == '-') {
+        if (!zsh && !token.empty() && token[0] == '-') {
             print_error({ErrorType::UNKNOWN_ERROR,
                          ErrorSeverity::INFO,
                          "cd",
@@ -162,18 +166,53 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
         break;
     }
 
+    if (zsh && args.size() == operand_index + 2) {
+        const auto& old = args[operand_index];
+        const auto pos = current_directory.find(old);
+        if (pos == std::string::npos) {
+            print_error({ErrorType::INVALID_ARGUMENT, args[0], "string not in PWD: " + old, {}});
+            return 1;
+        }
+        auto target = current_directory;
+        target.replace(pos, old.size(), args.back());
+        return change_directory(target, current_directory, previous_directory, shell, logical_mode);
+    }
     if (!config::is_dash_mode() && args.size() > operand_index + 1) {
         ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
                            "cd",
                            "too many arguments",
                            {"Usage: cd [-L|-P] [-e] [directory]"}};
         print_error(error);
-        return 2;
+        return zsh ? 1 : 2;
     }
 
     const bool require_physical_path = check_physical_path && !logical_mode;
     const int error_status = config::is_dash_mode() || require_physical_path ? 2 : 1;
     const std::string operand = args.size() > operand_index ? args[operand_index] : "";
+    if (zsh && shell != nullptr) {
+        if (const auto number = directory_stack_number(operand)) {
+            auto& stack = shell->get_directory_stack();
+            if (*number > stack.size()) {
+                print_error(
+                    {ErrorType::INVALID_ARGUMENT, "cd", "directory stack index out of range", {}});
+                return 1;
+            }
+            const size_t index = operand.front() == '+' ? stack.size() - *number : *number;
+            if (index == stack.size()) {
+                if (!stack.empty()) {
+                    stack.pop_back();
+                }
+                return change_directory(current_directory, current_directory, previous_directory,
+                                        shell, logical_mode);
+            }
+            const int status = change_directory(stack[index], current_directory, previous_directory,
+                                                shell, logical_mode);
+            if (status == 0) {
+                stack.erase(stack.begin() + static_cast<std::ptrdiff_t>(index));
+            }
+            return status;
+        }
+    }
     if (args.size() > operand_index && operand.empty()) {
         print_error({ErrorType::INVALID_ARGUMENT, "cd", "empty directory operand", {}});
         return error_status;
@@ -234,7 +273,8 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     }
     if (from_variable) {
         std::cout << target << '\n';
-    } else if (!physical_path_error && (operand == "-" || !cdpath_target.empty())) {
+    } else if ((!zsh || (shell && shell->get_interactive_mode())) && !physical_path_error &&
+               (operand == "-" || !cdpath_target.empty())) {
         std::cout << current_directory << '\n';
     }
     return 0;

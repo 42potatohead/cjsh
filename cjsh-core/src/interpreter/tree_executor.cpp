@@ -4917,7 +4917,7 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
             }
             return std::nullopt;
         }
-        const auto base = target.substr(0, target.find_first_of("[:"));
+        const auto base = target.substr(0, target.find_first_of("[:+-=?"));
         if (is_valid_identifier(base) &&
             (!ksh || parameter_open_brace(text) != std::string_view::npos)) {
             const std::string name(base);
@@ -4934,7 +4934,12 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
                                (!indexed || subscript.find(',') != std::string_view::npos);
             const bool whole_array = !indexed_form && !ksh && (indexed || associative);
             const bool transform = !flag.empty() || (indexed_form && !modifier.empty());
-            if ((modifier.empty() || is_zsh_modifier(modifier)) &&
+            const size_t test_operator = !modifier.empty() && modifier.front() == ':' ? 1 : 0;
+            const bool parameter_test =
+                test_operator < modifier.size() &&
+                std::string_view("-+=?").find(modifier[test_operator]) != std::string_view::npos;
+            if ((modifier.empty() || is_zsh_modifier(modifier) ||
+                 (parameter_test && !indexed_form)) &&
                 (slice || (!length && (whole_array || transform)))) {
                 const bool keys = flag == "k" && associative;
                 const bool split = !flag.empty() && flag.front() == 's';
@@ -4979,6 +4984,7 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const syntax::WordPart& part, std::string_view source, bool quoted, const ArrayFields& array,
     const IndirectParameter* parameter, std::vector<std::string>& values) {
     auto operation = array.operation;
+    bool array_element = false;
     if (!operation.empty() && operation.front() == '[') {
         const auto subscript = parameter_subscript(part, source);
         if (!subscript) {
@@ -4991,6 +4997,14 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
             key = expand_zsh_associative_key(source_key, std::move(key));
         }
         const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
+        const auto source_subscript =
+            source.substr(subscript->begin, subscript->end - subscript->begin);
+        array_element = config::is_zsh_mode() &&
+                        (variable_manager.is_indexed_array(array.name) ||
+                         variable_manager.is_associative_array(array.name)) &&
+                        !source_subscript.empty() && source_subscript != "@" &&
+                        source_subscript != "*" &&
+                        source_subscript.find(',') == std::string_view::npos;
         const bool length = parameter_name(text).front() == '#';
         if (variable_manager.is_associative_array(array.name) ||
             (variable_manager.is_indexed_array(array.name) && key.find(',') == std::string::npos)) {
@@ -5045,23 +5059,23 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
         }
         return std::nullopt;
     }
-    if (is_array_transform(array.operation)) {
-        transform_array_fields(part, source, quoted, array, parameter, values);
+    if (is_array_transform(operation)) {
+        ArrayFields transformed_array = array;
+        transformed_array.operation = operation;
+        transform_array_fields(part, source, quoted, transformed_array, parameter, values);
         return std::nullopt;
     }
-    const bool check_null = array.operation.front() == ':';
-    const char symbol = array.operation[check_null ? 1 : 0];
-    const auto operand = operand_span(part, source, array.operation.size() - (check_null ? 2 : 1));
+    const bool check_null = operation.front() == ':';
+    const char symbol = operation[check_null ? 1 : 0];
+    const auto operand = operand_span(part, source, operation.size() - (check_null ? 2 : 1));
     const bool positional = array.name == "@" || array.name == "*";
-    const bool zsh_array =
-        config::is_zsh_mode() && (positional || variable_manager.is_indexed_array(array.name) ||
-                                  variable_manager.is_associative_array(array.name));
+    const bool zsh_array = config::is_zsh_mode() && !array_element &&
+                           (positional || variable_manager.is_indexed_array(array.name) ||
+                            variable_manager.is_associative_array(array.name));
     const bool null = zsh_array              ? values.empty()
                       : quoted && array.star ? join_array(values, array, quoted).empty()
                                              : values.size() == 1 && values.front().empty();
-    const bool is_set = positional || zsh_array || variable_manager.variable_is_set(array.name);
-    const bool present =
-        zsh_array ? is_set && !(check_null && null) : !values.empty() && !(check_null && null);
+    const bool present = (zsh_array || !values.empty()) && !(check_null && null);
     if (symbol == '+') {
         if (present) {
             return operand;

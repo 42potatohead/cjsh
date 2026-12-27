@@ -282,7 +282,8 @@ void VariableManager::declare_local_unset(const std::string& name) {
     if (is_current_local_variable(name)) {
         return;
     }
-    local_variable_stack.back().emplace(name, std::nullopt);
+    local_variable_stack.back().emplace(
+        name, config::is_zsh_mode() ? std::optional<std::string>{std::string{}} : std::nullopt);
     inherit_export(name);
     save_local_getopts_pos(name);
     reset_getopts_pos_if_optind(name, std::string_view{});
@@ -352,6 +353,10 @@ void VariableManager::declare_global_unset(const std::string& name) {
     if (!has_global_value(name) && get_global_array(name) == nullptr &&
         get_global_associative_array(name) == nullptr &&
         global_nameref_variables.count(name) == 0) {
+        if (config::is_zsh_mode()) {
+            (void)assign_global_variable(name, "");
+            return;
+        }
         (void)global_declared_unset.insert(name);
     }
 }
@@ -1713,6 +1718,27 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         // An associative array can have the keys @ and *.
         AssociativeArray* associative = local_scope ? get_local_associative_array(parsed.name)
                                                     : get_global_associative_array(parsed.name);
+        if (config::is_zsh_mode() && associative == nullptr) {
+            const std::string_view index = trim_ascii_view(parsed.index);
+            if (index.size() >= 2 &&
+                ((index.front() == '\'' && index.back() == '\'') ||
+                 (index.front() == '"' && index.back() == '"'))) {
+                const std::string_view key = index.substr(1, index.size() - 2);
+                long long numeric_key = 0;
+                const auto parsed_key = std::from_chars(key.data(), key.data() + key.size(),
+                                                        numeric_key);
+                const bool numeric = !key.empty() && parsed_key.ec == std::errc{} &&
+                                     parsed_key.ptr == key.data() + key.size() && numeric_key >= 0;
+                if (!numeric && (variable_is_set(parsed.name) || declared_unset)) {
+                    print_error({ErrorType::INVALID_ARGUMENT, "unset",
+                                 parsed.name + ": assignment to invalid subscript range", {}});
+                    if (invalid_subscript != nullptr) {
+                        *invalid_subscript = true;
+                    }
+                    return false;
+                }
+            }
+        }
         if (associative != nullptr) {
             return associative->erase(normalize_associative_key(parsed.index));
         }

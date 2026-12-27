@@ -455,6 +455,19 @@ def main():
     native("Zsh typeset clears readonly attributes",
            'readonly r=r1; typeset +r r=r2; echo "status=$? r=$r"; r=r3; echo "r=$r"',
            "status=0 r=r2\nr=r3\n", flags=zsh)
+    native("Zsh rejects string subscripts on indexed arrays",
+           'a=(one two); unset -v \'a["key"]\'', "", 1, zsh)
+    native("Zsh accepts string subscripts on associative arrays",
+           'typeset -A a=([key]=value); unset -v \'a["key"]\'; echo "status=$?"',
+           "status=0\n", flags=zsh)
+    native("Zsh declares empty local values under nounset",
+           'typeset empty; setopt nounset; echo "global=[$empty]"; '
+           'f() { local local_empty; echo "local=[$local_empty]"; }; f',
+           "global=[]\nlocal=[]\n", flags=zsh)
+    native("Zsh bare declarations print existing values",
+           'value=global; typeset value; f() { local item=bar; local item; }; f; '
+           'typeset -a items=(one two); typeset items',
+           "value=global\nitem=bar\nitems=( one two )\n", flags=zsh)
     native("Zsh unique array flag",
            'a=(x y x "two words" y); print -l -- ${(u)a}',
            "x\ny\ntwo words\n", flags=zsh)

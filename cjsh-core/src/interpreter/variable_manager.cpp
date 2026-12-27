@@ -2269,6 +2269,10 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         return resolved_storage;
     }();
+    if (include_value && config::is_ksh_mode() && is_nameref(key) &&
+        get_nameref_target(key).empty()) {
+        throw InterpreterError(key + ": no reference name", InterpreterError::Kind::ListAbort);
+    }
     const bool join = indexed && is_array_join_index(parsed_index);
 
     const bool scalar_slice = indexed && !join && config::is_zsh_mode();

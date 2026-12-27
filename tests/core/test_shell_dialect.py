@@ -927,6 +927,8 @@ def main():
            "test=0\nbracket=0\n", flags=bash_assoc)
 
     ksh = ("--dialect", "ksh93")
+    native("Ksh read of unbound nameref stops script",
+           'typeset -n ref; echo before; echo "ref=$ref"; echo after', "before\n", 1, ksh)
     native("Ksh accepts maximum indexed array subscript", "a[4194303]=x; echo ${a[4194303]}",
            "x\n", flags=ksh)
     native("Ksh rejects indexed array subscript above maximum", "a[4194304]=x", "", 1, ksh)

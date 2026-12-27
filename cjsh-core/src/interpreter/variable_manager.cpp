@@ -1560,6 +1560,9 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
     if (start < 0 && !indexed->empty()) {
         start = indexed->rbegin()->first + (start + 1);
     }
+    if (start < 0 && config::is_zsh_mode()) {
+        start = 0;
+    }
     if (start < 0) {
         return values;
     }
@@ -1861,7 +1864,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         }
         bool out_of_bounds = false;
         const auto index = evaluate_array_index_expression(parsed.index, array, &out_of_bounds);
-        if (out_of_bounds && !config::is_posix_mode()) {
+        if (out_of_bounds && !config::is_posix_mode() && !config::is_zsh_mode()) {
             const std::string message = config::is_ksh_mode()
                                             ? parsed.name + ": subscript out of range"
                                             : "[" + parsed.index + "]: bad array subscript";
@@ -3080,7 +3083,9 @@ void VariableManager::replace_global_scalar_with_array(const std::string& name) 
 }
 
 std::string VariableManager::normalize_associative_key(std::string_view key, bool expand) const {
-    if (config::is_zsh_mode() && key.size() >= 2 && key.front() == '"' && key.back() == '"') {
+    if (config::is_zsh_mode() && key.size() >= 2 &&
+        ((key.front() == '\'' && key.back() == '\'') ||
+         (key.front() == '"' && key.back() == '"'))) {
         return std::string(key);
     }
     // The executor quotes a key after it expands the key.

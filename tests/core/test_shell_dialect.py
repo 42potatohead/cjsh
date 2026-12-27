@@ -1275,6 +1275,14 @@ def main():
            'typeset -A a; a["foo"]=bar; print -r -- "<${a[foo]}>:<${a[\\"foo\\"]}>"; '
            'typeset -p a',
            '<>:<bar>\n' + "typeset -A a=( ['\"foo\"']=bar )\n", flags=zsh)
+    native("Zsh preserves single quotes in associative array keys",
+           "typeset -A a=([apple]=red ['banana']=yellow); "
+           "print -r -- \"<${a[apple]}>:<${a['apple']}>:<${a[banana]}>:<${a['banana']}>\"",
+           "<red>:<>:<yellow>:<>\n", flags=zsh)
+    native("Zsh expands quoted dynamic associative keys",
+           'typeset -A a; key=foo; a["$key"]=bar; '
+           'print -r -- "<${a["$key"]}>:<${a[foo]}>"',
+           '<bar>:<>\n', flags=zsh)
     native("Zsh quoted unset indexed arrays keep one empty field",
            'print -rl -- 1 "${a[@]}" 2 ${a[@]} 3 "${a[*]}" 4 ${a[*]} 5',
            "1\n\n2\n3\n\n4\n5\n", flags=zsh)
@@ -1330,6 +1338,14 @@ def main():
            'echo "${a[1,3]}|${a[-2,-1]}|${a[-1]:u}|${#a[1,-1]}"', "one z | x|X|10000001\n", flags=zsh)
     native("Zsh sparse array length", 'a=(one); a[10000002]=x; echo "$#a:${#a[@]}"; echo "$a"',
            "10000002:10000002\n", 1, zsh)
+    native("Zsh ignores out-of-range negative array unsets",
+           'a=(one); unset -v "a[-2]"; echo "status=$? value=${a[1]}"; '
+           'unset -v "a[-3]"; echo "status=$? value=${a[1]}"',
+           "status=0 value=one\nstatus=0 value=one\n", flags=zsh)
+    native("Zsh clamps negative array slice offsets",
+           'a=(one two three); set -- one two; '
+           'print -r -- "<${a[@]: -4}>:<${@: -3}>:<${*: -3}>"',
+           "<one two three>:<one two>:<one two>\n", flags=zsh)
     native("Zsh function description", "f() { :; }; whence -v f", "f is a shell function from zsh\n", flags=zsh)
     native("Zsh missing name", "whence", "", 1, zsh)
     native("KornShell missing name", "whence", "", 2, ksh)

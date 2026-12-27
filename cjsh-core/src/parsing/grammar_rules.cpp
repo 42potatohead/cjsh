@@ -77,7 +77,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     rules.time_keyword = true;
     rules.named_descriptor = true;
     rules.quotes_in_double_quoted_parameter = true;
-    rules.bracket_arithmetic = true;
+    rules.bracket_arithmetic = dialect != config::ShellDialect::Ksh93;
     rules.control_escape_takes_quote = false;
     return enable_native_extensions(rules);
 }
@@ -106,9 +106,9 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
         rules.coprocess = false;
     }
     // Bash and ksh93 require an assignment builtin before an array operand.
-    rules.array_literal_operand =
-        rules.array_assignment && rules.dialect != config::ShellDialect::Bash &&
-        rules.dialect != config::ShellDialect::Ksh93;
+    rules.array_literal_operand = rules.array_assignment &&
+                                  rules.dialect != config::ShellDialect::Bash &&
+                                  rules.dialect != config::ShellDialect::Ksh93;
     return rules;
 }
 

@@ -227,31 +227,34 @@ void ShellScriptInterpreter::check_expansion_signals() {
     }
 }
 
+int ShellScriptInterpreter::stop_failed_expansion() {
+    if (eval_execution_depth || sourced_file_depth) {
+        // An assignment alone can bypass with_tree_command. Use the input's own depth.
+        list_abort_ = true;
+        input_stop_depth = active_input_depth_;
+        return config::is_zsh_mode() && sourced_file_depth ? 126 : 1;
+    }
+    abandon_line();
+    return cjsh_env::script_error_exit(1);
+}
+
 // Translate expansion and evaluation failures into shell diagnostics and statuses.
 int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& error) {
     const auto* failure = dynamic_cast<const InterpreterError*>(&error);
     const auto kind = failure != nullptr ? failure->kind : InterpreterError::Kind::Runtime;
     int status = 2;
     bool is_arithmetic = false;
-    const auto stop_expansion = [&] {
-        if (eval_execution_depth || sourced_file_depth) {
-            list_abort_ = true;
-            return stop_input(config::is_zsh_mode() && sourced_file_depth ? 126 : 1);
-        }
-        abandon_line();
-        return cjsh_env::script_error_exit(1);
-    };
     switch (kind) {
         case InterpreterError::Kind::SignalExit:
             return failure->signal_status;
         case InterpreterError::Kind::InputAbort:
-            status = stop_expansion();
+            status = stop_failed_expansion();
             break;
         case InterpreterError::Kind::Nounset:
         case InterpreterError::Kind::Parameter:
             if (config::is_ksh_mode() ||
                 (config::is_zsh_mode() && kind == InterpreterError::Kind::Nounset)) {
-                status = stop_expansion();
+                status = stop_failed_expansion();
                 break;
             }
             [[fallthrough]];
@@ -268,7 +271,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
         case InterpreterError::Kind::Arithmetic:
             is_arithmetic = true;
             if (config::is_ksh_mode() || config::is_zsh_mode()) {
-                status = stop_expansion();
+                status = stop_failed_expansion();
                 break;
             }
             [[fallthrough]];
@@ -629,7 +632,7 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
     cjsh_env::PreparedCommand prepared;
     const size_t first = command.collect_env_assignments(prepared.assignments);
     if (!cjsh_env::remove_readonly_assignments(prepared.assignments, first < args.size())) {
-        return set_last_status(cjsh_env::readonly_assignment_exit());
+        return set_last_status(cjsh_env::readonly_assignment_exit(args, first));
     }
     if (first < args.size()) {
         const std::string& program = args[first];
@@ -1247,8 +1250,8 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
             std::string_view("#%/").find(operation.front()) != std::string_view::npos;
         if (zsh_star_transform && !elements->empty()) {
             std::string ifs_storage;
-            const auto separator = string_utils::first_character(
-                cjsh_env::get_ifs_delimiters_view(ifs_storage));
+            const auto separator =
+                string_utils::first_character(cjsh_env::get_ifs_delimiters_view(ifs_storage));
             elements->assign(1, string_utils::join_strings(*elements, separator));
             context.element = &elements->front();
             elements->front() = param_evaluator_->expand(param_expr, name_end);

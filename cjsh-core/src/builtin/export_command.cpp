@@ -196,6 +196,9 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             const std::string message =
                 is_readonly ? name + ": readonly variable" : name + ": invalid identifier";
             print_error({ErrorType::INVALID_ARGUMENT, "export", message, {}});
+            if (is_readonly && (config::is_ksh_mode() || config::is_zsh_mode())) {
+                return cjsh_env::readonly_assignment_exit();
+            }
             all_successful = false;
             continue;
         }
@@ -371,7 +374,7 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
 
         if (config::is_zsh_mode() && readonly_manager_is(base_name)) {
             throw InterpreterError(base_name + ": readonly variable",
-                                   InterpreterError::Kind::Parameter);
+                                   InterpreterError::Kind::InputAbort);
         }
         if (!readonly_manager_can_assign(base_name, "unset")) {
             success = false;

@@ -1635,11 +1635,50 @@ int posix_line_error_exit(int status) {
     return script_error_exit(status);
 }
 
-int readonly_assignment_exit() {
-    if (config::is_ksh_mode() || config::is_zsh_mode()) {
+int readonly_assignment_exit(const std::vector<std::string>& args, size_t first) {
+    if (!config::is_ksh_mode() && !config::is_zsh_mode()) {
+        return config::is_posix_mode() ? posix_line_error_exit(2) : 1;
+    }
+    auto* interpreter = shell ? shell->get_interpreter() : nullptr;
+    if (!interpreter) {
         return script_error_exit(1);
     }
-    return config::is_posix_mode() ? posix_line_error_exit(2) : 1;
+    // A failed prefix prevents an external command from starting. The shell can continue.
+    if (first < args.size() && !interpreter->has_function(args[first])) {
+        const auto& command = args[first];
+        if (config::is_ksh_mode()) {
+            if (!is_posix_special_builtin(command) && command != "typeset") {
+                return 1;
+            }
+        } else if (command == "command") {
+            // Only command -v and -V use a Zsh builtin.
+            for (++first; first < args.size(); ++first) {
+                const auto& option = args[first];
+                if (option == "--") {
+                    return first + 1 == args.size() ? 0 : 1;
+                }
+                if (option.empty() || option.front() != '-') {
+                    return 1;
+                }
+                if (option.find_first_of("vV") != std::string::npos) {
+                    break;
+                }
+            }
+            if (first == args.size()) {
+                return 0;
+            }
+        } else {
+            if (command == "builtin" && first + 1 < args.size()) {
+                ++first;
+            }
+            const auto* builtins = shell->get_builtins();
+            if (!builtins || !builtins->has_builtin_entry(args[first]) ||
+                builtins->is_builtin_disabled(args[first])) {
+                return 1;
+            }
+        }
+    }
+    return interpreter->stop_failed_expansion();
 }
 
 // replacing this shell via exec should not add a nesting level if the replacement

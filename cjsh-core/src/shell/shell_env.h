@@ -184,7 +184,7 @@ int posix_error_exit(int status);
 // An assignment or expansion error. An interactive POSIX shell skips the rest of the line.
 int posix_line_error_exit(int status);
 // An assignment to a readonly variable ends a noninteractive POSIX, dash, ksh93, or Zsh script.
-int readonly_assignment_exit();
+int readonly_assignment_exit(const std::vector<std::string>& args = {}, size_t first = 0);
 
 bool startup_active();
 void set_startup_active(bool value);

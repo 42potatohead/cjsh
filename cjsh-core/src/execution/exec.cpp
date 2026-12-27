@@ -2259,7 +2259,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         if (!cjsh_env::remove_readonly_assignments(env_assignments,
                                                    cmd_start_idx < original_arg_count)) {
-            return finalize_exit(cjsh_env::readonly_assignment_exit());
+            return finalize_exit(cjsh_env::readonly_assignment_exit(cmd.args, cmd_start_idx));
         }
         if (cmd_start_idx >= original_arg_count) {
             apply_assignments_to_shell_env(env_assignments);

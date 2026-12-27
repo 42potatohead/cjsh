@@ -523,7 +523,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     for (const auto& [name, value] : command.assignments) {
         (void)value;
         if (!readonly_manager_can_assign(name, "assignment")) {
-            return cjsh_env::readonly_assignment_exit();
+            return cjsh_env::readonly_assignment_exit(command.args);
         }
     }
     if (!executor || !builtins) {

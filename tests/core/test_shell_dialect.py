@@ -270,6 +270,9 @@ f""",
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ("a=(x y); typeset -n r='a[-1]'; echo ${!r} $r", 'a[1] y\n'),
+        ('typeset -A a; typeset -n ref=\'a[$x]\'; ref=ok; echo "${!a[@]}" $ref', '$x ok\n'),
+        ('typeset -A a; typeset -n ref=\'a[$(echo 2)]\'; ref=ok; echo "${!a[@]}" $ref', '$(echo 2) ok\n'),
         ('typeset -F1 x=1.34; echo $x $((x*100)); x+=0.04; echo $x $((x*100)); typeset -F3 x;echo $x',
          '1.3 134\n1.4 138\n1.380\n'),
         ('typeset -F2 a=1.2345; typeset -E a; echo $a; typeset -F a;echo $a', '1.23\n1.2300000000\n'),
@@ -1796,6 +1799,42 @@ c_c
            "echo 'a-b() { :; }; echo no' > bad; . ./bad 2>/dev/null; echo \"$?\"", "1\n", flags=ksh)
     native("ksh93 arithmetic failure in a function", 'f() { ((1/0)); echo no; }; f; echo after', "", 1, ksh)
     native("ksh93 error in eval", "eval '((1/0))\necho no' 2>/dev/null; echo \"$?\"", "1\n", flags=ksh)
+    for dialect, flags, file_status in (("ksh93", ksh, 1), ("zsh", zsh, 126)):
+        for command in ("x=2", "typeset x=2", "export x=2", "readonly x=2"):
+            script = f"eval 'readonly x=1; {command}\necho no'; echo status=$?"
+            native(dialect + " stops eval on " + command, script, "status=1\n", flags=flags)
+            script = f"printf 'readonly x=1; {command}\\necho no\\n' >f; . ./f; echo status=$?"
+            native(dialect + " stops a sourced file on " + command, script,
+                   f"status={file_status}\n", flags=flags)
+        native(dialect + " stops only the inner eval on assignment errors",
+               "eval 'eval \"x=\\$((1/0));echo no\";echo inner=$?';echo outer=$?",
+               "inner=1\nouter=0\n", flags=flags)
+        for suffix in ("", " >out"):
+            native(dialect + " skips external commands with readonly prefixes" + suffix,
+                   "readonly x=1; x=2 /bin/echo no" + suffix + ";echo status=$?",
+                   "status=1\n", flags=flags)
+        native(dialect + " rejects a readonly prefix on a function",
+               "f() { echo bad; }; readonly x=1; x=2 f; echo no", "", 1, flags)
+    native("ksh93 rejects a readonly prefix on typeset",
+           "readonly x=1; x=2 typeset z; echo no", "", 1, ksh)
+    native("ksh93 skips ordinary builtins with readonly prefixes",
+           "readonly x=1; x=2 echo no; echo status=$?", "status=1\n", flags=ksh)
+    native("zsh rejects a readonly prefix on a builtin",
+           "readonly x=1; x=2 echo no; echo no", "", 1, zsh)
+    native("Zsh command uses an external program even for echo",
+           "readonly x=1; x=2 command echo no; echo status=$?", "status=1\n", flags=zsh)
+    native("Zsh command lookup runs in the current shell",
+           "readonly x=1; x=2 command -pv echo; echo no", "", 1, zsh)
+    native("Zsh command without a program returns success",
+           "readonly x=1; x=2 command --; echo status=$?", "status=0\n", flags=zsh)
+    native("Zsh builtin with an unknown name fails without exiting",
+           "readonly x=1; x=2 builtin unknown_program; echo status=$?", "status=1\n", flags=zsh)
+    native("ksh93 stops eval on out of range writes",
+           "eval 'a[9]=x; a[-11]=bad; echo no'; echo status=$?", "status=1\n", flags=ksh)
+    native("ksh93 stops eval before the next line on expansion errors",
+           "eval 'q=${none?failed}\necho no'; echo status=$?", "status=1\n", flags=ksh)
+    native("ksh93 treats dollar brackets as ordinary text",
+           'x=2; echo "$[1+2]" "$[$x + 3]"; echo $[1+2]', "$[1+2] $[2 + 3]\n$[1+2]\n", flags=ksh)
     native("ksh93 checks case operators before execution", 'false && echo "${x^^}"; echo after', "", 3, ksh)
     native("zsh checks case operators at expansion", 'false && echo "${x^^}"; echo after', "after\n", flags=zsh)
     native("zsh arithmetic command returns to the caller", '((1/0)) || echo yes', "yes\n", flags=zsh)

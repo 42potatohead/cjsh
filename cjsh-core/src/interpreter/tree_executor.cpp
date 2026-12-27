@@ -1934,7 +1934,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         const size_t first_word = prepared.collect_env_assignments(assignments);
                         readonly_name = !cjsh_env::remove_readonly_assignments(
                             assignments, first_word < prepared.args.size());
-                        return readonly_name ? cjsh_env::readonly_assignment_exit() : 0;
+                        return readonly_name
+                                   ? cjsh_env::readonly_assignment_exit(prepared.args, first_word)
+                                   : 0;
                     },
                     kept_descriptors.fds, invoked);
                 if (!invoked || readonly_name) {
@@ -2198,20 +2200,20 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     tracks_bash_command_ =
         tracks_bash_command_ ||
         (config::uses_bash_variables() && source.find("BASH_COMMAND") != std::string::npos);
-    struct SourcedFileScope {
-        size_t& depth;
-        bool active;
-        explicit SourcedFileScope(size_t& value, bool enabled) : depth(value), active(enabled) {
-            if (active) {
-                ++depth;
+    struct InputScope {
+        ShellScriptInterpreter& self;
+        bool file;
+        int previous_depth;
+        ~InputScope() {
+            self.active_input_depth_ = previous_depth;
+            if (file) {
+                --self.sourced_file_depth;
             }
         }
-        ~SourcedFileScope() {
-            if (active) {
-                --depth;
-            }
-        }
-    } sourced_scope(sourced_file_depth, sourced_file);
+    } input_scope{*this, sourced_file, std::exchange(active_input_depth_, block_depth() + 1)};
+    if (sourced_file) {
+        ++sourced_file_depth;
+    }
     syntax::GrammarRules rules = syntax::current_grammar_rules();
     size_t base = 0;  // the offset in source of the text that the parser reads
     std::optional<syntax::Parser> tree;
@@ -4898,7 +4900,7 @@ std::optional<ShellScriptInterpreter::IndirectParameter> ShellScriptInterpreter:
         return std::nullopt;
     }
     if (config::is_zsh_mode()) {
-        throw InterpreterError("bad substitution", InterpreterError::Kind::Parameter);
+        throw InterpreterError("bad substitution", InterpreterError::Kind::InputAbort);
     }
     std::string reference(expr.substr(1, op - 1));
     IndirectParameter result{{}, '!' + reference, false};

@@ -334,7 +334,9 @@ int readonly_command(const std::vector<std::string>& args) {
             }
 
             if (!readonly_manager_can_assign(target_name, "readonly")) {
-                return 1;
+                return config::is_ksh_mode() || config::is_zsh_mode()
+                           ? cjsh_env::readonly_assignment_exit()
+                           : 1;
             }
 
             std::string value = operand.value;

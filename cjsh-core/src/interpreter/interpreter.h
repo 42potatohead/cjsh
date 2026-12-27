@@ -237,6 +237,7 @@ class ShellScriptInterpreter {
                            bool force_global, bool associative_declaration);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
+    int stop_failed_expansion();
     // True after an error stopped the commands of the line.
     bool line_stopped() const {
         return list_abort_ || parameter_expansion_failed();
@@ -503,6 +504,7 @@ class ShellScriptInterpreter {
     // The depth of the last block that errexit or a syntax error ended. The tree
     // path stops the rest of its input only after a block that it called itself.
     int input_stop_depth = 0;
+    int active_input_depth_ = 0;
     int arithmetic_recursion_depth_ = 0;
     std::vector<std::string> ksh_match_;
     std::optional<int> pending_assignment_exit_status;

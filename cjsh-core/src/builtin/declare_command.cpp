@@ -920,9 +920,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             (operand.has_assignment || (local_scope && !config::is_dash_mode()) || associative ||
              indexed || opts.readonly_action == AttributeAction::Clear ||
              opts.nameref_action == AttributeAction::Set)) {
-            if (config::is_zsh_mode()) {
+            if (config::is_zsh_mode() || config::is_ksh_mode()) {
                 throw InterpreterError(base_name + ": readonly variable",
-                                       InterpreterError::Kind::Parameter);
+                                       InterpreterError::Kind::InputAbort);
             }
             fail(base_name + ": readonly variable");
             if (config::is_dash_mode()) {

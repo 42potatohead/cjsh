@@ -514,6 +514,12 @@ def main():
                 check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     dash = ("--dialect", "dash")
+    native("dash leaves unset underscore unset", 'echo "${_-unset}"', "unset\n", flags=dash)
+    native("dash preserves inherited underscore", 'env _=inherited "$0" --no-config --dialect dash -c \'echo "[$_]"\'',
+           "[inherited]\n", flags=dash)
+    native("dash does not synthesize HOSTNAME",
+           'env -u HOSTNAME "$0" --no-config --dialect dash -c \'echo "${HOSTNAME-unset}"\'',
+           "unset\n", flags=dash)
     native("dash treats [[ as a command", "[[ 1 == 1 ]]; echo \"$?\"", "127\n", flags=dash)
     native("dash syntax check treats [[ as a command", "[[ 1 == 1 ]]", "", flags=(*dash, "-n"))
     native("dash rejects extglob command syntax", "[[ x == @(x|y) ]]; echo after", "", 2, dash)

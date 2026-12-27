@@ -305,6 +305,9 @@ std::uint64_t g_special_var_epoch = 1;
 }  // namespace detail
 
 void set_underscore_variable(std::string_view value) {
+    if (config::is_dash_mode()) {
+        return;
+    }
     static std::uint64_t cached_epoch = 0;
     static std::string* cached_slot = nullptr;
     const std::uint64_t epoch = detail::g_special_var_epoch;
@@ -394,7 +397,9 @@ void setup_environment_variables(const char* argv0) {
     }
 
     (void)cjsh_env::set_process_env("SHELL", shell_value.c_str(), 1);
-    (void)cjsh_env::set_process_env("_", shell_value.c_str(), 1);
+    if (!config::is_dash_mode()) {
+        (void)cjsh_env::set_process_env("_", shell_value.c_str(), 1);
+    }
 
     const std::string parent_pid = std::to_string(getppid());
     if (getenv("PPID") != nullptr) {
@@ -1064,7 +1069,8 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
 
     // a truncated name need not end in a zero byte, so keep one in reserve.
     char hostname[256] = {0};
-    if (getenv("HOSTNAME") == nullptr && gethostname(hostname, sizeof(hostname) - 1) == 0) {
+    if (!config::is_dash_mode() && getenv("HOSTNAME") == nullptr &&
+        gethostname(hostname, sizeof(hostname) - 1) == 0) {
         cjsh_env::env_vars().insert_or_assign("HOSTNAME", hostname);
     }
 

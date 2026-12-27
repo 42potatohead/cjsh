@@ -1142,15 +1142,17 @@ bool VariableManager::assign_array_literal(const std::string& name,
             (void)local_variable_stack[frame].erase(name);
             auto& associative = local_associative_array_stack[frame][name];
             associative.clear();
-            if (compound && append) {
-                associative["0"] = "(\n)";
-            }
         } else if (global_array_variables.erase(name) != 0) {
             global_associative_array_variables[name].clear();
         } else if (!declare_array_attribute(name, true, false, force_global)) {
             return false;
         }
         if (compound) {
+            if (append) {
+                auto& arrays = local_scope ? local_associative_array_stack[frame]
+                                           : global_associative_array_variables;
+                arrays.at(name).set_empty_compound("0");
+            }
             set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
         }
     }
@@ -1513,11 +1515,16 @@ bool VariableManager::is_indexed_array(const std::string& name) const {
 }
 
 bool VariableManager::is_associative_array(const std::string& name) const {
+    return get_associative_array(name) != nullptr;
+}
+
+const AssociativeArray* VariableManager::get_associative_array(const std::string& name) const {
     const std::string resolved = resolve_nameref_reference(name);
     const size_t frame = find_local_frame(resolved);
     const auto& arrays = frame < local_variable_stack.size() ? local_associative_array_stack[frame]
                                                              : global_associative_array_variables;
-    return arrays.count(resolved) != 0;
+    const auto it = arrays.find(resolved);
+    return it == arrays.end() ? nullptr : &it->second;
 }
 
 std::string VariableManager::quote_associative_subscript(std::string reference) const {

@@ -477,10 +477,10 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
 }
 
 std::string format_typeset_array(const std::vector<std::pair<std::string, std::string>>& entries,
-                                 bool associative) {
+                                 const AssociativeArray* associative) {
     const bool zsh = config::is_zsh_mode();
     std::string result = zsh ? "( " : "(";
-    bool keys = associative;
+    bool keys = associative != nullptr;
     for (size_t i = 0; !zsh && !keys && i < entries.size(); ++i) {
         keys = entries[i].first != std::to_string(i);
     }
@@ -492,7 +492,7 @@ std::string format_typeset_array(const std::vector<std::pair<std::string, std::s
         if (keys) {
             result += '[' + quote(entries[i].first) + "]=";
         }
-        if (!zsh && associative && entries[i].first == "0" && entries[i].second == "(\n)") {
+        if (!zsh && associative && associative->is_compound(entries[i].first)) {
             result += "()";
         } else {
             result += quote(entries[i].second);
@@ -515,7 +515,9 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     const std::uint16_t var_attrs = variables.get_variable_attributes(name);
     const bool is_compound =
         config::is_ksh_mode() && !is_nameref && (var_attrs & VariableManager::AttrCompound) != 0;
-    const bool is_associative = !is_nameref && !is_compound && variables.is_associative_array(name);
+    const auto* associative =
+        is_nameref || is_compound ? nullptr : variables.get_associative_array(name);
+    const bool is_associative = associative != nullptr;
     const bool is_indexed = !is_nameref && !is_compound && variables.is_indexed_array(name);
     const bool ksh = config::is_ksh_mode();
     const bool exported = variables.is_exported(name);
@@ -606,7 +608,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         std::cout << ' ' << name;
         if (ksh || zsh) {
             if (zsh || is_associative || !entries.empty()) {
-                std::cout << '=' << format_typeset_array(entries, is_associative);
+                std::cout << '=' << format_typeset_array(entries, associative);
             }
         } else if (!entries.empty() || (var_attrs & VariableManager::AttrUnassigned) == 0) {
             std::cout << '=' << cjsh_env::format_array_assignment(entries, is_associative);
@@ -937,6 +939,20 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
+        if (opts.nameref_action == AttributeAction::Clear &&
+            !variable_manager.clear_nameref_attribute(base_name, force_global_scope)) {
+            fail("invalid assignment target: " + operand.name);
+            continue;
+        }
+        // Zsh discards the old attributes when a declaration changes the array type.
+        if (opts.nameref_action != AttributeAction::Set && (associative || indexed) &&
+            !variable_manager.declare_array_attribute(base_name, associative, local_scope,
+                                                      force_global_scope)) {
+            fail(base_name + ": cannot convert " +
+                 (associative ? "indexed to associative" : "associative to indexed") + " array");
+            continue;
+        }
+
         for (const auto [action, attribute] :
              {std::pair{opts.integer_action, VariableManager::AttrInteger},
               std::pair{opts.float_action, VariableManager::AttrFloat},
@@ -979,22 +995,6 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             assignment_ok =
                 variable_manager.set_nameref(base_name, nameref_target, force_global_scope);
         } else {
-            if (opts.nameref_action == AttributeAction::Clear) {
-                assignment_ok =
-                    variable_manager.clear_nameref_attribute(base_name, force_global_scope);
-            }
-            if (assignment_ok && (associative || indexed) &&
-                !variable_manager.declare_array_attribute(base_name, associative, local_scope,
-                                                          force_global_scope)) {
-                fail(base_name + ": cannot convert " +
-                     (associative ? "indexed to associative" : "associative to indexed") +
-                     " array");
-                continue;
-            }
-            if (!assignment_ok) {
-                fail("invalid assignment target: " + operand.name);
-                continue;
-            }
             if (!operand.has_assignment) {
                 const bool ksh_transform = config::is_ksh_mode() && (sets_numeric || sets_case);
                 if (opts.compound_action == AttributeAction::Set) {

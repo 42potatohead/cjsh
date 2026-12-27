@@ -219,6 +219,10 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ("typeset -A a; a[0]=$'(\\n)'; typeset -p a; a[0]=hi; typeset -p a",
+         "typeset -A a=([0]=$'(\\n)')\ntypeset -A a=([0]=hi)\n"),
+        ("a=(); a+=([foo]=one); typeset -p a; a[0]=$'(\\n)'; typeset -p a",
+         "typeset -A a=([0]=() [foo]=one)\ntypeset -A a=([0]=$'(\\n)' [foo]=one)\n"),
         ('echo $((missing+1)); a=3; s=a+1; echo $((s+3)); echo $((0 ? 1 : b=2)); echo $b', '1\n7\n2\n2\n'),
         ('x=$(printf \'a\\0b\\n\'); y=$(printf \'a\\n\\0b\\n\'); printf \'<%s|%s>\' "$x" "$y"', '<a|a\n>'),
         ('printf \'a\\0b\\nc\\n\' | { read -n 3 x; echo "$?:<$x>"; read y; echo "$?:<$y>"; }', '0:<a>\n0:<>\n'),
@@ -430,6 +434,9 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('typeset -aU paths; paths=(one two one); typeset -p paths; paths+=(two three); typeset -p paths',
+         'typeset -aU paths=( one two )\ntypeset -aU paths=( one two three )\n'),
+        ('f() { typeset -aU names; names=(a a b); typeset -p names; }; f', 'typeset -aU names=( a b )\n'),
         ('IFS=+; a=(4 5 6); echo $((a)); IFS=; echo $((a))', '15\n456\n'),
         ('set -u; ((x++)) 2>/dev/null; echo $?:${x-N}; ((--y)) 2>/dev/null; echo $?:${y-N}', '2:1\n2:-1\n'),
         ('set -u; ((r=++o)) 2>/dev/null; echo $?:${r-N}:${o-N}; ((v+=4)) 2>/dev/null; echo $?:${v-N}',
@@ -796,6 +803,12 @@ def main():
     native("ksh trap needs a signal", "trap 'echo done' EXIT; trap EXIT; echo bad", "done\n", 1,
            flags=("--dialect=ksh93",))
     native("ksh trap rejects -l", "trap -l; echo bad", "", 2, flags=("--dialect=ksh93",))
+    native("Zsh and ksh93 keep separate variable attributes across dialect changes",
+           'cjshopt dialect zsh; typeset -aU paths; paths=(one two one); '
+           'cjshopt dialect ksh93; empty=(); typeset -p empty; '
+           'cjshopt dialect zsh; paths+=(two three); typeset -p paths; '
+           'cjshopt dialect ksh93; typeset -p empty',
+           'typeset -C empty=()\ntypeset -aU paths=( one two three )\ntypeset -C empty=()\n')
     native("pipeline status follows the active dialect",
            'cjshopt dialect posix; false | true; echo "$PIPESTATUS"; '
            'cjshopt dialect ksh93; echo "${PIPESTATUS-unset}"; PIPESTATUS=mine; '

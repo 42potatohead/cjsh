@@ -1122,6 +1122,11 @@ def main():
             check("Ksh reference " + label, result[:2], expected)
     native("Ksh accepts maximum indexed array subscript", "a[4194303]=x; echo ${a[4194303]}",
            "x\n", flags=ksh)
+    native("Ksh regex keeps quoted ERE metacharacters active",
+           '[[ + =~ "+" ]]; echo plus=$?; [[ z =~ "." ]]; echo dot=$?',
+           "plus=1\ndot=0\n", flags=ksh)
+    native("Ksh malformed regex returns false", '[[ a =~ "*" ]]; echo status=$?',
+           "status=1\n", flags=ksh)
     native("Ksh rejects indexed array subscript above maximum", "a[4194304]=x", "", 1, ksh)
     result = run(cjsh, ["--no-config", *ksh], "a=(one); a[-2]=bad; echo after")
     check("Ksh negative array index reports range failure",

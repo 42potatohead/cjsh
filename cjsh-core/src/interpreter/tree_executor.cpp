@@ -2501,7 +2501,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             std::string expanded;
             (void)expand_value_part(part, source, false, expanded);
             for (const char ch : expanded) {
-                if (quoted && !config::is_zsh_mode() &&
+                if (quoted && !config::is_zsh_mode() && !config::is_ksh_mode() &&
                     std::string_view("\\.^$|()[]{}*+?").find(ch) != std::string_view::npos) {
                     expression += '\\';
                 }

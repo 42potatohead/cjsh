@@ -2173,6 +2173,10 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         return resolved_storage;
     }();
+    if (include_value && config::is_ksh_mode() && is_nameref(key) &&
+        get_nameref_target(key).empty()) {
+        throw InterpreterError(key + ": no reference name", InterpreterError::Kind::ListAbort);
+    }
     const bool join = indexed && is_array_join_index(parsed_index);
 
     auto value_result = [include_value](const std::string* value) -> VariableLookup {

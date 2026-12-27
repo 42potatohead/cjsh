@@ -414,10 +414,31 @@ def main():
            'echo "$a2, ${a2-(unset)}, ${a2:-(empty)};"; '
            'echo "$a3, ${a3-(unset)}, ${a3:-(empty)};"',
            ', , (empty);\n ,  ,  ;\nfoo bar, foo bar, foo bar;\n', flags=zsh)
+    native("Zsh sparse scalar array joins preserve holes",
+           'a=(one); a[3]=three; print -r -- "<$a>:<${a-default}>"',
+           '<one  three>:<one  three>\n', flags=zsh)
     native("Zsh bare arrays join with IFS in parameter defaults",
            'a=(one two); IFS=:; printf "default=<%s>\\n" "${a-default}"; '
            'printf "scalar=<%s>\\n" $a',
            'default=<one:two>\nscalar=<one>\nscalar=<two>\n', flags=zsh)
+    native("Zsh KSH_ARRAYS uses the first scalar element",
+           'setopt KSH_ARRAYS; a=(one); a[3]=three; '
+           'print -r -- "<$a>:<${a[*]}>"',
+           '<one>:<one   three>\n', flags=zsh)
+    native("Zsh indexed element fallback operators",
+           'a=(x ""); print -r -- "<${a[1]-fallback}>:<${a[1]#x}>:'
+           '<${a[2]-fallback}>:<${a[2]:-fallback}>"; a=(); '
+           'print -r -- "<${a[1]-fallback}>"',
+           '<x>:<>:<>:<fallback>\n<fallback>\n', flags=zsh)
+    native("Zsh associative element fallback operators",
+           'typeset -A a; a[key]=value; a[empty]=""; '
+           'print -r -- "<${a[key]-fallback}>:<${a[missing]-fallback}>:'
+           '<${a[empty]-fallback}>:<${a[empty]:-fallback}>"',
+           '<value>:<fallback>:<>:<fallback>\n', flags=zsh)
+    for dialect, flags in (("bash", bash), ("ksh93", ksh)):
+        native(dialect + " sparse array joins skip holes",
+               'a=(one); a[4]=four; printf "<%s>\\n" "${a[*]}"',
+               '<one four>\n', flags=flags)
     native("Zsh quotes do not literalize regex patterns",
            '[[ "a b" =~ "^(a b)$" ]] && echo yes; pat="^(a b)$"; '
            '[[ "a b" =~ "$pat" ]] && echo yes', "yes\nyes\n", flags=zsh)

@@ -2054,6 +2054,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     if (lookup_depth_ > 64) {
         return {};
     }
+    const bool zsh_scalar_arrays =
+        config::is_zsh_mode() && (!shell || !shell->get_shell_option(ShellOption::KshArrays));
     // LINENO is the line of the command that runs now, as POSIX requires.
     if (is_line_number(name)) {
         return {include_value ? std::to_string(ActiveLineScope::current_line()) : std::string{},
@@ -2075,6 +2077,15 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             const auto& associative = local_associative_array_stack[frame];
             if (!associative.empty()) {
                 if (const auto binding = associative.find(name); binding != associative.end()) {
+                    if (zsh_scalar_arrays) {
+                        return {include_value ? join_associative_values(binding->second)
+                                              : std::string{},
+                                true};
+                    }
+                    if (config::is_zsh_mode() && !binding->second.empty()) {
+                        const auto entries = binding->second.entries();
+                        return {include_value ? entries.front().second : std::string{}, true};
+                    }
                     const std::string* val = binding->second.find("0");
                     return {include_value && val != nullptr ? *val : std::string{}, val != nullptr};
                 }
@@ -2082,6 +2093,11 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             const auto& arrays = local_array_stack[frame];
             if (!arrays.empty()) {
                 if (const auto binding = arrays.find(name); binding != arrays.end()) {
+                    if (zsh_scalar_arrays) {
+                        return {include_value ? join_array_values(binding->second)
+                                              : std::string{},
+                                true};
+                    }
                     const auto it = binding->second.find(0);
                     const std::string* val = it == binding->second.end() ? nullptr : &it->second;
                     return {include_value && val != nullptr ? *val : std::string{}, val != nullptr};
@@ -2096,6 +2112,9 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         if (!global_array_variables.empty()) {
             if (const auto* array = get_global_array(name)) {
+                if (zsh_scalar_arrays) {
+                    return {include_value ? join_array_values(*array) : std::string{}, true};
+                }
                 const auto it = array->find(0);
                 const bool found = it != array->end();
                 if (include_value || found) {
@@ -2105,6 +2124,13 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         if (!global_associative_array_variables.empty()) {
             if (const auto* array = get_global_associative_array(name)) {
+                if (zsh_scalar_arrays) {
+                    return {include_value ? join_associative_values(*array) : std::string{}, true};
+                }
+                if (config::is_zsh_mode() && !array->empty()) {
+                    const auto entries = array->entries();
+                    return {include_value ? entries.front().second : std::string{}, true};
+                }
                 const std::string* value = array->find("0");
                 const bool found = value != nullptr;
                 if (include_value || found) {
@@ -2145,7 +2171,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         return {include_value && value != nullptr ? *value : std::string{}, value != nullptr};
     };
     auto indexed_value = [&](const IndexedArray& array) -> VariableLookup {
-        if (!indexed && config::is_zsh_mode()) {
+        if (!indexed && zsh_scalar_arrays) {
             return {include_value ? join_array_values(array) : std::string{}, true};
         }
         if (join) {
@@ -2166,6 +2192,16 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         return value_result(it == array.end() ? nullptr : &it->second);
     };
     auto associative_value = [&](const AssociativeArray& array) -> VariableLookup {
+        if (!indexed && config::is_zsh_mode()) {
+            if (zsh_scalar_arrays) {
+                return {include_value ? join_associative_values(array) : std::string{}, true};
+            }
+            if (array.empty()) {
+                return {};
+            }
+            const auto entries = array.entries();
+            return {include_value ? entries.front().second : std::string{}, true};
+        }
         if (join) {
             return {include_value ? join_associative_values(array) : std::string{}, !array.empty()};
         }
@@ -2560,15 +2596,22 @@ std::string VariableManager::join_array_values(const IndexedArray& array) const 
         return "";
     }
 
+    const bool zsh_sparse = config::is_zsh_mode() &&
+                            (!shell || !shell->get_shell_option(ShellOption::KshArrays));
     std::string ifs_storage;
-    const std::string_view separator =
-        config::is_zsh_mode()
-            ? string_utils::first_character(cjsh_env::get_ifs_delimiters_view(ifs_storage))
-            : std::string_view(" ");
+    const std::string_view separator = config::is_zsh_mode()
+                                           ? string_utils::first_character(
+                                                 cjsh_env::get_ifs_delimiters_view(ifs_storage))
+                                           : std::string_view(" ");
     std::string joined;
     long long previous = -1;
     for (const auto& [index, value] : array) {
-        const long long delimiters = previous < 0 ? index : index - previous;
+        if (zsh_sparse &&
+            index >= static_cast<long long>(ExpansionEngine::MAX_EXPANSION_SIZE)) {
+            throw SubscriptError("array expansion exceeds the size limit");
+        }
+        const long long delimiters =
+            zsh_sparse ? (previous < 0 ? index : index - previous) : (previous < 0 ? 0 : 1);
         for (long long i = 0; i < delimiters; ++i) {
             joined.append(separator);
         }
@@ -2596,11 +2639,16 @@ std::string VariableManager::join_array_keys(const IndexedArray& array) const {
 }
 
 std::string VariableManager::join_associative_values(const AssociativeArray& array) const {
+    std::string ifs_storage;
+    const std::string_view separator = config::is_zsh_mode()
+                                           ? string_utils::first_character(
+                                                 cjsh_env::get_ifs_delimiters_view(ifs_storage))
+                                           : std::string_view(" ");
     std::string joined;
     bool first = true;
     for (const auto& [_, value] : array.entries()) {
         if (!first) {
-            joined.push_back(' ');
+            joined.append(separator);
         }
         joined += value;
         first = false;

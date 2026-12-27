@@ -4953,12 +4953,14 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
         }
         return std::nullopt;
     }
-    if (is_array_transform(array.operation)) {
-        transform_array_fields(part, source, quoted, array, parameter, values);
+    if (is_array_transform(operation)) {
+        ArrayFields transformed_array = array;
+        transformed_array.operation = operation;
+        transform_array_fields(part, source, quoted, transformed_array, parameter, values);
         return std::nullopt;
     }
-    const bool check_null = array.operation.front() == ':';
-    const char symbol = array.operation[check_null ? 1 : 0];
+    const bool check_null = operation.front() == ':';
+    const char symbol = operation[check_null ? 1 : 0];
     const auto operand = operand_span(part, source, operation.size() - (check_null ? 2 : 1));
     const bool positional = array.name == "@" || array.name == "*";
     const bool zsh_array = config::is_zsh_mode() &&

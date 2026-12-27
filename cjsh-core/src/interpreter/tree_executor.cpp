@@ -3775,8 +3775,16 @@ std::string zsh_modifiers(std::string value, std::string_view modifiers) {
         if (modifiers.size() < 2 || modifiers.front() != ':') {
             throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
         }
-        const char op = modifiers[1];
+        char op = modifiers[1];
         modifiers.remove_prefix(2);
+        const bool global_substitute = op == 'g';
+        if (global_substitute) {
+            if (modifiers.empty() || modifiers.front() != 's') {
+                throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
+            }
+            op = modifiers.front();
+            modifiers.remove_prefix(1);
+        }
         if (op == 'h' || op == 't') {
             trim_slashes();
         }
@@ -3819,8 +3827,13 @@ std::string zsh_modifiers(std::string value, std::string_view modifiers) {
                 const size_t end = modifiers.find(modifiers.front(), middle + 1);
                 const auto from = modifiers.substr(1, middle - 1);
                 const auto to = modifiers.substr(middle + 1, end - middle - 1);
-                if (const size_t pos = value.find(from); pos != std::string::npos) {
+                size_t pos = value.find(from);
+                if (pos != std::string::npos) {
                     value.replace(pos, from.size(), to);
+                    while (global_substitute && !from.empty() &&
+                           (pos = value.find(from, pos + to.size())) != std::string::npos) {
+                        value.replace(pos, from.size(), to);
+                    }
                 }
                 modifiers.remove_prefix(end == std::string_view::npos ? modifiers.size() : end + 1);
                 break;
@@ -4527,7 +4540,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                         }
                     }
                 }
-            } else if (op0 == '/' && !config::is_posix_mode() &&
+            } else if (op0 == '/' && !config::is_posix_mode() && !config::is_zsh_mode() &&
                        !(shell && shell->get_shell_option(ShellOption::Nocasematch))) {
                 // The general expansion handles the nocasematch option and & in a replacement.
                 const bool global = (op1 == '/');
@@ -6457,7 +6470,10 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
         const bool quoted = part.kind == syntax::WordPartKind::SingleQuoted ||
                             part.kind == syntax::WordPartKind::DoubleQuoted ||
                             part.kind == syntax::WordPartKind::DollarSingleQuoted ||
-                            part.kind == syntax::WordPartKind::Escape;
+                            part.kind == syntax::WordPartKind::Escape ||
+                            (config::is_zsh_mode() && pattern &&
+                             part.kind == syntax::WordPartKind::Parameter &&
+                             !shell->get_shell_option(ShellOption::GlobSubst));
         append(value, quoted);
     };
     for (const auto& part : word.parts) {

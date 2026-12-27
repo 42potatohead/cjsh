@@ -137,6 +137,11 @@ SCRIPT_CASES = {
         ('typeset -F 3 x=1.234567; echo "$x"; typeset -p x; '
          'typeset -F0 whole=3.7; echo "$whole"; typeset -p whole',
          "1.235\ntypeset -F 3 x=1.235\n4\ntypeset -F 0 whole=4\n"),
+        ('typeset -A assoc=([k]=v); key=k; '
+         "test -v assoc[$key]; echo unquoted_test=$?; [[ -v assoc[$key] ]]; "
+         "echo unquoted_bracket=$?; test -v 'assoc[$key]'; echo quoted_test=$?; "
+         "[[ -v 'assoc[$key]' ]]; echo quoted_bracket=$?",
+         "unquoted_test=0\nunquoted_bracket=0\nquoted_test=1\nquoted_bracket=1\n"),
         ('typeset -a sparse; sparse[0]=x; sparse[2]=z; typeset -p sparse; '
          'typeset -A map; map[plain]=word; map["two words"]="two words"; typeset -p map',
          "typeset -a sparse=([0]=x [2]=z)\n"
@@ -354,6 +359,14 @@ def main():
            "unset unset 5\n", flags=bash)
     native("Ksh declaration builtins stay gated in Bash",
            'builtin integer x=1; echo "$?:${x-unset}"', "1:unset\n", flags=bash)
+    native("native -v associative lookup", "typeset -A assoc=([k]=v); key=k; "
+           "test -v 'assoc[$key]'; echo test=$?; [[ -v 'assoc[$key]' ]]; echo bracket=$?",
+           "test=0\nbracket=0\n")
+    bash_assoc = ("--dialect", "bash")
+    native("Bash -v associative lookup", "declare -A assoc=([k]=v); key=k; "
+           "test -v 'assoc[$key]'; echo test=$?; [[ -v 'assoc[$key]' ]]; echo bracket=$?",
+           "test=0\nbracket=0\n", flags=bash_assoc)
+
     ksh = ("--dialect", "ksh93")
     result = run(cjsh, ["--no-config", *ksh], "a=(one); a[-2]=bad; echo after")
     check("Ksh negative array index reports range failure",

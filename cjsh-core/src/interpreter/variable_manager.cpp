@@ -2155,7 +2155,9 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             return {include_value ? join_associative_values(array) : std::string{}, !array.empty()};
         }
         const std::string* value =
-            array.find(indexed ? normalize_associative_key(parsed_index) : "0");
+            array.find(indexed ? normalize_associative_key(
+                                parsed_index, include_value || !config::is_ksh_mode())
+                          : "0");
         if (value == nullptr && include_value && indexed && parsed_index == "''") {
             print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
         }
@@ -2947,7 +2949,7 @@ void VariableManager::replace_global_scalar_with_array(const std::string& name) 
     }
 }
 
-std::string VariableManager::normalize_associative_key(std::string_view key) const {
+std::string VariableManager::normalize_associative_key(std::string_view key, bool expand) const {
     // The executor quotes a key after it expands the key.
     if (key.size() >= 2 && key.front() == '\'' && key.back() == '\'') {
         std::string literal;
@@ -2968,7 +2970,8 @@ std::string VariableManager::normalize_associative_key(std::string_view key) con
         }
     }
     auto* interpreter = shell ? shell->get_interpreter() : nullptr;
-    return interpreter == nullptr || key.find_first_of("$`\\\"'~") == std::string_view::npos
+    return !expand || interpreter == nullptr ||
+                   key.find_first_of("$`\\\"'~") == std::string_view::npos
                ? std::string(key)
                : interpreter->expand_subscript(key, false);
 }

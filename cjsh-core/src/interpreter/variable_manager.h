@@ -343,7 +343,7 @@ class VariableManager {
     void assign_associative_elements(const std::string& name, size_t frame, AssociativeArray& array,
                                      const std::vector<ArrayElement>& elements);
     void set_unassigned_attribute(const std::string& name, size_t frame, bool enable);
-    std::string normalize_associative_key(std::string_view key) const;
+    std::string normalize_associative_key(std::string_view key, bool expand = true) const;
     bool has_global_scalar_binding(const std::string& name) const;
     std::string get_global_scalar_value(const std::string& name) const;
     // A new local variable is exported when the variable that it hides is exported.

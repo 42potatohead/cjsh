@@ -2771,6 +2771,15 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             }
         }
         if (command.words.empty() && is_assignment(token.word)) {
+            if (rules_.dialect == config::ShellDialect::Ksh93) {
+                const std::string_view assignment = source_.substr(
+                    token.word.span.begin, token.word.span.end - token.word.span.begin);
+                const size_t equals = assignment.find('=');
+                const size_t empty_subscript = assignment.find("[]");
+                if (empty_subscript != std::string_view::npos && empty_subscript < equals) {
+                    fail("empty subscript", token.word.span.begin + empty_subscript);
+                }
+            }
             command.assignments.push_back(next().word);
             command.span.end = command.assignments.back().span.end;
             if (rules_.dialect == config::ShellDialect::Ksh93 && peek_operator("(")) {

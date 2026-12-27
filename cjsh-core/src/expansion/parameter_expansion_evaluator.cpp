@@ -791,7 +791,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     size_t braces = 0;
     const bool zsh = config::is_zsh_mode();
     const bool ksh = config::is_ksh_mode();
-    // Bash reads the first slash after // as the pattern. Ksh and Zsh give it an empty pattern.
+    // A slash after // separates an empty pattern from its replacement in ksh93 and Zsh.
     const size_t scan_start = global && replacement_expr[0] == '/' && !ksh && !zsh ? 1 : 0;
     for (size_t i = scan_start; i < replacement_expr.size(); ++i) {
         const char ch = replacement_expr[i];

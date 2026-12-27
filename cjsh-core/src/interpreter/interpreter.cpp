@@ -877,11 +877,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         // ArithmeticEvaluator only forwards identifiers or ident[subscript].
         const auto& variables = self->variable_manager;
         const bool bare = !name_view.empty() && name_view.back() != ']';
-        const bool join_array =
-            bare && config::is_zsh_mode() && shell &&
-            !shell->get_shell_option(ShellOption::KshArrays) &&
-            (variables.is_indexed_array(name) || variables.is_associative_array(name));
-        if (bare && !join_array) {
+        if (bare) {
             const auto lookup = self->variable_manager.find_plain_scalar_ptr(name);
             if (lookup.resolved) {
                 if (lookup.value == nullptr) {
@@ -937,22 +933,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         }
         std::string value_storage;
         if (!known_set) {
-            if (join_array) {
-                // Zsh evaluates the joined array as one expression.
-                std::string storage;
-                const auto separator =
-                    string_utils::first_character(cjsh_env::get_ifs_delimiters_view(storage));
-                bool first = true;
-                for (const auto& entry : variables.get_array_entries(name)) {
-                    if (!first) {
-                        value_storage += separator;
-                    }
-                    value_storage += entry.second;
-                    first = false;
-                }
-            } else {
-                value_storage = variables.get_variable_value(name);
-            }
+            value_storage = variables.get_variable_value(name);
             var_value = value_storage;
             if (var_value.empty()) {
                 // Bash accepts a missing element of an array that has a value.

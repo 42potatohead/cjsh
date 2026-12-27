@@ -229,14 +229,12 @@ class ShellScriptInterpreter {
         return loop_depth;
     }
     // Skip the rest of the line that runs now, as Bash does after some usage errors.
-    // Expand the text ( ... ) that a declaration utility got as the value of an array.
-    std::vector<VariableManager::ArrayElement> expand_array_text(
-        const std::string& text, const std::string& name, bool append = false,
-        bool force_global = false, bool associative_declaration = false,
-        bool* assignment_applied = nullptr, int* assignment_status = nullptr);
     void drop_line() {
         list_abort_ = true;
     }
+    // Assign the array literal that a declaration utility received as text.
+    bool assign_array_text(const std::string& text, const std::string& name, bool append,
+                           bool force_global, bool associative_declaration);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
     // True after an error stopped the commands of the line.
@@ -301,8 +299,8 @@ class ShellScriptInterpreter {
     int execute_function_call(function_evaluator::FunctionMap::const_iterator function,
                               std::vector<std::string> parameters);
     int assign_array_values(const std::string& name,
-                            const std::vector<VariableManager::ArrayElement>& elements,
-                            bool append, bool force_global = false);
+                            const std::vector<VariableManager::ArrayElement>& elements, bool append,
+                            bool force_global = false);
     int handle_env_assignment(const std::vector<std::string>& expanded_args,
                               int default_status = 0);
     int dispatch_arguments(Command command);
@@ -464,22 +462,12 @@ class ShellScriptInterpreter {
                              std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
     struct ArrayExpansionResult {
         std::vector<VariableManager::ArrayElement> elements;
-        bool assignment_applied = false;
-        int status = 0;
+        std::optional<int> assignment_status;
     };
     ArrayExpansionResult expand_array_assignment(const syntax::WordPart& array,
-                                                 std::string_view source,
-                                                 const std::string& name, bool append,
-                                                 bool force_global = false,
+                                                 std::string_view source, const std::string& name,
+                                                 bool append, bool force_global = false,
                                                  bool associative_declaration = false);
-    std::vector<VariableManager::ArrayElement> expand_array_elements(const syntax::WordPart& array,
-                                                                     std::string_view source,
-                                                                     const std::string& name,
-                                                                     bool append = false,
-                                                                     std::optional<bool> associative_pairs =
-                                                                         std::nullopt,
-                                                                     bool treat_associative_as_indexed =
-                                                                         false);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
                                 std::string_view source,
                                 const std::vector<VariableManager::ArrayElement>& elements,

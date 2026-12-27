@@ -6581,10 +6581,13 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             if (command.assignments.size() == 1 && !xtrace_enabled && default_status == 0) {
                 pending_assignment_exit_status.reset();
                 auto expansion = expand_array_assignment(parts.back(), source, name, append);
-                const int status = expansion.assignment_applied
-                                      ? expansion.status
-                                      : assign_array_values(name, expansion.elements, append);
-                return set_last_status(status);
+                if (expansion.assignment_status) {
+                    const auto status = std::exchange(pending_assignment_exit_status, std::nullopt);
+                    return set_last_status(*expansion.assignment_status != 0
+                                               ? *expansion.assignment_status
+                                               : status.value_or(0));
+                }
+                return set_last_status(assign_array_values(name, expansion.elements, append));
             }
             continue;
         }
@@ -6893,15 +6896,15 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         }
         if (word.parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
             auto expansion = expand_array_assignment(word.parts.back(), source, name, append);
-            if (!expansion.assignment_applied && pending_assignment_exit_status) {
+            if (pending_assignment_exit_status) {
                 substitution_status = std::exchange(pending_assignment_exit_status, std::nullopt);
             }
             trace_array_assignment(normalized_target + (append ? "+=" : "="), word.parts.back(),
                                    source, expansion.elements);
-            const int status = expansion.assignment_applied
-                                   ? expansion.status
-                                   : assign_array_values(normalized_target, expansion.elements,
-                                                         append);
+            const int status =
+                expansion.assignment_status
+                    ? *expansion.assignment_status
+                    : assign_array_values(normalized_target, expansion.elements, append);
             if (status != 0) {
                 return set_last_status(status);
             }
@@ -7591,27 +7594,40 @@ bool part_runs_command(const syntax::WordPart& part, std::string_view source) {
 
 }  // namespace
 
-std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_elements(
+ShellScriptInterpreter::ArrayExpansionResult ShellScriptInterpreter::expand_array_assignment(
     const syntax::WordPart& array, std::string_view source, const std::string& name, bool append,
-    std::optional<bool> associative_pairs, bool treat_associative_as_indexed) {
+    bool force_global, bool associative_declaration) {
     const auto& words = std::get<syntax::WordPart::Elements>(array.payload);
-    const bool associative = variable_manager.is_associative_array(name) &&
-                             !treat_associative_as_indexed;
-    const bool appends_to_nonempty_indexed = append && variable_manager.is_indexed_array(name) &&
-                                             !variable_manager.get_array_entries(name).empty();
-    const bool ksh_indexed_literal =
-        config::is_ksh_mode() && !associative &&
-        (appends_to_nonempty_indexed ||
-         (!words.empty() && !array_element_key(words.front(), source)));
-    // The elements of an associative array are keys and values unless the first has a subscript.
-    const bool pairs = associative_pairs.value_or(
-        associative && !words.empty() && !array_element_key(words.front(), source));
-    std::vector<VariableManager::ArrayElement> out;
+    const bool ksh = config::is_ksh_mode();
+    const bool keyed = !words.empty() && array_element_key(words.front(), source);
+    const bool associative = variable_manager.is_associative_array(name);
+    const bool convert = ksh && associative && !keyed && !words.empty();
+    if (convert && (append || associative_declaration)) {
+        throw InterpreterError("cannot append indexed array to associative array " + name,
+                               InterpreterError::Kind::ListAbort);
+    }
+    const bool indexed_append = ksh && append && variable_manager.is_indexed_array(name) &&
+                                variable_manager.get_array_length(name + "[@]").value_or(0) != 0;
+    const bool sequential = ksh && keyed && !indexed_append;
+    ArrayExpansionResult result;
+    if (sequential) {
+        // ksh93 exposes each key to subsequent expansions, even if a later one fails.
+        if (!readonly_manager_can_assign(name, "assignment")) {
+            return {{}, cjsh_env::readonly_assignment_exit()};
+        }
+        if (!append && !variable_manager.clear_for_array_assignment(name, force_global)) {
+            return {{}, 1};
+        }
+        result.assignment_status = 0;
+    }
+    const bool pairs = associative && !keyed;
+    const bool plain_words = ksh && (!keyed || indexed_append);
+    auto& out = result.elements;
     out.reserve(words.size());
     std::vector<std::string> fields;
     for (const auto& word : words) {
-        const auto key = pairs ? std::nullopt : array_element_key(word, source);
-        if ((!key || ksh_indexed_literal) && !associative) {
+        const auto key = pairs || plain_words ? std::nullopt : array_element_key(word, source);
+        if (!key && (!associative || convert)) {
             fields.clear();
             expand_word_fields(word, source, fields);
             for (auto& field : fields) {
@@ -7634,81 +7650,27 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
         if (value_begin < word.span.end) {
             (void)expand_word_value(word, source, value_begin, element.value);
         }
-        out.push_back(std::move(element));
-    }
-    check_expansion_signals();
-    return out;
-}
-
-ShellScriptInterpreter::ArrayExpansionResult ShellScriptInterpreter::expand_array_assignment(
-    const syntax::WordPart& array, std::string_view source, const std::string& name, bool append,
-    bool force_global, bool associative_declaration) {
-    const auto& words = std::get<syntax::WordPart::Elements>(array.payload);
-    const bool associative = variable_manager.is_associative_array(name);
-    const bool keyed_assignment = !words.empty() && array_element_key(words.front(), source);
-    if (config::is_ksh_mode() && associative && !keyed_assignment && !words.empty()) {
-        if (append || associative_declaration) {
-            throw InterpreterError("cannot append indexed array to associative array " + name,
-                                   InterpreterError::Kind::ListAbort);
-        }
-        ArrayExpansionResult result;
-        result.assignment_applied = true;
-        result.elements = expand_array_elements(array, source, name, false, false, true);
-        if (!variable_manager.set_indexed_array_elements(name, {}, force_global)) {
-            result.status = 1;
-            return result;
-        }
-        result.status = assign_array_values(name, result.elements, false, force_global);
-        return result;
-    }
-    if (!config::is_ksh_mode() || (!associative && !keyed_assignment)) {
-        return {expand_array_elements(array, source, name, append), false, 0};
-    }
-
-    ArrayExpansionResult result;
-    result.assignment_applied = true;
-    std::optional<int> substitution_status = std::exchange(pending_assignment_exit_status, std::nullopt);
-    if (!readonly_manager_can_assign(name, "assignment")) {
-        list_abort_ = list_abort_ || config::is_bash_mode();
-        result.status = cjsh_env::readonly_assignment_exit();
-        return result;
-    }
-    if (!append && !variable_manager.clear_for_array_assignment(name, force_global)) {
-        result.status = 1;
-        return result;
-    }
-
-    size_t index = 0;
-    bool assigned_element = false;
-    while (index < words.size()) {
-        syntax::WordPart group = array;
-        auto& group_words = std::get<syntax::WordPart::Elements>(group.payload);
-        group_words.assign(words.begin() + static_cast<std::ptrdiff_t>(index),
-                           words.begin() + static_cast<std::ptrdiff_t>(index + 1));
-        auto elements = expand_array_elements(group, source, name, append, false);
-        if (pending_assignment_exit_status) {
-            substitution_status = std::exchange(pending_assignment_exit_status, std::nullopt);
-        }
-        result.elements.insert(result.elements.end(), elements.begin(), elements.end());
-        if (!variable_manager.assign_array_literal(name, elements, append || assigned_element,
-                                                   force_global)) {
+        if (sequential && !variable_manager.assign_array_literal(
+                              name, {element}, append || !out.empty(), force_global)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "assignment",
                          "invalid array assignment for '" + name + "'",
                          {}});
-            result.status = 1;
+            result.assignment_status = 1;
             return result;
         }
-        assigned_element = true;
-        ++index;
+        out.push_back(std::move(element));
     }
-    result.status = substitution_status.value_or(0);
+    check_expansion_signals();
+    if (convert && !variable_manager.set_indexed_array_elements(name, {}, force_global)) {
+        result.assignment_status = 1;
+    }
     return result;
 }
 
-std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_text(
-    const std::string& text, const std::string& name, bool append, bool force_global,
-    bool associative_declaration, bool* assignment_applied, int* assignment_status) {
+bool ShellScriptInterpreter::assign_array_text(const std::string& text, const std::string& name,
+                                               bool append, bool force_global,
+                                               bool associative_declaration) {
     const std::string source = "a=" + text;
     std::optional<syntax::List> list;
     try {
@@ -7734,13 +7696,9 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
     }
     auto expansion = expand_array_assignment(*array, source, name, append, force_global,
                                              associative_declaration);
-    if (assignment_applied != nullptr) {
-        *assignment_applied = expansion.assignment_applied;
-    }
-    if (assignment_status != nullptr) {
-        *assignment_status = expansion.status;
-    }
-    return std::move(expansion.elements);
+    return expansion.assignment_status ? *expansion.assignment_status == 0
+                                       : variable_manager.assign_array_literal(
+                                             name, expansion.elements, append, force_global);
 }
 
 bool ShellScriptInterpreter::traces() const {
@@ -7847,16 +7805,14 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                     InterpreterError::Kind::ListAbort);
             }
         }
-        auto expansion = expand_array_assignment(array, source, name, append,
-                                                 makes_local && global, associative);
+        auto expansion = expand_array_assignment(array, source, name, append, makes_local && global,
+                                                 associative);
         trace_array_assignment(text, array, source, expansion.elements, true);
-        if (expansion.assignment_applied) {
-            if (expansion.status != 0) {
-                throw InterpreterError(name + ": array declaration failed",
-                                       InterpreterError::Kind::ListAbort);
-            }
-        } else if (!variable_manager.assign_array_literal(name, expansion.elements, append,
-                                                          makes_local && global)) {
+        const bool ok = expansion.assignment_status
+                            ? *expansion.assignment_status == 0
+                            : variable_manager.assign_array_literal(name, expansion.elements,
+                                                                    append, makes_local && global);
+        if (!ok) {
             throw InterpreterError(name + ": array declaration failed",
                                    InterpreterError::Kind::ListAbort);
         }

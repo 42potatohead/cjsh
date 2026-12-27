@@ -151,6 +151,8 @@ SCRIPT_CASES = {
          'echo "${a[1]}"; typeset -p r',
          "a[1]:two\nchanged\ntypeset -n r='a[1]'\n"),
         ("pat='[^]]'; s='ab^cd^'; echo ${s//$pat/z}", "zzzzzz\n"),
+        ('[[ foo123 =~ ([a-z]+)([0-9]+) ]]; echo "${BASH_REMATCH[0]-unset}:${BASH_REMATCH[1]-unset}"',
+         "unset:unset\n"),
         ('IFS=:; set -- x "y z"; at="$@"; bare=$@; star="$*"; bare_star=$*; '
          'echo "$at|$bare|$star|$bare_star"', "x y z|x y z|x:y z|x:y z\n"),
         ('typeset -E3 sci=1234; echo "$sci"; typeset -p sci',

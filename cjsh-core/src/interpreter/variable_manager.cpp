@@ -1106,7 +1106,8 @@ bool VariableManager::assign_array_literal(const std::string& name,
     const bool local_scope = !force_global && is_local_variable(name);
     const bool keyed_assignment =
         !elements.empty() && elements.front().key.has_value();
-    if (config::is_ksh_mode() && !append && keyed_assignment && !is_associative_array(name)) {
+    if (config::is_ksh_mode() && keyed_assignment && (!append || !is_indexed_array(name)) &&
+        !is_associative_array(name)) {
         if (local_scope) {
             const size_t frame = find_local_frame(name);
             if (frame >= local_array_stack.size()) {

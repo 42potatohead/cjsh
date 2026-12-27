@@ -470,6 +470,16 @@ def main():
            "value=global\nitem=bar\nitems=( one two )\n", flags=zsh)
     native("Zsh typeset rejects array append syntax",
            'typeset s=abc; echo "$s"; typeset s+=(d e f); echo bad', "abc\n", 1, zsh)
+    native("Zsh export rejects the Bash unexport option",
+           'value=old; export value; export -n value=new; echo "status=$? value=$value"; '
+           'printenv value',
+           "status=1 value=old\nold\n", flags=zsh)
+    native("Zsh export reports an invalid unexport option under errexit",
+           'set -o errexit; export -n missing; echo bad', "", 1, zsh)
+    native("Zsh local readonly errors stop the current list",
+           'f() { readonly y; local x=1 y=$((x)); echo bad; }; f; echo bad', "", 1, zsh)
+    native("Zsh unset readonly errors stop the current list",
+           'readonly R=foo; unset R; echo bad', "", 1, zsh)
     native("Zsh unique array flag",
            'a=(x y x "two words" y); print -l -- ${(u)a}',
            "x\ny\ntwo words\n", flags=zsh)

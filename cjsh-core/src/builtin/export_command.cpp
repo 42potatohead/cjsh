@@ -45,6 +45,7 @@
 
 #include "error_out.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
@@ -134,7 +135,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             if (option == 'p') {
                 return true;
             }
-            if (option == 'n' && !config::is_posix_mode()) {
+            if (option == 'n' && !config::is_posix_mode() && !config::is_zsh_mode()) {
                 unexport_mode = true;
                 return true;
             }
@@ -145,7 +146,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             return false;
         });
     if (!options_ok) {
-        return 2;
+        return config::is_zsh_mode() ? 1 : 2;
     }
 
     if (functions) {
@@ -363,6 +364,10 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
+        if (config::is_zsh_mode() && readonly_manager_is(base_name)) {
+            throw InterpreterError(base_name + ": readonly variable",
+                                   InterpreterError::Kind::ListAbort);
+        }
         if (!readonly_manager_can_assign(base_name, "unset")) {
             success = false;
             continue;

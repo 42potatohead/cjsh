@@ -5086,6 +5086,24 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
     const std::string_view operation = array.operation;
     if (operation.front() != ':') {
         const bool positional = name == "@" || name == "*";
+        if (config::is_dash_mode() && positional && parameter == nullptr && !values.empty() &&
+            (operation.front() == '#' || operation.front() == '%')) {
+            // Dash applies prefix removal to the first positional parameter and suffix removal
+            // to the last positional parameter.
+            const bool prefix = operation.front() == '#';
+            const auto selected = prefix ? values.begin() : values.end() - 1;
+            std::vector<std::string> selected_value{std::move(*selected)};
+            if (prefix) {
+                values.erase(selected);
+                (void)expand_tree_parameter(part, source, quoted, {}, &selected_value);
+                values.insert(values.begin(), std::move(selected_value.front()));
+            } else {
+                values.pop_back();
+                (void)expand_tree_parameter(part, source, quoted, {}, &selected_value);
+                values.push_back(std::move(selected_value.front()));
+            }
+            return;
+        }
         if (positional && operation == "@A" && !values.empty()) {
             std::transform(values.begin(), values.end(), values.begin(),
                            cjsh_env::quote_single_value);

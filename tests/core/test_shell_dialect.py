@@ -1202,6 +1202,10 @@ def main():
     native("dash treats subscript assignment as a command", "value[0]=x; echo status:$?",
            "status:127\n", flags=dash)
     native("dash echo maps invalid hex escapes to NUL", r"echo '\x' '\xg'", "\0 \0g\n", flags=dash)
+    native("dash removes positional prefix and suffix from edge values",
+           'set -- 1a 2a 3a; printf "<%s>\\n" ${@%a} ${*%a}; set -- a1 a2 a3; '
+           'printf "<%s>\\n" ${@#a}',
+           "<1a>\n<2a>\n<3>\n<1a>\n<2a>\n<3>\n<1>\n<a2>\n<a3>\n", flags=dash)
     native("dash unset reveals outer locals",
            "value=global; inner() { local value=inner; unset value; echo $value; }; "
            "outer() { local value=outer; inner; echo $value; unset value; echo $value; }; outer",

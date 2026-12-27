@@ -435,6 +435,17 @@ def main():
            'print -r -- "<${a[key]-fallback}>:<${a[missing]-fallback}>:'
            '<${a[empty]-fallback}>:<${a[empty]:-fallback}>"',
            '<value>:<fallback>:<>:<fallback>\n', flags=zsh)
+    native("Zsh replacement patterns quote expanded glob characters by default",
+           'g="*"; v="a*b"; print -r -- "${v//$g/-}"; '
+           'setopt GLOB_SUBST; print -r -- "${v//$g/-}"; '
+           'unsetopt GLOB_SUBST; '
+           "v='[\\\\f]'; x='\\\\f'; print -r -- ${v/\"$x\"/_}; "
+           'print -r -- ${v/$x/_}',
+           'a-b\n-\n[_]\n[_]\n', flags=zsh)
+    native("Zsh global replacement inserts text for an empty pattern",
+           'foo=; bar=; x=-foo-; print -r -- "${x//$foo$bar/bar}"; '
+           'x=abc; print -r -- "${x:s/b/X/}:${x:gs/b/X/}"',
+           'bar-barfbarobarobar-\naXc:aXc\n', flags=zsh)
     for dialect, flags in (("bash", bash), ("ksh93", ksh)):
         native(dialect + " sparse array joins skip holes",
                'a=(one); a[4]=four; printf "<%s>\\n" "${a[*]}"',

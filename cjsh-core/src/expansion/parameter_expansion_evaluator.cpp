@@ -854,6 +854,15 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     }
 
     if (pattern.empty()) {
+        if (config::is_zsh_mode() && global && !replacement.empty()) {
+            std::string result;
+            const auto offsets = string_utils::character_offsets(value);
+            for (size_t i = 0; i + 1 < offsets.size(); ++i) {
+                result += replacement;
+                result.append(value, offsets[i], offsets[i + 1] - offsets[i]);
+            }
+            return result;
+        }
         return value;
     }
 
@@ -874,6 +883,16 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         (void)pattern.erase(0, 1);
     }
     if (pattern.empty()) {
+        if (config::is_zsh_mode() && global && !replacement.empty() && !anchor_prefix &&
+            !anchor_suffix) {
+            std::string result;
+            const auto offsets = string_utils::character_offsets(value);
+            for (size_t i = 0; i + 1 < offsets.size(); ++i) {
+                result += replacement;
+                result.append(value, offsets[i], offsets[i + 1] - offsets[i]);
+            }
+            return result;
+        }
         const std::string rendered = render_patsub_replacement(replacement, "", patsub_enabled);
         if (anchor_prefix) {
             return rendered + value;

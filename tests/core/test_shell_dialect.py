@@ -410,6 +410,10 @@ def main():
                     check("reference " + name, run(reference, prefix, script, source), expected)
                 check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
+    ksh = ("--dialect", "ksh93")
+    native("ksh rejects invalid nameref target", "ref='#'; typeset -n ref", "", 1, ksh)
+    native("ksh rejects circular nameref", "typeset -n a=b; typeset -n b=a", "", 1, ksh)
+
     dash = ("--dialect", "dash")
     for script in ("set -h", "set -o hashall", 'echo "$((1,2))"', 'echo "$((2**3))"',
                    'echo "$((n++))"', 'echo "$((2#101))"'):

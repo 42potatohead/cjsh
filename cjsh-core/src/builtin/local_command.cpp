@@ -33,6 +33,7 @@
 #include "builtin.h"
 #include "builtin_help.h"
 #include "declare_command.h"
+#include "parser_utils.h"
 
 #include "error_out.h"
 #include "interpreter.h"
@@ -71,6 +72,29 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     auto* interpreter = shell->get_interpreter();
+    if (config::is_dash_mode() && command_prefix_invokes_builtin("local")) {
+        for (size_t index = 1; index < args.size(); ++index) {
+            const std::string& argument = args[index];
+            if (argument != "-" && !argument.empty() &&
+                (argument.front() == '-' || argument.front() == '+')) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "local",
+                             argument + ": bad variable name",
+                             {}});
+                return 2;
+            }
+            AssignmentOperand operand;
+            (void)parse_assignment_operand(argument, operand, false);
+            if (!is_valid_identifier(operand.name)) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "local",
+                             operand.name + ": bad variable name",
+                             {}});
+                return cjsh_env::posix_line_error_exit(2);
+            }
+        }
+        return 0;
+    }
     if (interpreter == nullptr || !interpreter->in_function_scope()) {
         print_error({ErrorType::RUNTIME_ERROR, "local", "not available outside of functions", {}});
         return config::is_dash_mode() ? cjsh_env::posix_line_error_exit(2) : 1;

@@ -8289,6 +8289,9 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 }
                 break;
             case syntax::WordPartKind::ExtendedGlob:
+                if (!quoted && config::is_zsh_mode() && text.find('|') != std::string_view::npos) {
+                    fields.mark_glob();
+                }
                 if (quoted || part.parts().empty()) {
                     if (quoted) {
                         fields.quoted(text);

@@ -60,6 +60,31 @@
 
 namespace {
 
+bool ksh_glob_pattern_enabled() {
+    return config::is_zsh_mode() ? config::ksh_glob_enabled : config::extglob_enabled;
+}
+
+bool has_zsh_alternation_group(std::string_view text) {
+    size_t depth = 0;
+    bool escaped = false;
+    for (const char ch : text) {
+        if (escaped) {
+            escaped = false;
+        } else if (ch == '\\') {
+            escaped = true;
+        } else if (ch == '\x1f') {
+            escaped = true;
+        } else if (ch == '(') {
+            ++depth;
+        } else if (ch == ')' && depth > 0) {
+            --depth;
+        } else if (ch == '|' && depth > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Keep complex syntax and locale-dependent matching with libc.
 std::optional<std::vector<std::string>> expand_simple_glob(const std::string& pattern) {
 #if defined(DT_UNKNOWN) && defined(DT_DIR) && defined(DT_LNK)
@@ -158,7 +183,7 @@ std::vector<std::string> split_pattern_list(const std::string& text, char delimi
         if (ch == '[') {
             const size_t close = bracket_end(text, i);
             length = close == std::string::npos ? 1 : close + 1 - i;
-        } else if (ch == '(' && i > 0 && config::extglob_enabled &&
+        } else if (ch == '(' && i > 0 && ksh_glob_pattern_enabled() &&
                    std::string_view("?*+@!").find(text[i - 1]) != std::string_view::npos) {
             ++depth;
         } else if (ch == ')' && depth > 0) {
@@ -232,7 +257,10 @@ bool component_has_wildcards(const std::string& text) {
 }
 
 bool component_has_extglob(const std::string& text) {
-    if (!config::extglob_enabled) {
+    if (config::is_zsh_mode() && has_zsh_alternation_group(text)) {
+        return true;
+    }
+    if (!ksh_glob_pattern_enabled()) {
         return false;
     }
     for (size_t i = 0; i + 1 < text.size(); ++i) {
@@ -788,11 +816,14 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         } else if (c == '*' || c == '?') {
             has_wildcards = true;
         }
-        if (config::extglob_enabled && i + 1 < pattern.length() && pattern[i + 1] == '(' &&
+        if (ksh_glob_pattern_enabled() && i + 1 < pattern.length() && pattern[i + 1] == '(' &&
             (c == '+' || c == '@' || c == '!')) {
             has_wildcards = true;
             break;
         }
+    }
+    if (config::is_zsh_mode() && has_zsh_alternation_group(pattern)) {
+        has_wildcards = true;
     }
 
     std::string unescaped = remove_escape_markers(pattern);

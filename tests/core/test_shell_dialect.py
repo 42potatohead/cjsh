@@ -833,6 +833,14 @@ SCRIPT_CASES = {
          "declare\nlocal\ndirs\npopd\npushd\nenable\nwhich\n"),
         (': > nested/.hid; : > nested/ok; setopt globdots; GLOBIGNORE="*"; '
          'echo nested/*; unset GLOBIGNORE; echo nested/*', "nested/.hid nested/ok\n" * 2),
+        ('[[ left == (left|right) ]] && print yes; [[ other == (left|right) ]] || print no',
+         "yes\nno\n"),
+        ('[[ left == @(left) ]] || print no; setopt EXTENDED_GLOB; '
+         '[[ left == @(left) ]] || print no; setopt KSH_GLOB; '
+         '[[ left == @(left) ]] && print yes; unsetopt KSH_GLOB; '
+         '[[ left == @(left) ]] || print no', "no\nno\nyes\nno\n"),
+        (': > cjsh-zsh-left; : > cjsh-zsh-right; print -l -- (cjsh-zsh-left|cjsh-zsh-right)',
+         "cjsh-zsh-left\ncjsh-zsh-right\n"),
         (': > a; : > b; chmod +x b; print -l -- nested(/) a(.) b(*) [ab](x) missing(N) a(/N)',
          "nested\na\nb\nb\n"),
         (': > "file name"; ln -s "file name" sym; print -l -- "file name"(.) sym(@); '

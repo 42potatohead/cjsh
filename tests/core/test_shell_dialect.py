@@ -272,6 +272,13 @@ SCRIPT_CASES = {
         ('a["1"]=double; a[\'2\']=single; a[3+\'4\']=math; '
          'typeset -p a; echo "${#a[@]}:${a[1]}:${a[2]}:${a[7]}"',
          "typeset -a a=([1]=double [2]=single [7]=math)\n3:double:single:math\n"),
+        ('integer n=1+2; float f=1.2345678912345; nameref ref=n; '
+         'typeset -p n f ref; echo "$n:$f:$ref"; whence -v integer float nameref',
+         "typeset -l -i n=3\ntypeset -l -E f=1.234567891\ntypeset -n ref=n\n"
+         "3:1.234567891:3\ninteger is a shell builtin\nfloat is a shell builtin\n"
+         "nameref is a shell builtin\n"),
+        ('typeset -E3 sci=1234; echo "$sci"; typeset -p sci',
+         "1.23e+03\ntypeset -E 3 sci=1.23e+03\n"),
         ("alias say='print hi'; whence -v if say; whence say", "if is a keyword\nsay is an alias for 'print hi'\n'print hi'\n"),
         ('PATH=/bin; whence -v sh :; whence -vp sh', "sh is a tracked alias for /bin/sh\n: is a special shell builtin\n/bin/sh\n"),
         (r'print "line\cend" next; print stuff', "line stuff\n"),
@@ -568,6 +575,8 @@ def main():
     check("only native startup, once", result[:2], (0, "native-startup\nbash\n"))
     native("Bash identity", 'echo "${BASH-unset} ${BASH_VERSION-unset} ${BASH_VERSINFO[0]-unset}"',
            "unset unset 5\n", flags=bash)
+    native("Ksh declaration builtins stay gated in Bash",
+           'builtin integer x=1; echo "$?:${x-unset}"', "1:unset\n", flags=bash)
     native("Bash defaults", "shopt -p autocd extglob expand_aliases huponexit inherit_errexit",
            "shopt -u autocd\nshopt -u extglob\nshopt -u expand_aliases\nshopt -u huponexit\nshopt -u inherit_errexit\n", 1, bash)
     native("Bash cd and dispatch", "cjshopt smart-cd status; cjshopt script-extension-interpreter status",

@@ -833,9 +833,9 @@ std::string ShellScriptInterpreter::format_decimal(double value, bool fixed, int
     std::ostringstream stream;
     stream.imbue(std::locale::classic());
     if (fixed) {
-        stream << std::fixed << std::setprecision(precision);
+        stream << std::fixed << std::setprecision(precision >= 0 ? precision : 10);
     } else {
-        stream << std::setprecision(zsh ? 17 : 15);
+        stream << std::setprecision(precision >= 0 ? precision : (zsh ? 17 : 15));
     }
     stream << value;
     auto text = stream.str();

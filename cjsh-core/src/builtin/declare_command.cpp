@@ -66,6 +66,7 @@ struct DeclareOptions {
     AttributeAction associative_action = AttributeAction::NoChange;
     AttributeAction nameref_action = AttributeAction::NoChange;
     AttributeAction float_action = AttributeAction::NoChange;
+    AttributeAction exponent_action = AttributeAction::NoChange;
     AttributeAction integer_action = AttributeAction::NoChange;
     AttributeAction lowercase_action = AttributeAction::NoChange;
     AttributeAction uppercase_action = AttributeAction::NoChange;
@@ -83,7 +84,11 @@ bool is_typeset_alias(const std::string& command_name) {
 }
 
 std::string preferred_command_name(const std::string& command_name) {
-    return is_typeset_alias(command_name) || command_name == "local" ? command_name : "declare";
+    return is_typeset_alias(command_name) || command_name == "local" ||
+                   command_name == "integer" || command_name == "float" ||
+                   command_name == "nameref"
+               ? command_name
+               : "declare";
 }
 
 bool print_invalid_option(const std::string& command_name, const std::string& option) {
@@ -121,6 +126,13 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             opts.function_mode = true;
             opts.function_name_only = true;
             return true;
+        case 'E':
+            if (command_name == "typeset" && config::is_ksh_mode()) {
+                opts.exponent_action =
+                    (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
+                return true;
+            }
+            return print_invalid_option(command_name, prefix, option);
         case 'g':
             if (prefix == '+') {
                 return print_invalid_option(command_name, prefix, option);
@@ -207,7 +219,8 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
 
         const char prefix = token[0];
         for (size_t j = 1; j < token.size(); ++j) {
-            if (token[j] == 'F' && command_name == "typeset" && config::is_ksh_mode()) {
+            if ((token[j] == 'F' || token[j] == 'E') && command_name == "typeset" &&
+                config::is_ksh_mode()) {
                 if (j + 1 < token.size()) {
                     int precision = 0;
                     if (!parse_float_precision(std::string_view(token).substr(j + 1), precision)) {
@@ -418,6 +431,10 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
         (var_attrs & VariableManager::AttrFloat) == 0) {
         return false;
     }
+    if (opts.exponent_action == AttributeAction::Set &&
+        (var_attrs & VariableManager::AttrExponent) == 0) {
+        return false;
+    }
     if (opts.integer_action == AttributeAction::Set &&
         (var_attrs & VariableManager::AttrInteger) == 0) {
         return false;
@@ -489,6 +506,9 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     if ((var_attrs & VariableManager::AttrFloat) != 0) {
         attrs.push_back('F');
     }
+    if ((var_attrs & VariableManager::AttrExponent) != 0) {
+        attrs.push_back('E');
+    }
     if ((var_attrs & VariableManager::AttrInteger) != 0) {
         attrs.push_back('i');
     }
@@ -523,7 +543,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         for (const char attr : attrs) {
             std::cout << " -" << attr;
         }
-        if ((var_attrs & VariableManager::AttrFloat) != 0 &&
+        if ((var_attrs & (VariableManager::AttrFloat | VariableManager::AttrExponent)) != 0 &&
             variables.get_float_precision(name) != 10) {
             std::cout << ' ' << variables.get_float_precision(name);
         }
@@ -700,6 +720,17 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     auto* interpreter = shell->get_interpreter();
 
     DeclareOptions opts;
+    if (config::is_ksh_mode()) {
+        if (command_name == "integer") {
+            opts.integer_action = AttributeAction::Set;
+            opts.lowercase_action = AttributeAction::Set;
+        } else if (command_name == "float") {
+            opts.exponent_action = AttributeAction::Set;
+            opts.lowercase_action = AttributeAction::Set;
+        } else if (command_name == "nameref") {
+            opts.nameref_action = AttributeAction::Set;
+        }
+    }
     size_t operand_start = 1;
     if (!parse_declare_options(args, command_name, opts, operand_start)) {
         return 2;
@@ -790,6 +821,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         for (const auto [action, attribute] :
              {std::pair{opts.integer_action, VariableManager::AttrInteger},
               std::pair{opts.float_action, VariableManager::AttrFloat},
+              std::pair{opts.exponent_action, VariableManager::AttrExponent},
               std::pair{opts.lowercase_action, VariableManager::AttrLowercase},
               std::pair{opts.uppercase_action, VariableManager::AttrUppercase},
               std::pair{opts.capitalize_action, VariableManager::AttrCapitalize}}) {
@@ -844,7 +876,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
             if (!operand.has_assignment) {
-                if (opts.float_action == AttributeAction::Set && !is_array() &&
+                if ((opts.float_action == AttributeAction::Set ||
+                     opts.exponent_action == AttributeAction::Set) &&
+                    !is_array() &&
                     (config::is_zsh_mode() || variable_manager.variable_is_set(base_name))) {
                     assignment_ok = assign_value_for_scope(
                         variable_manager, force_global_scope, normalized_target,

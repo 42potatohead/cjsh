@@ -71,6 +71,7 @@ class VariableManager {
         AttrUnassigned = 1U << 3U,  // an array that a declaration made and nothing assigned
         AttrCapitalize = 1U << 4U,
         AttrFloat = 1U << 5U,
+        AttrExponent = 1U << 6U,
     };
 
     // One element of an array literal. The key is the expanded text of [key]= or [key]+=.

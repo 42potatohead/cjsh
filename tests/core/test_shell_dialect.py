@@ -405,6 +405,14 @@ def main():
            'x=1+2; echo $(( x * 3 ))', "", 2, dash)
     native("dash rejects array subscripts in arithmetic expansion",
            'echo $(( unset_value[0] ))', "", 2, dash)
+    native("dash skips invalid substitutions in unselected branches",
+           'if test -f /; then echo ${%}; else echo ok; fi', "ok\n", flags=dash)
+    native("dash rejects invalid substitutions when reached", 'echo ${%}', "", 2, dash)
+    for source in ("file", "eval", "dot", "source", "stdin"):
+        result = run(cjsh, ["--no-config", *dash], "echo ${%}\necho after", source=source)
+        check("dash invalid substitution in " + source, result[:2], (2, ""))
+    result = run(cjsh, ["--no-config", *dash], 'echo ${%}', extra=("-n",))
+    check("dash noexec skips invalid substitution", result[:2], (0, ""))
     native("POSIX keeps recursive arithmetic variable values",
            'x=1+2; echo $(( x * 3 ))', "9\n", flags=("--posix",))
     native("dash empty aliases keep arithmetic-looking commands as subshells",

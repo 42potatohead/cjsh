@@ -282,10 +282,20 @@ CommandProcessResult process_command_line(const std::string& command) {
         consecutive_eof_count = 0;
     }
 
-    if (config::is_bash_mode() && config::prompt_vars_enabled && !config::secure_mode) {
+    const auto ps0_dialect =
+        (shell != nullptr && shell->get_interpreter() != nullptr)
+            ? shell->get_interpreter()->get_variable_manager().get_prompt_variable_dialect("PS0")
+            : nullptr;
+    if ((config::is_bash_mode() || (!config::is_posix_mode() && ps0_dialect &&
+                                    ps0_dialect->dialect == config::ShellDialect::Bash)) &&
+        config::prompt_vars_enabled && !config::secure_mode) {
         const auto ps0 = cjsh_env::pre_execution_prompt();
         if (!ps0.empty()) {
             const pipeline_status_utils::ScopedStatus saved_status;
+            std::optional<config::ScopedDialect> ps0_scope;
+            if (ps0_dialect) {
+                ps0_scope.emplace(ps0_dialect, true);
+            }
             try {
                 std::cerr << (shell->get_shell_option(ShellOption::Promptvars)
                                   ? shell->get_interpreter()->expand_substitutions(ps0)

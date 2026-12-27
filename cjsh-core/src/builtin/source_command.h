@@ -29,9 +29,14 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_SOURCE_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_SOURCE_COMMAND_H
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
+#include "shell_dialect.h"
+
 int source_command(const std::vector<std::string>& args);
+int source_file_in_dialect(config::ShellDialect dialect, const std::vector<std::string>& args,
+                           size_t start_index, const std::string& command_name);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_SOURCE_COMMAND_H

@@ -540,9 +540,41 @@ The shared script cases cover command strings, files, standard input, `eval` ope
 
 The invocation name `sh` selects `posix`. The names `bash`, `dash`, `ksh93`, and `zsh` select the corresponding script dialect.
 An explicit `--dialect NAME` or `--posix` overrides the invocation name. The last selector wins.
-Use `cjshopt dialect status` to print the current name.
-Use `cjshopt dialect NAME` to change the mode for subsequent commands. The switch preserves explicit options and reads no startup files.
+Use `cjshopt dialect status` to print the active dialect name.
+Use `cjshopt dialect NAME` to change the session dialect for subsequent commands. The switch preserves explicit options and reads no startup files.
 Subshells and command substitutions inherit the mode. Their changes stay local.
+
+### Scoped and sticky dialects
+
+You can evaluate or source a script in another dialect without changing the session dialect.
+Each command below pushes a scoped dialect frame and restores the outer dialect when it finishes.
+
+```sh
+cjshopt dialect eval bash "$(starship init bash)"
+cjshopt dialect source posix ./helpers.sh
+cjshopt dialect run zsh -- print -l one two
+cjshopt dialect functions
+```
+
+In native `cjsh` mode, `eval --dialect NAME` and `source --dialect NAME` provide shorthand forms.
+
+```sh
+eval --dialect bash "$(starship init bash)"
+source --dialect posix ./helpers.sh
+```
+
+Other dialects reject `--dialect` on `eval` and `source` to preserve strict option parsing.
+
+Functions, traps, `bind -x` commands, `complete` specifications, and string hooks created inside a scoped dialect keep that sticky dialect.
+Prompt variables (`PS0`, `PS1`, `PS2`, `RPROMPT`, `RPS1`, `PROMPT`, `PROMPT2`, and `PROMPT_COMMAND`) assigned there also keep that sticky dialect.
+When the outer session invokes one later, cjsh enters its sticky dialect and restores the outer session on return.
+
+- Explicit script-behavior option changes (such as `shopt -s extglob`) made at top level of a scoped `eval` or `source` apply only to that script's functions and callbacks. They do not change the outer session or other scripts.
+- Session interactive options (`vi`, `emacs`, `monitor`, `history`, `hashall`, `noexec`, and `ignoreeof`) stay shared across dialects.
+- Inside a sticky `bash` function called from native `cjsh`, `PIPESTATUS` exposes the last pipeline statuses as an indexed array, and `RANDOM`, `COMP_WORDBREAKS`, and `BASH_VERSINFO` follow Bash rules.
+- Unstamped native hooks such as `chpwd` run in the session dialect even when a sticky `posix` or `bash` function calls `cd`.
+- Assign a prompt variable outside a scoped dialect (for example, `PS1='\S \p \g'`) to clear its sticky dialect tag.
+- Use `cjshopt dialect functions` to list functions that carry a sticky dialect.
 
 The three script dialects use the cjsh interpreter. You need the corresponding shells only for live comparisons.
 The table shows how the same input changes with the dialect.
@@ -653,8 +685,17 @@ The `bash` dialect disables builtin `--help` interception, enables `patsub_repla
 
 ### Bash prompt and directory tools
 
-Start an interactive shell with `cjsh --dialect bash`. Use one prompt renderer per session.
-For Starship and zoxide, add this block to `~/.cjshrc`.
+You can load Bash prompt and directory tools in two ways.
+Use one prompt renderer per session.
+
+In a native `cjsh` session, load them with scoped dialects in `~/.cjshrc` to keep native `cjsh` features at the prompt.
+
+```sh
+eval --dialect bash "$(starship init bash)"
+eval --dialect bash "$(zoxide init bash)"
+```
+
+You can also start a full Bash-dialect session with `cjsh --dialect bash` and add this block to `~/.cjshrc`.
 
 ```bash
 if [[ $(cjshopt dialect status) == bash ]]; then
@@ -663,7 +704,7 @@ if [[ $(cjshopt dialect status) == bash ]]; then
 fi
 ```
 
-For Oh My Posh, replace the Starship line with `eval "$(oh-my-posh init bash)"`.
+For Oh My Posh, replace the Starship line with `eval --dialect bash "$(oh-my-posh init bash)"` (or `eval "$(oh-my-posh init bash)"` in a Bash session).
 Use `--config` to select a local theme. Keep zoxide last.
 Only use initialization commands from tools you trust.
 
@@ -725,5 +766,9 @@ that declared the variable. Without a local variable, `readonly` marks the globa
 - CJSH bridges `bind -x`, `complete`, and `compgen` to the cjsh editor and completion engine alongside native `cjshopt` and `cjsh-widget`.
 - Native `printf -v NAME` assigns formatted text to a scalar or array element. Native `read -a NAME` assigns fields to an indexed array.
 - The Zsh script dialect does not load Zsh modules or implement the Zsh completion language.
+- Scoped dialects share one variable table and one set of global hooks (`PS1`, `DEBUG` trap).
+  Two tools that overwrite the same hook still conflict unless composed.
+  Passing an array directly between a 0-based (`cjsh` or `bash`) function and a 1-based (`zsh`) function shifts element indexes by one.
+- Exported functions (`declare -fx`) keep standard environment serialization and run in the child shell's dialect.
 
 For maximally portable scripts, continue to target POSIX `sh` syntax and test with `cjsh --posix`.

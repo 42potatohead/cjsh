@@ -368,6 +368,17 @@ if(Python3_Interpreter_FOUND)
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
                 $<TARGET_FILE:cjsh>)
+    if(UNIX)
+        foreach(scoped_group hooks starship+zoxide_bash oh-my-posh+zoxide_bash zoxide_posix fzf)
+            cjsh_add_test(NAME scoped_dialect.${scoped_group}
+                COMMAND "${Python3_EXECUTABLE}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/core/test_scoped_dialect_plugins.py"
+                        $<TARGET_FILE:cjsh> "${scoped_group}")
+            set_tests_properties(scoped_dialect.${scoped_group} PROPERTIES
+                SKIP_RETURN_CODE 77
+                ENVIRONMENT "TERM=xterm-256color")
+        endforeach()
+    endif()
     cjsh_add_test(NAME time_test_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_time_test_binaries.py"
                 $<TARGET_FILE:cjsh>)

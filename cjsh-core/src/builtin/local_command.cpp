@@ -27,10 +27,12 @@
 */
 
 #include "local_command.h"
+#include <algorithm>
 #include <string>
 #include <vector>
 
 #include "builtin_help.h"
+#include "builtin.h"
 #include "declare_command.h"
 
 #include "error_out.h"
@@ -40,7 +42,11 @@
 #include "shell_env.h"
 
 int local_command(const std::vector<std::string>& args, Shell* shell) {
-    if (args.size() > 1 && config::rejects_local_option(config::shell_dialect(), args[1])) {
+    const bool dash_option_operand = config::is_dash_mode() && args.size() > 1 &&
+                                     args[1] != "-" && !args[1].empty() &&
+                                     (args[1].front() == '-' || args[1].front() == '+');
+    if (!config::is_dash_mode() && args.size() > 1 &&
+        config::rejects_local_option(config::shell_dialect(), args[1])) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "local",
                      "'local' options are disabled in POSIX mode",
@@ -48,7 +54,7 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    if (builtin_handle_help(
+    if (!dash_option_operand && builtin_handle_help(
             args,
             {"Usage: local [-aAIilnprux] NAME[=VALUE] ...",
              "Define local variables within a function scope.",
@@ -71,5 +77,26 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    return declare_command(args, shell);
+    if (config::is_dash_mode()) {
+        const auto invalid_option = std::find_if(args.begin() + 1, args.end(), [](const auto& arg) {
+            return arg != "-" && !arg.empty() && (arg.front() == '-' || arg.front() == '+');
+        });
+        if (invalid_option != args.end()) {
+            print_error({ErrorType::INVALID_ARGUMENT,
+                         "local",
+                         *invalid_option + ": bad variable name",
+                         {}});
+            return cjsh_env::posix_line_error_exit(2);
+        }
+    }
+
+    const int status = declare_command(args, shell);
+    if (config::is_dash_mode() && status != 0) {
+        if (command_prefix_invokes_builtin("local")) {
+            return cjsh_env::posix_line_error_exit(2);
+        }
+        interpreter->defer_dash_local_failure();
+        return 0;
+    }
+    return status;
 }

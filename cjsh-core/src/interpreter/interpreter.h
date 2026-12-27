@@ -184,6 +184,9 @@ class ShellScriptInterpreter {
     bool unset_local_variable(const std::string& name);
     void mark_local_as_exported(const std::string& name);
     bool in_function_scope() const;
+    void defer_dash_local_failure() {
+        dash_local_failure_pending_ = true;
+    }
     bool in_function_call() const {
         return in_function_scope() || shared_function_depth_ != 0;
     }
@@ -503,6 +506,7 @@ class ShellScriptInterpreter {
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
     bool arithmetic_abort_ = false;  // an arithmetic error set list_abort_
+    bool dash_local_failure_pending_ = false;
     static int block_depth();
 };
 

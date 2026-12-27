@@ -94,6 +94,7 @@ namespace {
 
 // Builtins run only on the main thread, so plain statics avoid thread_local overhead.
 std::string regular_builtin;
+std::string command_prefix_operand;
 bool executing_special_builtin = false;
 // The number of special builtins that the command builtin runs now.
 int command_prefix_depth = 0;
@@ -115,6 +116,16 @@ struct SpecialBuiltinScope {
     }
     ~SpecialBuiltinScope() {
         executing_special_builtin = previous;
+    }
+};
+
+struct CommandOperandScope {
+    std::string previous;
+    explicit CommandOperandScope(std::string name) : previous(std::move(command_prefix_operand)) {
+        command_prefix_operand = std::move(name);
+    }
+    ~CommandOperandScope() {
+        command_prefix_operand = std::move(previous);
     }
 };
 
@@ -561,6 +572,10 @@ bool special_builtin_error_is_fatal() {
     return executing_special_builtin;
 }
 
+bool command_prefix_invokes_builtin(std::string_view name) {
+    return command_prefix_operand == name;
+}
+
 int posix_eval_syntax_error(int status) {
     return command_prefix_depth == 0 ? posix_special_builtin_error(status) : status;
 }
@@ -695,6 +710,10 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
             }
         }
         const bool special = (entry->flags & kFlagPosixSpecial) != 0 && regular_builtin != args[0];
+        std::optional<CommandOperandScope> command_operand_scope;
+        if (regular_builtin == args[0]) {
+            command_operand_scope.emplace(args[0]);
+        }
         // Consume the override so eval and dot do not suppress nested errors.
         std::optional<RegularBuiltinScope> nested_scope;
         if (!regular_builtin.empty()) {

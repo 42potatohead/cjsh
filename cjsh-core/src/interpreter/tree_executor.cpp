@@ -1558,13 +1558,11 @@ std::string_view ShellScriptInterpreter::substitution_text(const syntax::WordPar
                                      : std::string_view();
 }
 
-// Bash reads the body of a substitution again when the body runs, so the aliases of that
-// time apply. POSIX mode does the same, as yash in POSIX mode and ksh do. The native dialect
-// runs the body as parsed. The second read gives other commands only when an alias applies
-// to the body, or when a newline separates two commands of the body.
+// The compatibility dialects apply current aliases when a substitution runs.
+// A second read can change the body if an alias applies or a newline separates commands.
 ShellScriptInterpreter::SubstitutionRead ShellScriptInterpreter::substitution_read(
     const syntax::List& body, std::string_view text) {
-    if ((!config::is_bash_mode() && !config::is_posix_mode()) ||
+    if (config::shell_dialect() == config::ShellDialect::Cjsh ||
         !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return SubstitutionRead::Tree;
     }
@@ -1637,10 +1635,8 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
                                                               std::string_view source,
                                                               std::string_view terminator,
                                                               size_t line) {
-    // POSIX mode and the bash dialect expand the aliases of a complete command before the
-    // command runs. The native dialect expands the aliases of a pipeline, with its command
-    // substitutions, when the pipeline runs. The expanded text does not expand again.
-    if (config::is_posix_mode() || config::is_bash_mode() ||
+    // Only the native dialect expands aliases when each pipeline runs.
+    if (config::shell_dialect() != config::ShellDialect::Cjsh ||
         source.data() == expanded_alias_source || shell->get_aliases().empty() ||
         !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return std::nullopt;
@@ -2178,6 +2174,19 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
 int ShellScriptInterpreter::execute_source(const std::string& source, size_t first_line,
                                            bool aliases_expanded, bool skip_validation,
                                            bool sourced_file, bool input_text) {
+    // Zsh reads -c as one unit. ksh93 reads a sourced file as one unit. Both do so for eval.
+    if (!aliases_expanded && ((config::is_ksh_mode() && (sourced_file || eval_execution_depth)) ||
+                              (config::is_zsh_mode() && !sourced_file &&
+                               (config::execute_command || eval_execution_depth)))) {
+        aliases_expanded = true;
+        if (!shell->get_aliases().empty() && shell->get_shell_option(ShellOption::ExpandAliases)) {
+            const auto expanded = parser->expand_aliases(source);
+            if (expanded != source) {
+                return execute_source(expanded, first_line, true, skip_validation, sourced_file,
+                                      input_text);
+            }
+        }
+    }
     ValidationScope validation_scope(skip_validation_mode, skip_validation);
     std::optional<BashCommandScope> command_scope;
     if (sourced_file) {
@@ -2386,13 +2395,11 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                                                '\n'));
         input_stop_depth = 0;
         auto text = std::string_view(source).substr(begin, end - begin);
-        // POSIX and Bash modes expand aliases in the text of a complete command before
-        // it runs, so an alias defined on the same line does not affect later commands on
-        // that line. Native mode expands the alias of each simple command when it runs.
+        // An alias that a command defines first applies to the next complete command.
         std::string expanded;
         const bool preexpand_aliases =
-            config::is_posix_mode() ||
-            (config::is_bash_mode() && shell->get_shell_option(ShellOption::ExpandAliases));
+            config::is_posix_mode() || (config::shell_dialect() != config::ShellDialect::Cjsh &&
+                                        shell->get_shell_option(ShellOption::ExpandAliases));
         if (!aliases_expanded && preexpand_aliases && !shell->get_aliases().empty()) {
             expanded = parser->expand_aliases(std::string(text));
             // An alias can leave the command open, as alias a= does before "| a". The
@@ -6467,13 +6474,13 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
         } else {
             (void)expand_value_part(part, source, false, value);
         }
-        const bool quoted = part.kind == syntax::WordPartKind::SingleQuoted ||
-                            part.kind == syntax::WordPartKind::DoubleQuoted ||
-                            part.kind == syntax::WordPartKind::DollarSingleQuoted ||
-                            part.kind == syntax::WordPartKind::Escape ||
-                            (config::is_zsh_mode() && pattern &&
-                             part.kind == syntax::WordPartKind::Parameter &&
-                             !shell->get_shell_option(ShellOption::GlobSubst));
+        const bool quoted =
+            part.kind == syntax::WordPartKind::SingleQuoted ||
+            part.kind == syntax::WordPartKind::DoubleQuoted ||
+            part.kind == syntax::WordPartKind::DollarSingleQuoted ||
+            part.kind == syntax::WordPartKind::Escape ||
+            (config::is_zsh_mode() && pattern && part.kind == syntax::WordPartKind::Parameter &&
+             !shell->get_shell_option(ShellOption::GlobSubst));
         append(value, quoted);
     };
     for (const auto& part : word.parts) {

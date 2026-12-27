@@ -82,6 +82,12 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None, arguments
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ('alias cj_sub=echo; echo "$(cj_sub sub)"', 'sub\n'),
+    ('alias cj_alias=echo; eval "cj_alias ok"', 'ok\n'),
+    ("alias cj_probe=echo; echo 'cj_probe ok' >child; . ./child", 'ok\n'),
+    ("alias cj_test=echo; eval 'unalias cj_test; cj_test before'", 'before\n'),
+    ("alias cj_a=echo cj_b='ls -l' cj_c=; alias cj_a cj_b cj_c", "cj_a=echo\ncj_b='ls -l'\ncj_c=''\n"),
+    ("alias cj_x=echo cj_y='a b'; alias | grep '^cj_'", "cj_x=echo\ncj_y='a b'\n"),
     ('function g { echo "g:$0"; }; function f { echo "f:$0"; g; echo "end:$0"; }; orig=$0; f; test "$orig" = "$0" && echo restored',
      'f:f\ng:g\nend:f\nrestored\n'),
     ('function main { echo "main:$0"; }; function source { echo "source:$0"; }; main; source',
@@ -144,6 +150,7 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ('alias cj_a=echo; alias -p cj_a 2>/dev/null; echo "$?"', "'cj_a=echo'\n1\n"),
         ('command local a=b; echo "$?:${a-unset}"; command local -; echo "$?"', '0:unset\n0\n'),
         ('f() { return 360; }; f; echo "$?"; f() { return " 42 "; }; f; echo "$?"', '360\n42\n'),
         ('umask 022; umask 002 077 2>/dev/null; echo $?; umask; umask -p 2>/dev/null; echo $?; umask invalid 2>/dev/null; echo $?',
@@ -224,6 +231,11 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('alias cj_a=echo cj_b=\'a b\'; alias -p cj_b; alias cj_a none 2>/dev/null; echo "$?"',
+         "alias cj_b='a b'\ncj_a=echo\n1\n"),
+        ('alias cj_a=echo nonexistent_cj; echo "$?"; alias cj_b=foo cj_a; echo "$?"; alias cj_a',
+         '0\n0\ncj_a=echo\n'),
+        ('alias cj_a=echo; alias -- cj_a; echo "$?"; unalias -a extra; echo "$?"', '0\n0\n'),
         ('typeset -A m=([a]=$(false) [b]=2); echo "rc:$?"; typeset -p m',
          "rc:0\ntypeset -A m=([a]='' [b]=2)\n"),
         ('m=([a]=$(false) [b]=2); echo "rc:$?"; typeset -p m', "rc:1\ntypeset -A m=([a]='' [b]=2)\n"),
@@ -495,6 +507,10 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('alias cj_a=echo cj_b=\'a b\'; alias -L cj_b; alias cj_a none; echo "$?"',
+         "alias cj_b='a b'\ncj_a=echo\n1\n"),
+        ('alias cj_a=echo; alias -p cj_a 2>/dev/null; echo "$?"; unalias 2>/dev/null; echo "$?"', '1\n1\n'),
+        ("alias cj_a='x=y' cj_b='a~b' cj_c='hi!'; alias cj_a cj_b cj_c", "cj_a='x=y'\ncj_b='a~b'\ncj_c=hi!\n"),
         ('a=(2 3); IFS=+; echo "$((a)):$a:${a:-none}"', '5:2+3:2+3\n'),
         ('f() { local -a a; a=(2 3); IFS=+; echo "$((a)):$a:${a:-none}"; }; f', '5:2+3:2+3\n'),
         ('a=(alpha beta); IFS=,; echo "${a#al}:${a:-foo}:${a%%ta}"', 'pha,beta:alpha,beta:alpha,be\n'),
@@ -901,6 +917,21 @@ def main():
             code = 2 if dialect == "ksh93" else 126 if source == "dot" else 1
             check(f"{dialect} invalid named option in {source}",
                   run(cjsh, prefix, "set -o errtrace; echo bad", source)[:2], (code, ""))
+    for dialect, whole_input in (("ksh93", ("eval", "dot")), ("zsh", ("command", "eval"))):
+        for source in ("command", "file", "stdin", "eval", "dot"):
+            for program, by_line, together in (
+                ("alias cj_probe='echo hello'; cj_probe same 2>/dev/null || echo old\n"
+                 "cj_probe next 2>/dev/null || echo no", "old\nhello next\n", "old\nno\n"),
+                ("alias cj_probe='echo first'\nalias cj_probe='echo second'; "
+                 "cj_probe first 2>/dev/null || echo no\ncj_probe second 2>/dev/null || echo no",
+                 "first first\nsecond second\n", "no\nno\n"),
+                ("alias cj_probe=echo\nf() { cj_probe yes 2>/dev/null || echo no; }\n"
+                 "unalias cj_probe\nf", "yes\n", "no\n"),
+            ):
+                expected = together if source in whole_input else by_line
+                check(f"{dialect} alias timing in {source} for {program!r}",
+                      run(cjsh, ["--no-config", "--dialect", dialect], program, source)[:2],
+                      (0, expected))
     for script, standalone, nested in (
         ('echo "first:${_-unset}"\n: first\nprintf \'previous=%s\\n\' "$_"\n: second; : third\necho "list:$_"\n: left | : right\necho "pipe:$_"',
          'first:unset\nprevious=first\nlist:first\npipe:list:first\n',

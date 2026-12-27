@@ -3305,9 +3305,18 @@ Parser::Token Parser::parse_condition_term(Command& command) {
 Parser::Token Parser::next_regular_expression() {
     Token result = next();
     const auto starts_part = [](const Token& token) {
-        return token.kind == TokenKind::Word ||
-               (token.kind == TokenKind::Operator &&
-                (token.text == "(" || token.text == "|" || token.text == "||"));
+        if (token.kind == TokenKind::Word) {
+            return true;
+        }
+        if (token.kind != TokenKind::Operator) {
+            return false;
+        }
+        if (token.text == "(" || token.text == "|" || token.text == "||") {
+            return true;
+        }
+        return config::is_ksh_mode() &&
+               (token.text == ";" || token.text == "&" || token.text == "<" ||
+                token.text == ">" || token.text == "<>");
     };
     if (!starts_part(result) || is_condition_end(result)) {
         return result;

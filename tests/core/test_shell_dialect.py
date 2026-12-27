@@ -438,6 +438,10 @@ def main():
            "plus=1\ndot=0\n", flags=ksh)
     native("Ksh malformed regex returns false", '[[ a =~ "*" ]]; echo status=$?',
            "status=1\n", flags=ksh)
+    native("Ksh regex accepts bare operator characters",
+           "[[ ';' =~ ; ]]; echo semi=$?; [[ '&' =~ & ]]; echo amp=$?; "
+           "[[ '<>' =~ <> ]]; echo angle=$?",
+           "semi=0\namp=0\nangle=0\n", flags=ksh)
     native("Ksh rejects indexed array subscript above maximum", "a[4194304]=x", "", 1, ksh)
     result = run(cjsh, ["--no-config", *ksh], "a=(one); a[-2]=bad; echo after")
     check("Ksh negative array index reports range failure",

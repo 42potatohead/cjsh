@@ -3613,7 +3613,7 @@ std::string_view zsh_array_flag(std::string_view& expr) {
             return {};
         }
         end = close + 1;
-    } else if (expr[1] != '@' && expr[1] != 'k' && expr[1] != 'v') {
+    } else if (expr[1] != '@' && expr[1] != 'k' && expr[1] != 'v' && expr[1] != 'P') {
         return {};
     }
     if (expr[end] != ')') {
@@ -4196,6 +4196,12 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
     };
     const auto expr = parameter_name(logical_text);
     if (config::is_zsh_mode() && !expr.empty()) {
+        auto indirect = expr;
+        if (zsh_array_flag(indirect) == "P" && is_valid_identifier(indirect)) {
+            check_parameter_set(indirect);
+            const auto name = variable_manager.get_variable_value(std::string(indirect));
+            return name.empty() ? std::string{} : variable_manager.get_variable_value(name);
+        }
         if (expr.front() == '#' && is_valid_identifier(expr.substr(1))) {
             const std::string name(expr.substr(1));
             if (variable_manager.is_indexed_array(name) ||
@@ -4680,6 +4686,16 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
             target.remove_prefix(1);
         }
         const auto flag = zsh_array_flag(target);
+        if (flag == "P") {
+            if (is_valid_identifier(target)) {
+                const auto indirect_name = variable_manager.get_variable_value(std::string(target));
+                if (variable_manager.is_indexed_array(indirect_name) ||
+                    variable_manager.is_associative_array(indirect_name)) {
+                    return ArrayFields{indirect_name, false, true, {}, false};
+                }
+            }
+            return std::nullopt;
+        }
         const auto base = target.substr(0, target.find_first_of("[:"));
         if (is_valid_identifier(base) &&
             (!ksh || parameter_open_brace(text) != std::string_view::npos)) {

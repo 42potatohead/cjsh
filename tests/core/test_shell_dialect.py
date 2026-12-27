@@ -971,8 +971,14 @@ def main():
            "typeset -a a=( one 'two words' )\n"
            "typeset -A assoc=( [x]='y z' )\n"
            "typeset empty=''\ntypeset empty=''\n", flags=zsh)
+    native("Zsh typeset -p scope and export formatting",
+           'x=global; export y=exported; f() { local z=local; typeset -p x y z; }; f',
+           "typeset -g x=global\nexport y=exported\ntypeset z=local\n", flags=zsh)
     native("Zsh typeset rejects namerefs", 'typeset -n ref=target; echo "status=$?"',
            "status=1\n", flags=zsh)
+    native("Zsh typeset clears readonly attributes",
+           'readonly r=r1; typeset +r r=r2; echo "status=$? r=$r"; r=r3; echo "r=$r"',
+           "status=0 r=r2\nr=r3\n", flags=zsh)
     native("Zsh unique array flag",
            'a=(x y x "two words" y); print -l -- ${(u)a}',
            "x\ny\ntwo words\n", flags=zsh)
@@ -991,6 +997,8 @@ def main():
     native("Zsh unique array attribute normalizes existing values",
            'a=(x y x); typeset -U a; print -l -- $a; a[4]=x; print -l -- $a',
            "x\ny\nx\ny\n", flags=zsh)
+    native("Zsh scalar append adds an array element", 'a=(x y); a+=z; print -l -- ${a[@]}',
+           "x\ny\nz\n", flags=zsh)
     native("Zsh array order flags", 'a=(z a b); print -l -- ${(o)a}; print -l -- ${(O)a}',
            "a\nb\nz\nz\nb\na\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):

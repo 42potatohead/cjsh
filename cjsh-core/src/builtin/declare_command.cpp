@@ -137,6 +137,9 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
                 (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
             return true;
         case 'n':
+            if (config::is_zsh_mode()) {
+                return print_invalid_option(command_name, prefix, option);
+            }
             opts.nameref_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
             return true;
         case 'x':
@@ -633,7 +636,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     DeclareOptions opts;
     size_t operand_start = 1;
     if (!parse_declare_options(args, command_name, opts, operand_start)) {
-        return 2;
+        return config::is_zsh_mode() ? 1 : 2;
     }
 
     if (opts.function_mode) {

@@ -51,6 +51,10 @@
 
 namespace {
 
+bool zsh_groups_enabled() {
+    return config::is_zsh_mode() && (!shell || !shell->get_shell_option(ShellOption::ShGlob));
+}
+
 enum class PatternNodeKind : std::uint8_t {
     Literal,
     AnyCharacter,
@@ -286,10 +290,10 @@ class GlobPatternParser {
             } else if ((config::extglob_enabled && is_extglob_operator(ch) &&
                         position_ + 1 < pattern_.size() && pattern_[position_ + 1] == '(' &&
                         !unclosed_groups_[position_]) ||
-                       (config::is_zsh_mode() && ch == '(')) {
+                       (ch == '(' && zsh_groups_enabled())) {
                 const size_t group_start = position_;
                 node.kind = PatternNodeKind::ExtendedGroup;
-                const bool bare_zsh_group = config::is_zsh_mode() && ch == '(';
+                const bool bare_zsh_group = ch == '(';
                 node.value = bare_zsh_group ? '@' : ch;
                 position_ += bare_zsh_group ? 1 : 2;
                 node.alternatives = parse_alternatives(true);
@@ -644,7 +648,7 @@ struct CompiledAlternative {
 struct CompiledPattern {
     std::string pattern;
     bool extglob_enabled = false;
-    bool zsh_mode = false;
+    bool zsh_groups = false;
     bool top_level_alternatives = false;
     bool ascii_ranges = false;
     size_t character_limit = 0;
@@ -705,8 +709,9 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
     thread_local std::array<std::optional<CompiledPattern>, kCacheSize> cache;
     const size_t len = pattern.size();
     const bool extglob_enabled = config::extglob_enabled;
+    const bool zsh_groups = zsh_groups_enabled();
     size_t h = len * 131U + static_cast<size_t>(extglob_enabled) * 17U +
-               static_cast<size_t>(config::is_zsh_mode()) * 19U +
+               static_cast<size_t>(zsh_groups) * 19U +
                static_cast<size_t>(top_level_alternatives) * 31U;
     if (len > 0) {
         const char* const d = pattern.data();
@@ -723,15 +728,14 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
     const bool ascii_ranges = has_ascii_ranges();
     auto& slot = cache[h & (kCacheSize - 1)];
     if (!slot || slot->pattern != pattern || slot->extglob_enabled != extglob_enabled ||
-        slot->zsh_mode != config::is_zsh_mode() ||
-        slot->top_level_alternatives != top_level_alternatives ||
+        slot->zsh_groups != zsh_groups || slot->top_level_alternatives != top_level_alternatives ||
         slot->character_limit != character_limit || slot->ascii_ranges != ascii_ranges) {
         GlobPatternParser parser(pattern, top_level_alternatives);
         auto parsed = parser.parse();
         CompiledPattern compiled;
         compiled.pattern = pattern;
         compiled.extglob_enabled = extglob_enabled;
-        compiled.zsh_mode = config::is_zsh_mode();
+        compiled.zsh_groups = zsh_groups;
         compiled.top_level_alternatives = top_level_alternatives;
         compiled.ascii_ranges = ascii_ranges;
         compiled.character_limit = character_limit;

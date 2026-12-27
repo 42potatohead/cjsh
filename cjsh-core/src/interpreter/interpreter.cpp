@@ -448,6 +448,12 @@ int ShellScriptInterpreter::execute_function_call(
 
     // keep the active definition alive if the body unsets or redefines itself.
     const auto function_definition = function->second;
+    std::optional<Shell::ZshOptionScope> zsh_options;
+    std::optional<ZshTrapScope> zsh_traps;
+    if (config::is_zsh_mode()) {
+        zsh_options.emplace(*shell, function_definition->emulation);
+        zsh_traps.emplace();
+    }
     const bool saved_tail_exec = std::exchange(subshell_tail_exec_allowed_, false);
     // A loop of the caller does not enclose the body.
     struct RestoreLoopDepth {
@@ -513,6 +519,9 @@ int ShellScriptInterpreter::execute_function_call(
             pipeline_status_utils::set_explicit_return(true);
         }
         (void)set_last_status(exit_code);
+        if (zsh_traps) {
+            zsh_traps->execute_exit(exit_code);
+        }
         // As in Bash, the action reads the parameters and local variables of the function.
         if (trap_manager_has_active_return_trap()) {
             trap_manager_execute_return_trap(exit_code, false, active_func_depth);

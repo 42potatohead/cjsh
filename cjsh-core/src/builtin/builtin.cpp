@@ -272,7 +272,7 @@ int invoke_help_builtin(Built_ins& self, const std::vector<std::string>& args) {
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 86> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -352,6 +352,10 @@ constexpr std::array<BuiltinEntry, 86> kBuiltins = {{
      kFlagPosixRestricted},
     {"echo", [](Built_ins&, const std::vector<std::string>& a) { return ::echo_command(a); },
      kFlagNone},
+    {"emulate",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::emulate_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagZsh},
     {"enable",
      [](Built_ins& s, const std::vector<std::string>& a) { return ::enable_command(a, &s); },
      kFlagPosixRestricted | kFlagNoKsh},
@@ -606,7 +610,8 @@ bool is_posix_special_builtin(const std::string& name) {
 
 bool builtin_retains_assignments(const std::vector<std::string>& args) {
     // With a command, dash exec exports the prefix to the new process.
-    if (args.empty() || config::is_bash_mode()) {
+    if (args.empty() || config::is_bash_mode() ||
+        (config::is_zsh_mode() && !shell->get_shell_option(ShellOption::PosixBuiltins))) {
         return false;
     }
     if (config::is_dash_mode() && (args[0] == "local" || args[0] == "exec")) {

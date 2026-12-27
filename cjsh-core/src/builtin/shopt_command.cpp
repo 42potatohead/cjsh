@@ -32,12 +32,14 @@
 #include <cstddef>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "builtin_help.h"
+#include "interpreter.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -200,25 +202,171 @@ constexpr ZshOption zsh_options[] = {
     {"hashcmds", ShellOption::Hashall, 0, true},
     {"hashdirs", ShellOption::HashDirs, 0, true},
     {"ignorebraces", ShellOption::BraceExpand, 'I', false, true, true},
+    {"interactive", ShellOption::Interactive},
+    {"interactivecomments", ShellOption::InteractiveComments},
     {"ksharrays", ShellOption::KshArrays},
     {"kshglob", ShellOption::KshGlob},
     {"listtypes", ShellOption::ListTypes, 'X', true},
+    {"localoptions", ShellOption::LocalOptions},
+    {"localpatterns", ShellOption::LocalPatterns},
+    {"localtraps", ShellOption::LocalTraps},
     {"monitor", ShellOption::Monitor, 'm'},
+    {"multibyte", ShellOption::Multibyte, 0, true},
     {"nomatch", ShellOption::Failglob, '3', true, false, true},
     {"notify", ShellOption::Notify, '5', true},
     {"nullglob", ShellOption::Nullglob, 'G'},
     {"pipefail", ShellOption::Pipefail},
+    {"posixbuiltins", ShellOption::PosixBuiltins},
+    {"promptbang", ShellOption::PromptBang},
+    {"promptpercent", ShellOption::PromptPercent, 0, true},
+    {"promptsubst", ShellOption::PromptSubst},
     {"pushdsilent", ShellOption::PushdSilent, 'E'},
     {"rcs", ShellOption::Rcs, 'f', true, false, true},
+    {"shglob", ShellOption::ShGlob},
     {"shwordsplit", ShellOption::ShWordSplit, 'y'},
     {"unset", ShellOption::Nounset, 'u', true, true},
     {"verbose", ShellOption::Verbose, 'v'},
-    {"xtrace", ShellOption::Xtrace, 'x'}};
+    {"xtrace", ShellOption::Xtrace, 'x'},
+    {"zle", ShellOption::Zle}};
+
+bool emulation_default(const ZshOption& entry, std::string_view mode) {
+    const bool sh = mode == "sh" || mode == "ksh";
+    switch (entry.option) {
+        case ShellOption::AppendCreate:
+        case ShellOption::InteractiveComments:
+        case ShellOption::KshArrays:
+        case ShellOption::PosixBuiltins:
+        case ShellOption::PromptSubst:
+        case ShellOption::ShGlob:
+        case ShellOption::ShWordSplit:
+            return sh;
+        case ShellOption::BadPattern:
+        case ShellOption::BgNice:
+        case ShellOption::Failglob:
+        case ShellOption::FunctionArgZero:
+        case ShellOption::PromptPercent:
+            return !sh;
+        case ShellOption::BraceExpand:
+            return mode == "sh";
+        case ShellOption::GlobSubst:
+            return mode != "zsh";
+        case ShellOption::KshGlob:
+        case ShellOption::LocalOptions:
+        case ShellOption::LocalTraps:
+        case ShellOption::PromptBang:
+            return mode == "ksh";
+        case ShellOption::Notify:
+            return mode == "zsh";
+        case ShellOption::Nounset:
+            return mode != "csh";
+        default:
+            return entry.default_on;
+    }
+}
+
+bool reset_option(ShellOption option, bool all) {
+    switch (option) {
+        case ShellOption::Interactive:
+        case ShellOption::Zle:
+        case ShellOption::Monitor:
+            return false;
+        case ShellOption::AutoList:
+        case ShellOption::Beep:
+        case ShellOption::ClobberEmpty:
+        case ShellOption::Hashall:
+        case ShellOption::HashDirs:
+        case ShellOption::InteractiveComments:
+        case ShellOption::ListTypes:
+        case ShellOption::Multibyte:
+        case ShellOption::Nocaseglob:
+        case ShellOption::Notify:
+        case ShellOption::PromptBang:
+        case ShellOption::PromptPercent:
+        case ShellOption::PromptSubst:
+        case ShellOption::PushdSilent:
+        case ShellOption::Rcs:
+        case ShellOption::Verbose:
+        case ShellOption::Xtrace:
+            return all;
+        default:
+            return true;
+    }
+}
+
+void apply_emulation(Shell& owner, const ZshEmulation& mode) {
+    owner.zsh.emulation = mode.name;
+    for (const auto& entry : zsh_options) {
+        if (reset_option(entry.option, mode.reset)) {
+            const bool value = emulation_default(entry, mode.name) != entry.inverted;
+            if (owner.get_shell_option(entry.option) != value) {
+                owner.set_shell_option(entry.option, value);
+            }
+        }
+    }
+    for (const auto& [option, value] : mode.overrides) {
+        owner.set_shell_option(option, value);
+    }
+}
+}  // namespace
+
+Shell::ZshOptionScope::ZshOptionScope(Shell& owner,
+                                      const std::shared_ptr<const ZshEmulation>& sticky)
+    : owner(owner),
+      emulation(owner.zsh.emulation),
+      previous(owner.zsh.sticky),
+      values(owner.shell_options),
+      explicit_values(owner.explicit_shell_options),
+      restore(sticky && sticky != previous) {
+    if (restore) {
+        owner.zsh.sticky = sticky;
+        apply_emulation(owner, *sticky);
+    }
+}
+
+Shell::ZshOptionScope::~ZshOptionScope() {
+    owner.zsh.sticky = previous;
+    if (restore || owner.get_shell_option(ShellOption::LocalOptions)) {
+        owner.zsh.emulation = emulation;
+        for (const auto& entry : zsh_options) {
+            const size_t index = static_cast<size_t>(entry.option);
+            if (entry.option == ShellOption::Monitor &&
+                owner.shell_options[index] != values[index]) {
+                owner.set_shell_option(entry.option, values[index]);
+            }
+            owner.shell_options[index] = values[index];
+            owner.explicit_shell_options[index] = explicit_values[index];
+        }
+        if (config::is_zsh_mode()) {
+            config::extglob_enabled = owner.get_shell_option(ShellOption::KshGlob);
+        }
+    } else {
+        for (auto option :
+             {ShellOption::LocalOptions, ShellOption::LocalPatterns, ShellOption::Xtrace}) {
+            const size_t index = static_cast<size_t>(option);
+            owner.shell_options[index] = values[index];
+            owner.explicit_shell_options[index] = explicit_values[index];
+        }
+    }
+}
+
+namespace {
+char option_letter(const ZshOption& entry, std::string_view mode) {
+    if (mode != "sh" && mode != "ksh") {
+        return entry.flag;
+    }
+    if (entry.option == ShellOption::Noglob) {
+        return 'f';
+    }
+    if (entry.option == ShellOption::Notify) {
+        return 'b';
+    }
+    return std::string_view("aCemnuvx").find(entry.flag) != std::string_view::npos ? entry.flag : 0;
+}
 }  // namespace
 
 std::optional<ZshOption> zsh_option(char flag) {
     for (auto entry : zsh_options) {
-        if (entry.flag == flag && flag != 0) {
+        if (flag != 0 && option_letter(entry, shell ? shell->zsh.emulation : "zsh") == flag) {
             entry.inverted = entry.flag_inverted;
             return entry;
         }
@@ -229,8 +377,9 @@ std::optional<ZshOption> zsh_option(char flag) {
 std::string zsh_option_flags(const Shell& owner) {
     std::string flags;
     for (const auto& entry : zsh_options) {
-        if (entry.flag && owner.get_shell_option(entry.option) != entry.flag_inverted) {
-            flags += entry.flag;
+        const char flag = option_letter(entry, owner.zsh.emulation);
+        if (flag && owner.get_shell_option(entry.option) != entry.flag_inverted) {
+            flags += flag;
         }
     }
     if (owner.get_interactive_mode()) {
@@ -246,6 +395,9 @@ std::string zsh_option_flags(const Shell& owner) {
 std::optional<ZshOption> zsh_option(const std::string& name) {
     auto key = string_utils::to_lower_copy(name);
     key.erase(std::remove(key.begin(), key.end(), '_'), key.end());
+    if (key == "dotglob" || key == "nodotglob") {
+        key.replace(key.size() - 7, 7, "globdots");
+    }
     for (auto entry : zsh_options) {
         if (key == entry.name) {
             return entry;
@@ -261,9 +413,9 @@ std::optional<ZshOption> zsh_option(const std::string& name) {
 
 void print_zsh_options(const Shell& owner, bool reusable) {
     for (const auto& entry : zsh_options) {
-        const std::string name = (entry.default_on ? "no" : "") + std::string(entry.name);
-        const bool changed =
-            (owner.get_shell_option(entry.option) != entry.inverted) != entry.default_on;
+        const bool default_on = emulation_default(entry, owner.zsh.emulation);
+        const std::string name = (default_on ? "no" : "") + std::string(entry.name);
+        const bool changed = (owner.get_shell_option(entry.option) != entry.inverted) != default_on;
         if (reusable) {
             std::cout << (changed ? "set -o " : "set +o ") << name << '\n';
         } else {
@@ -278,6 +430,71 @@ bool zsh_option_enabled(const std::string& name, Shell* shell) {
     return entry && shell && shell->get_shell_option(entry->option) != entry->inverted;
 }
 
+namespace {
+
+// setopt applies changes immediately. emulate saves the changes for its new option scope.
+int read_zsh_options(const std::vector<std::string>& args, size_t& i, Shell& owner,
+                     ZshEmulation* mode, bool& command) {
+    int status = 0;
+    const auto apply = [&](const std::optional<ZshOption>& entry, const std::string& name,
+                           bool enable) {
+        if (!entry) {
+            std::cerr << "cjsh: " << args.front() << ": no such option: " << name << '\n';
+            status = 1;
+            return;
+        }
+        const bool value = enable != entry->inverted;
+        if ((entry->option == ShellOption::Interactive && value != owner.get_interactive_mode()) ||
+            (entry->option == ShellOption::Zle && value && !owner.get_interactive_mode())) {
+            std::cerr << "cjsh: " << args.front() << ": cannot change option: " << name << '\n';
+            if (!mode) {
+                status = 1;
+            }
+        } else if (mode) {
+            mode->overrides.emplace_back(entry->option, value);
+        } else {
+            owner.set_shell_option(entry->option, value);
+        }
+    };
+    bool options = true;
+    const bool enable = args.front() != "unsetopt";
+    while (i < args.size()) {
+        const auto& arg = args[i];
+        if (!options || arg.size() < 2 || (arg[0] != '+' && arg[0] != '-')) {
+            if (mode) {
+                break;
+            }
+            apply(zsh_option(arg), arg, enable);
+            ++i;
+            continue;
+        }
+        ++i;
+        if (arg == "--") {
+            options = false;
+            continue;
+        }
+        const bool turn_on = (arg[0] == '-') == enable;
+        for (size_t j = 1; j < arg.size(); ++j) {
+            if (mode && arg[j] == 'c') {
+                command = turn_on;
+            } else if (arg[j] == 'o') {
+                if (j + 1 == arg.size() && i == args.size()) {
+                    std::cerr << "cjsh: " << args.front() << ": expected an option name\n";
+                    return 1;
+                }
+                const auto name = j + 1 == arg.size() ? args[i++] : arg.substr(j + 1);
+                apply(zsh_option(name), name, turn_on);
+                break;
+            } else {
+                apply(zsh_option(arg[j]), std::string(1, arg[j]), turn_on);
+            }
+        }
+    }
+    return status;
+}
+
+}  // namespace
+
 int setopt_command(const std::vector<std::string>& args, Shell* shell) {
     const bool enable = args.front() == "setopt";
     if ((enable && builtin_handle_help(
@@ -291,19 +508,83 @@ int setopt_command(const std::vector<std::string>& args, Shell* shell) {
     if (args.size() == 1) {
         for (const auto& entry : zsh_options) {
             const bool enabled = shell->get_shell_option(entry.option) != entry.inverted;
-            if ((enabled != entry.default_on) == enable) {
-                std::cout << (entry.default_on ? "no" : "") << entry.name << '\n';
+            const bool default_on = emulation_default(entry, shell->zsh.emulation);
+            if ((enabled != default_on) == enable) {
+                std::cout << (default_on ? "no" : "") << entry.name << '\n';
             }
         }
     }
-    int status = 0;
-    for (size_t i = 1; i < args.size(); ++i) {
-        if (const auto entry = zsh_option(args[i])) {
-            shell->set_shell_option(entry->option, enable != entry->inverted);
-        } else {
-            std::cerr << "cjsh: " << args.front() << ": no such option: " << args[i] << '\n';
-            status = 1;
+    size_t i = 1;
+    bool command = false;
+    return read_zsh_options(args, i, *shell, nullptr, command);
+}
+
+int emulate_command(const std::vector<std::string>& args, Shell* shell) {
+    if (builtin_handle_help(
+            args, {"Usage: emulate [-LR] [SHELL [-o OPTION ...] [-c CODE]]",
+                   "Select Zsh emulation options. Omit SHELL to print the current name.",
+                   "Use -L for local options and traps. Use -R to reset all settable options."})) {
+        return 0;
+    }
+    if (args.size() == 1) {
+        std::cout << shell->zsh.emulation << '\n';
+        return 0;
+    }
+    const auto error = [](const std::string& message) {
+        std::cerr << "cjsh: emulate: " << message << '\n';
+        return 1;
+    };
+    ZshEmulation mode;
+    bool local = false;
+    size_t i = 1;
+    while (i < args.size() && args[i].size() > 1 && args[i][0] == '-') {
+        const auto& arg = args[i++];
+        if (arg == "--") {
+            break;
+        }
+        for (size_t j = 1; j < arg.size(); ++j) {
+            if (arg[j] == 'L') {
+                local = true;
+            } else if (arg[j] == 'R') {
+                mode.reset = true;
+            } else {
+                return error("invalid option: " + arg);
+            }
         }
     }
-    return status;
+    if (i == args.size()) {
+        return error("expected a shell name");
+    }
+    std::string_view name = args[i++];
+    if (!name.empty() && name.front() == 'r') {
+        name.remove_prefix(1);
+    }
+    if (!name.empty() && (name.front() == 's' || name.front() == 'b')) {
+        mode.name = "sh";
+    } else if (!name.empty() && name.front() == 'k') {
+        mode.name = "ksh";
+    } else if (!name.empty() && name.front() == 'c') {
+        mode.name = "csh";
+    }
+    bool command = false;
+    if (read_zsh_options(args, i, *shell, &mode, command) != 0) {
+        return 1;
+    }
+    if (command) {
+        if (local || i + 1 != args.size()) {
+            return error(local ? "cannot combine -L and -c" : "expected one command after -c");
+        }
+        const Shell::ZshOptionScope scope(*shell, std::make_shared<ZshEmulation>(mode));
+        return shell->get_interpreter()->execute_eval(args[i]);
+    }
+    if (i != args.size()) {
+        return error("invalid argument: " + args[i]);
+    }
+    apply_emulation(*shell, mode);
+    if (local) {
+        shell->set_shell_option(ShellOption::LocalOptions, true);
+        shell->set_shell_option(ShellOption::LocalPatterns, true);
+        shell->set_shell_option(ShellOption::LocalTraps, true);
+    }
+    return 0;
 }

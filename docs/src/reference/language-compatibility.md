@@ -633,6 +633,25 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 
 `setopt` and `unsetopt` ignore case and underscores in option names. The prefix `NO` reverses the option.
 Use `[[ -o NAME ]]` to test an option.
+Use `-o NAME` or `+o NAME` with `setopt` to enable or disable individual options.
+You can combine short options. In Zsh emulation, `setopt -Fy` disables filename expansion and enables shell word splitting.
+`emulate` interprets short options with the caller's current emulation.
+Use `[[ -o interactive ]]` to test the invocation mode. Use `[[ -o zle ]]` to detect the line editor.
+`INTERACTIVE_COMMENTS` lets a comment start at a word boundary in interactive input.
+`SH_GLOB` disables bare pattern groups such as `(red|blue)`.
+With `POSIX_BUILTINS`, `command` can run builtins. Assignments before special builtins persist.
+
+Use `emulate` to print the current emulation name. Emulation changes Zsh options within the Zsh dialect.
+
+- `emulate sh` enables shell word splitting and zero-based array indexes. `emulate zsh` restores Zsh language defaults.
+- `emulate -R zsh` also resets options such as `PROMPT_SUBST` and `INTERACTIVE_COMMENTS`.
+- `emulate -L zsh` enables `LOCAL_OPTIONS`, `LOCAL_PATTERNS`, and `LOCAL_TRAPS` for a function.
+- `emulate sh -c 'code'` restores the caller's options after the code runs. Functions that the code defines retain the emulation.
+
+If `LOCAL_OPTIONS` is active when a function returns, Zsh restores the options from function entry.
+If `LOCAL_TRAPS` is active at the first change to a signal, the function restores that trap on return.
+An `EXIT` trap that a function sets runs when the function returns.
+
 Options for scripts include `ALIASES`, `ALL_EXPORT`, `AUTO_CD`, `ERR_EXIT`, `FUNCTION_ARGZERO`, `KSH_ARRAYS`, `PIPE_FAIL`, `SH_WORD_SPLIT`, `UNSET`, `VERBOSE`, and `XTRACE`.
 For filename generation, use `BAD_PATTERN`, `CASE_GLOB`, `EXTENDED_GLOB`, `GLOB`, `GLOB_DOTS`, `GLOB_SUBST`, `KSH_GLOB`, `NOMATCH`, or `NULL_GLOB`.
 

@@ -578,6 +578,59 @@ f""",
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('setopt -Fy; [[ -o noglob && -o shwordsplit ]] && echo yes; unsetopt -F; [[ -o glob ]] && echo done',
+         'yes\ndone\n'),
+        ('setopt -oSH_WORD_SPLIT; [[ -o shwordsplit ]] && echo yes; setopt +y; [[ ! -o shwordsplit ]] && echo off',
+         'yes\noff\n'),
+        ('emulate sh -F -c \'[[ -o noglob ]] && echo yes\'; emulate',
+         'yes\nzsh\n'),
+        ('emulate zsh -yc \'[[ -o shwordsplit ]] && echo split\'',
+         'split\n'),
+        ('emulate zsh -c -o shwordsplit \'[[ -o shwordsplit ]] && echo ok\'; emulate',
+         'ok\nzsh\n'),
+        ('emulate sh; emulate zsh -f -c \'[[ -o noglob ]] && echo yes\'; emulate',
+         'yes\nsh\n'),
+        ('emulate zsh -oSH_WORD_SPLIT -c \'[[ -o shwordsplit ]] && echo yes\'',
+         'yes\n'),
+        ('emulate sh; set -f; [[ -o noglob ]] && echo glob; set +f; [[ -o glob ]] && echo on; '
+         'emulate dash; emulate; emulate rksh; emulate', 'glob\non\nzsh\nksh\n'),
+        ('x=old; x=new :; echo $x; setopt posixbuiltins; x=new :; echo $x; command print -r ok',
+         'old\nnew\nok\n'),
+        ('[[ foo == (foo|bar) ]] && echo group; setopt shglob; [[ foo == (foo|bar) ]] || echo literal; '
+         'unsetopt shglob; [[ foo == (foo|bar) ]] && echo again', 'group\nliteral\nagain\n'),
+        ('emulate; s="a b"; emulate sh; emulate; set -- $s; echo $#; '
+         '[[ -o shglob && -o posixbuiltins && -o ksharrays ]] && echo sh-options; '
+         'emulate zsh; set -- $s; echo $#; emulate',
+         'zsh\nsh\n2\nsh-options\n1\nzsh\n'),
+        ('setopt prompt_subst interactive_comments nullglob; emulate zsh; '
+         '[[ -o promptsubst && -o interactivecomments && ! -o nullglob ]] && echo kept; '
+         'emulate -R zsh; [[ ! -o promptsubst && ! -o interactivecomments && -o rcs ]] && echo reset',
+         'kept\nreset\n'),
+        ('emulate sh -c \'emulate; result=kept; false\'; echo "$?:$result"; emulate; '
+         'emulate zsh -o shwordsplit -c \'[[ -o shwordsplit ]] && echo split\'; '
+         '[[ ! -o shwordsplit ]] && echo restored', 'sh\n1:kept\nzsh\nsplit\nrestored\n'),
+        ('emulate sh -c \'show_mode(){ emulate; }\'; show_mode; emulate', 'sh\nzsh\n'),
+        ('setopt nullglob; inner(){ emulate -L zsh; [[ ! -o nullglob && -o localtraps ]] && echo inner; }; '
+         'outer(){ emulate -L sh; setopt nullglob; inner; emulate; return 7; }; '
+         'outer; echo $?; emulate; [[ -o nullglob && ! -o localoptions ]] && echo restored',
+         'inner\nsh\n7\nzsh\nrestored\n'),
+        ('f(){ setopt shwordsplit; setopt local_options; unsetopt aliases; return 9; }; f; echo $?; '
+         '[[ -o aliases && ! -o shwordsplit ]] && echo local; '
+         'g(){ setopt localoptions shwordsplit; unsetopt localoptions; }; g; '
+         '[[ -o shwordsplit ]] && echo global', '9\nlocal\nglobal\n'),
+        ('trap "echo outer" USR1; f(){ setopt localoptions local_traps; trap "echo inner" USR1; '
+         'g; trap; }; g(){ trap - USR1; trap "" INT; trap; }; f; trap',
+         "trap -- '' INT\ntrap -- 'echo inner' USR1\ntrap -- 'echo outer' USR1\n"),
+        ('f(){ trap "echo before" USR1; setopt localtraps; trap "echo after" USR1; '
+         'unsetopt localtraps; }; f; trap', "trap -- 'echo after' USR1\n"),
+        ('trap "echo outer" EXIT; f(){ trap "echo returned" EXIT; echo fn; }; f; echo caller',
+         'fn\nreturned\ncaller\nouter\n'),
+        ('[[ ! -o interactive && ! -o zle ]] && echo script; '
+         'setopt interactive 2>/dev/null; echo $?; setopt zle 2>/dev/null; echo $?; '
+         'setopt -o shwordsplit +o aliases; [[ -o shwordsplit && ! -o aliases ]] && echo changed',
+         'script\n1\n1\nchanged\n'),
+        ('emulate -L zsh -c true 2>/dev/null; echo $?; emulate sh -c 2>/dev/null; echo $?; '
+         'emulate zsh extra 2>/dev/null; echo $?; emulate', '1\n1\n1\nzsh\n'),
         ('typeset -F1 x=1.34; echo $x $((x*100)); x+=0.04; echo $x $((x*100));typeset -F3 x;echo $x',
          '1.3 134.\n1.4 138.\n1.380\n'),
         ('float price=12.5; integer count=1+2; echo $((price*count)); typeset -p price count',
@@ -1001,6 +1054,16 @@ def main():
         check(name, result[:2], (status, stdout))
 
     native("default dialect", "cjshopt dialect status", "cjsh\n")
+    comments = 'print alpha # beta\nsetopt interactivecomments\nprint gamma # delta\nexit\n'
+    interactive = '[[ -o interactive && -o zle && ! -o interactivecomments ]] && echo interactive'
+    native("Zsh interactive options", interactive, "interactive\n", flags=("--dialect=zsh", "-i"))
+    expected = (0, "alpha # beta\ngamma\n")
+    if reference := os.environ.get("CJSH_ZSH_REFERENCE"):
+        check("reference interactive options", run(reference, ["-f", "-i"], interactive)[:2],
+              (0, "interactive\n"))
+        check("reference interactive comments", run(reference, ["-f", "-i"], comments, "stdin")[:2], expected)
+    check("Zsh interactive comments",
+          run(cjsh, ["--no-config", "--dialect=zsh", "-i"], comments, "stdin")[:2], expected)
     native("last dialect wins", "cjshopt dialect status", "cjsh\n", flags=("--posix", "--dialect=cjsh"))
     native("runtime switches", "cjshopt dialect posix; cjshopt dialect status; cjshopt dialect cjsh; cjshopt dialect status", "posix\ncjsh\n")
     native("invalid dialect preserves selection", "cjshopt dialect typo 2>/dev/null; cjshopt dialect status", "cjsh\n")

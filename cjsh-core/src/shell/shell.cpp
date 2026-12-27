@@ -159,7 +159,18 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::BgNice, 0, "bgnice", true, false, true},
          {ShellOption::ListTypes, 0, "listtypes", true, false, true},
          {ShellOption::HashDirs, 0, "hashdirs", true, false, true},
-         {ShellOption::PushdSilent, 0, "pushdsilent", true, false, true}}};
+         {ShellOption::PushdSilent, 0, "pushdsilent", true, false, true},
+         {ShellOption::Interactive, 0, "interactive", true, false, true},
+         {ShellOption::Zle, 0, "zle", true, false, true},
+         {ShellOption::LocalOptions, 0, "localoptions", true, false, true},
+         {ShellOption::LocalPatterns, 0, "localpatterns", true, false, true},
+         {ShellOption::LocalTraps, 0, "localtraps", true, false, true},
+         {ShellOption::PosixBuiltins, 0, "posixbuiltins", true, false, true},
+         {ShellOption::ShGlob, 0, "shglob", true, false, true},
+         {ShellOption::PromptSubst, 0, "promptsubst", true, false, true},
+         {ShellOption::PromptPercent, 0, "promptpercent", true, false, true},
+         {ShellOption::PromptBang, 0, "promptbang", true, false, true},
+         {ShellOption::Multibyte, 0, "multibyte", true, false, true}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
@@ -1138,6 +1149,9 @@ void Shell::change_shell_option(ShellOption option, bool value) {
 // resolve effective values at lookup time: dialect restrictions take precedence,
 // and untouched options can depend on the current dialect or invocation mode.
 bool Shell::get_dynamic_shell_option(ShellOption option) const {
+    if (option == ShellOption::Interactive) {
+        return interactive_mode;
+    }
     if (option == ShellOption::Extglob) {
         return config::is_zsh_mode() ? shell_options[to_index(option)] : config::extglob_enabled;
     }
@@ -1168,6 +1182,8 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::Rcs:
                 return config::is_zsh_mode() && !config::no_config;
             case ShellOption::BadPattern:
+            case ShellOption::PromptPercent:
+            case ShellOption::Multibyte:
             case ShellOption::FunctionArgZero:
             case ShellOption::BgNice:
             case ShellOption::AutoList:
@@ -1180,9 +1196,12 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::Emacs:
             case ShellOption::History:
                 return config::interactive_mode;
+            case ShellOption::Zle:
+                return interactive_mode;
+            case ShellOption::InteractiveComments:
+                return !config::is_zsh_mode();
             case ShellOption::Globskipdots:
             case ShellOption::Hashall:
-            case ShellOption::InteractiveComments:
             case ShellOption::Globasciiranges:
             case ShellOption::Sourcepath:
                 return true;

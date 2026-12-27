@@ -25,6 +25,7 @@
 "dirs": ["dirs", "Returns status 0 when it displays the directory stack. Returns nonzero on an error."]
 "disown": ["disown %1", "Returns status 0 when it removes the job from the shell job table. Returns nonzero if the job is unavailable."]
 "echo": ["echo hello", "Returns status 0 when it writes the text. Returns nonzero on a write error."]
+"emulate": ["cjsh --dialect zsh -c 'emulate -L zsh'", "Returns the command status with -c. Otherwise, returns 0 on success or 1 for invalid arguments."]
 "enable": ["enable -a", "Returns status 0 when it updates or lists builtins. Returns nonzero for an unknown builtin."]
 "eval": ["eval 'echo hello'", "Returns the status of the evaluated command. Returns nonzero if evaluation fails."]
 "exec": ["(exec /bin/echo hello)", "A successful replacement never returns. A failed replacement gives a nonzero status."]

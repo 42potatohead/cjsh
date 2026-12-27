@@ -354,14 +354,14 @@ static int print_esc(const char* escstart, bool octal_0) {
     return static_cast<int>(p - escstart - 1);
 }
 
-static void print_esc_string(const char* str) {
+static void print_esc_string(const std::string& value) {
     if (config::is_dash_mode() || config::is_ksh_mode() || config::is_zsh_mode()) {
         std::string decoded;
-        output_stopped = !append_echo_escapes(decoded, str);
+        output_stopped = !append_echo_escapes(decoded, value);
         printf_write(decoded);
         return;
     }
-    for (; *str && !output_stopped; str++) {
+    for (const char* str = value.c_str(); *str && !output_stopped; str++) {
         if (*str == '\\') {
             str += print_esc(str, true);
         } else {
@@ -436,13 +436,14 @@ static void printf_value(const char* fmt, T value) {
 }
 
 static void print_direc(std::string_view flags, char conversion, std::optional<int> field_width,
-                        std::optional<int> precision, const char* argument) {
+                        std::optional<int> precision, const std::string* argument) {
     if (conversion == 's' || conversion == 'c' || conversion == 'q') {
-        print_text(argument ? argument : "", conversion, flags, field_width.value_or(0), precision);
+        print_text(argument ? std::string_view(*argument) : std::string_view{}, conversion, flags,
+                   field_width.value_or(0), precision);
         return;
     }
     if (flags.empty() && !field_width && !precision && (conversion == 'd' || conversion == 'i')) {
-        const long long val = argument ? vstrtoimax(argument) : 0;
+        const long long val = argument ? vstrtoimax(argument->c_str()) : 0;
         char digits[32];
         const auto parsed = std::to_chars(digits, digits + sizeof(digits), val);
         if (parsed.ec == std::errc()) {
@@ -476,10 +477,10 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
         case 'x':
         case 'X': {
             if (conversion == 'd' || conversion == 'i') {
-                long long val = argument ? vstrtoimax(argument) : 0;
+                long long val = argument ? vstrtoimax(argument->c_str()) : 0;
                 printf_value(fmt_ptr, val);
             } else {
-                unsigned long long val = argument ? vstrtoumax(argument) : 0;
+                unsigned long long val = argument ? vstrtoumax(argument->c_str()) : 0;
                 printf_value(fmt_ptr, val);
             }
             break;
@@ -492,7 +493,7 @@ static void print_direc(std::string_view flags, char conversion, std::optional<i
         case 'F':
         case 'g':
         case 'G': {
-            long double val = argument ? vstrtold(argument) : 0.0;
+            long double val = argument ? vstrtold(argument->c_str()) : 0.0;
             printf_value(fmt_ptr, val);
             break;
         }
@@ -563,16 +564,14 @@ static void get_curr_arg(int pos, arg_cursor& ac) {
     }
 }
 
-static int print_formatted(const char* format, int argc, char** argv) {
-    if (argv == nullptr) {
-        argc = 0;  // the caller passes no array when it has no operands
-    }
+static int print_formatted(const std::string& format, int argc, const std::string* argv) {
+    const char* const end = format.data() + format.size();
     arg_cursor ac;
     ac.curr_arg = ac.curr_s_arg = ac.end_arg = ac.direc_arg = -1;
     ac.error = false;
     ac.error_msg.clear();
 
-    for (ac.f = format; *ac.f && !output_stopped; ac.f++) {
+    for (ac.f = format.data(); ac.f < end && !output_stopped; ac.f++) {
         if (*ac.f == '%') {
             ac.f++;
 
@@ -619,7 +618,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 }
                 long long width_value = 0;
                 if (ac.curr_arg >= 0 && ac.curr_arg < argc) {
-                    width_value = vstrtoimax(argv[ac.curr_arg]);
+                    width_value = vstrtoimax(argv[ac.curr_arg].c_str());
                 }
                 // std::llabs(LLONG_MIN) overflows, so compare both bounds.
                 if (width_value > kMaxPrintfFieldWidth || width_value < -kMaxPrintfFieldWidth) {
@@ -663,7 +662,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
                     }
                     long long precision_value = 0;
                     if (ac.curr_arg >= 0 && ac.curr_arg < argc) {
-                        precision_value = vstrtoimax(argv[ac.curr_arg]);
+                        precision_value = vstrtoimax(argv[ac.curr_arg].c_str());
                     }
                     if (precision_value > kMaxPrintfPrecision) {
                         report_format_error("precision too large");
@@ -722,7 +721,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 if (ac.curr_arg < 0 || ac.curr_arg >= argc || argv[ac.curr_arg][0] == '\0') {
                     epoch = std::time(nullptr);
                 } else {
-                    const long long raw_val = vstrtoimax(argv[ac.curr_arg]);
+                    const long long raw_val = vstrtoimax(argv[ac.curr_arg].c_str());
                     if (raw_val == -1) {
                         epoch = std::time(nullptr);
                     } else if (raw_val == -2) {
@@ -749,7 +748,7 @@ static int print_formatted(const char* format, int argc, char** argv) {
                         cap *= 2;
                     }
                 }
-                print_direc(flags, 's', field_width, precision, formatted.c_str());
+                print_direc(flags, 's', field_width, precision, &formatted);
                 continue;
             }
 
@@ -769,12 +768,12 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 return -1;
             }
 
+            const auto* argument =
+                ac.curr_arg >= 0 && ac.curr_arg < argc ? &argv[ac.curr_arg] : nullptr;
             if (conversion == 'b') {
-                const char* raw_arg =
-                    ac.curr_arg >= 0 && ac.curr_arg < argc ? argv[ac.curr_arg] : "";
                 if (flags.empty() && !field_width && !precision) {
-                    if (*raw_arg != '\0') {
-                        print_esc_string(raw_arg);
+                    if (argument) {
+                        print_esc_string(*argument);
                     }
                     if (output_stopped) {
                         break;
@@ -784,8 +783,8 @@ static int print_formatted(const char* format, int argc, char** argv) {
                 std::string decoded;
                 {
                     const ScopedPrintfCapture scoped_decode(decoded);
-                    if (*raw_arg != '\0') {
-                        print_esc_string(raw_arg);
+                    if (argument) {
+                        print_esc_string(*argument);
                     }
                 }
                 print_text(decoded, 'b', flags, field_width.value_or(0), precision);
@@ -793,20 +792,17 @@ static int print_formatted(const char* format, int argc, char** argv) {
                     break;
                 }
             } else if (conversion == 'q') {
-                const char* raw_arg =
-                    ac.curr_arg >= 0 && ac.curr_arg < argc ? argv[ac.curr_arg] : "";
-                const std::string escaped = shell_escape(raw_arg);
+                const std::string escaped = argument ? shell_escape(*argument) : shell_escape("");
                 print_text(escaped, 'q', flags, field_width.value_or(0), precision);
             } else {
-                print_direc(flags, conversion, field_width, precision,
-                            ac.curr_arg >= 0 && ac.curr_arg < argc ? argv[ac.curr_arg] : nullptr);
+                print_direc(flags, conversion, field_width, precision, argument);
             }
 
         } else if (*ac.f == '\\') {
             ac.f += print_esc(ac.f, false);
         } else {
             const char* literal_start = ac.f;
-            while (ac.f[1] != '\0' && ac.f[1] != '%' && ac.f[1] != '\\') {
+            while (ac.f + 1 < end && ac.f[1] != '%' && ac.f[1] != '\\') {
                 ++ac.f;
             }
             printf_write({literal_start, static_cast<size_t>(ac.f - literal_start + 1)});
@@ -894,27 +890,11 @@ int printf_command(const std::vector<std::string>& args) {
         output_stopped = false;
         const std::string& format = args[format_index];
         const size_t operand_count = args.size() - (format_index + 1);
-        std::array<char*, 16> small_argv{};
-        std::vector<char*> large_argv;
-        char** argv = nullptr;
-        if (operand_count > 0) {
-            if (operand_count <= small_argv.size()) {
-                for (size_t i = 0; i < operand_count; ++i) {
-                    small_argv[i] = const_cast<char*>(args[format_index + 1 + i].c_str());
-                }
-                argv = small_argv.data();
-            } else {
-                large_argv.reserve(operand_count);
-                for (size_t i = format_index + 1; i < args.size(); ++i) {
-                    large_argv.push_back(const_cast<char*>(args[i].c_str()));
-                }
-                argv = large_argv.data();
-            }
-        }
+        const std::string* argv = args.data() + format_index + 1;
         int argc = static_cast<int>(operand_count);
         int args_used;
         do {
-            args_used = print_formatted(format.c_str(), argc, argv);
+            args_used = print_formatted(format, argc, argv);
             if (args_used < 0) {
                 return config::is_dash_mode() ? 2 : 1;
             }
@@ -945,6 +925,9 @@ int printf_command(const std::vector<std::string>& args) {
         value = std::string();
         print_error({ErrorType::RUNTIME_ERROR, "printf", "cannot capture formatted output", {}});
         return 1;
+    }
+    if (config::is_ksh_mode() || config::is_bash_mode()) {
+        value.resize(std::min(value.find('\0'), value.size()));
     }
     if (!cjsh_env::set_shell_or_local_variable_value(shell.get(), variable, value)) {
         print_error(

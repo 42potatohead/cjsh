@@ -590,8 +590,7 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
         }
         const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
         if (part.kind == syntax::WordPartKind::Parameter &&
-            parameter_open_brace(part_text) != std::string_view::npos &&
-            !config::is_dash_mode() &&
+            parameter_open_brace(part_text) != std::string_view::npos && !config::is_dash_mode() &&
             !posix_parameter_supported(parameter_name(part_text)) &&
             (allow_runtime || part_text.find('[') == std::string_view::npos ||
              part_text[part_text.size() - 2] != ']')) {
@@ -5921,6 +5920,21 @@ bool ShellScriptInterpreter::evaluate_arithmetic_part(const syntax::WordPart& pa
     return true;
 }
 
+static std::string substitution_output(std::string value) {
+    if (!config::is_zsh_mode()) {
+        const auto nul = std::remove(value.begin(), value.end(), '\0');
+        if (nul != value.end()) {
+            value.erase(nul, value.end());
+            print_error({ErrorType::UNKNOWN_ERROR,
+                         ErrorSeverity::WARNING,
+                         "warning",
+                         "command substitution: ignored null byte in input",
+                         {}});
+        }
+    }
+    return string_utils::trim_trailing_newlines_copy(std::move(value));
+}
+
 // Run ${ command; } or ${| command; } in this shell. As in bash, the body has the
 // scope of a function: return ends it, and local and declare stay inside it.
 int ShellScriptInterpreter::execute_nofork_substitution(
@@ -6012,16 +6026,7 @@ int ShellScriptInterpreter::execute_nofork_substitution(
         }
     }
     cjsh_filesystem::safe_close(capture);
-    const auto nul = std::remove(value.begin(), value.end(), '\0');
-    if (nul != value.end()) {
-        value.erase(nul, value.end());
-        print_error({ErrorType::UNKNOWN_ERROR,
-                     ErrorSeverity::WARNING,
-                     "warning",
-                     "command substitution: ignored null byte in input",
-                     {}});
-    }
-    value = string_utils::trim_trailing_newlines_copy(std::move(value));
+    value = substitution_output(std::move(value));
     return status;
 }
 
@@ -6217,16 +6222,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             }
             check_expansion_signals();
             record_substitution_status(captured.exit_code < 0 ? 1 : captured.exit_code);
-            const auto nul = std::remove(captured.output.begin(), captured.output.end(), '\0');
-            if (nul != captured.output.end()) {
-                captured.output.erase(nul, captured.output.end());
-                print_error({ErrorType::UNKNOWN_ERROR,
-                             ErrorSeverity::WARNING,
-                             "warning",
-                             "command substitution: ignored null byte in input",
-                             {}});
-            }
-            out += string_utils::trim_trailing_newlines_copy(std::move(captured.output));
+            out += substitution_output(std::move(captured.output));
             return true;
         }
         default:
@@ -6998,6 +6994,8 @@ class FieldBuilder {
             if (started_ || !pending_) {
                 finish();
             }
+            // In Zsh a trailing non-whitespace IFS character starts an empty field.
+            started_ = config::is_zsh_mode();
             pending_ = false;
         }
     }
@@ -7329,10 +7327,9 @@ bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target
     const size_t subscript_close = text.rfind(']');
     if (config::is_zsh_mode() && subscript_open != std::string_view::npos &&
         subscript_close > subscript_open &&
-        variable_manager.is_associative_array(
-            std::string(text.substr(0, subscript_open)))) {
-        const auto subscript = text.substr(subscript_open + 1,
-                                           subscript_close - subscript_open - 1);
+        variable_manager.is_associative_array(std::string(text.substr(0, subscript_open)))) {
+        const auto subscript =
+            text.substr(subscript_open + 1, subscript_close - subscript_open - 1);
         if (subscript.size() >= 2 &&
             ((subscript.front() == '\'' && subscript.back() == '\'') ||
              (subscript.front() == '"' && subscript.back() == '"')) &&

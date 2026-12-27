@@ -152,8 +152,9 @@ std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
         }
         value += c;
     }
-    // A shell value cannot hold a NUL byte.
-    value.resize(std::min(value.find('\0'), value.size()));
+    if (!config::is_zsh_mode()) {
+        value.resize(std::min(value.find('\0'), value.size()));
+    }
     return value;
 }
 

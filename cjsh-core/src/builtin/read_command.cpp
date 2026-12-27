@@ -486,7 +486,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             input.append(chunk, avail);
             g_read_cache.pos = g_read_cache.len;
         }
-        if (delim_char != '\0') {
+        if (delim_char != '\0' && !config::is_zsh_mode()) {
             (void)input.erase(std::remove(input.begin(), input.end(), '\0'), input.end());
         }
     } else {
@@ -547,8 +547,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
             if (!options.exact_nchars && !escaped && options.delim.find(c) != std::string::npos) {
                 break;
             }
-            // A variable cannot hold a NUL byte, so ignore the byte as Bash and dash do.
-            if (c == '\0') {
+            if (c == '\0' && !config::is_zsh_mode()) {
                 continue;
             }
             input += c;

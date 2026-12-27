@@ -884,6 +884,10 @@ std::string quote_backslash_value(std::string_view value) {
     for (size_t i = 0; i < value.size(); ++i) {
         const char c = value[i];
         if (zsh) {
+            if (c == '\0') {
+                result += "$'\\0'";
+                continue;
+            }
             const size_t length = printable_length(value, i);
             if (length == 0) {
                 result += quote_ansi_value(value.substr(i, 1));
@@ -1064,8 +1068,11 @@ void setup_path_variables(const std::string& paths_file, const std::string& path
 
 namespace {
 
-// return identity and shell defaults for the caller to publish, while installing
-// some bootstrap values such as PWD, SHLVL, and prompts directly in process state.
+std::string_view default_ifs() {
+    return config::is_zsh_mode() ? std::string_view(" \t\n\0", 4) : " \t\n";
+}
+
+// Return the shell defaults. Set PWD, SHLVL, and the prompts in the process environment.
 std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     const struct passwd* pw, const std::string& directory) {
     std::vector<std::pair<std::string, std::string>> env_vars;
@@ -1112,10 +1119,11 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     (void)cjsh_env::set_process_env("PWD", current_path.c_str(), 1);
     // Like Bash, OLDPWD has the export attribute before its first value.
     cjsh_env::mark_exported("OLDPWD");
+    const std::string ifs(default_ifs());
     if (getenv("IFS") != nullptr) {
-        (void)env_vars.emplace_back("IFS", " \t\n");
+        (void)env_vars.emplace_back("IFS", ifs);
     } else {
-        cjsh_env::env_vars().insert_or_assign("IFS", " \t\n");
+        cjsh_env::env_vars().insert_or_assign("IFS", ifs);
     }
 
     int shlvl = 1;
@@ -1182,22 +1190,21 @@ bool is_valid_env_name(const std::string& name) {
 // the shell's default whitespace delimiters.
 std::string_view get_ifs_delimiters_view(std::string& storage) {
     static const std::string kIfsName = "IFS";
-    static constexpr std::string_view kDefaultIfs = " \t\n";
     if (shell) {
         if (auto* interpreter = shell->get_interpreter()) {
             const auto lookup = interpreter->get_variable_manager().find_plain_scalar_ptr(kIfsName);
             if (lookup.resolved) {
-                return lookup.value != nullptr ? std::string_view(*lookup.value) : kDefaultIfs;
+                return lookup.value != nullptr ? std::string_view(*lookup.value) : default_ifs();
             }
             if (auto value = interpreter->get_variable_manager().get_variable_if_set(kIfsName)) {
                 storage = std::move(*value);
                 return storage;
             }
-            return kDefaultIfs;
+            return default_ifs();
         }
     }
     const char* value = getenv("IFS");
-    return value != nullptr ? std::string_view(value) : kDefaultIfs;
+    return value != nullptr ? std::string_view(value) : default_ifs();
 }
 
 std::string get_ifs_delimiters() {

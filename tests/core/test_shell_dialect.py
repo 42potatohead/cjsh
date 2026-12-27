@@ -218,6 +218,7 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('printf -v v \'a\\0b\'; printf \'<%s:%s>\' "${#v}" "$v"', '<1:a>'),
         ('printf \'  foo\\nbar\\n\' | { read -rd \'\' v; printf \'%s:<%s>\' "$?" "$v"; }', '1:<foo\nbar\n>'),
         ('printf \'foo\\nbar,\' | { read -d , a b; printf \'<%s|%s>\' "$a" "$b"; }', '<foo\nbar|>'),
         ('read -n -1 </dev/null 2>/dev/null; echo status=$?; read -N invalid </dev/null 2>/dev/null; echo status=$?',
@@ -401,6 +402,21 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('x=$\'a\\0b\'; printf \'%s|%b|%q|%c\' "$x" "$x" "$x" "$x"', "a\x00b|a\x00b|a$'\\0'b|a"),
+        ("printf $'x\\0z: %s \\0 %s\\n' a b c d", 'x\x00z: a \x00 b\nx\x00z: c \x00 d\n'),
+        ("printf '%s:' $'\\0$'; print -r -- $'\\0.$'", '\x00$:\x00.$\n'),
+        ('s=$(printf \'a\\0b\'); echo "${#s}:$s"; printf \'%s\' "$s"; /usr/bin/printf \':%s\' "$s"',
+         '3:a\x00b\na\x00b:a'),
+        ('printf \'a\\0b\\n\' | { read x; printf \'%s:%s\' "${#x}" "$x"; }', '3:a\x00b'),
+        ('printf -v v \'a\\0b\'; printf \'[%s|%.2s|%4b]\' "$v" "$v" "$v"', '[a\x00b|a\x00| a\x00b]'),
+        ('printf \'x\\0y\\n\' >data; IFS= read -r v <data; printf \'%s\' "$v"', 'x\x00y'),
+        ('printf \'x\\0y\\n\' | { read a b; printf \'<%s|%s>\' "$a" "$b"; }', '<x|y>'),
+        ('set -- $(printf \'a\\0b\\0\'); printf \'%s:\' "$#"; printf \'[%s]\' "$@"', '3:[a][b][]'),
+        ('IFS=:; set -- $(printf \'a:b:\'); printf \'%s:\' "$#"; printf \'[%s]\' "$@"', '3:[a][b][]'),
+        ('unset IFS; set -- $(printf \'a\\0b\'); printf \'%s:\' "$#"; printf \'[%s]\' "$@"', '2:[a][b]'),
+        ('x=$(printf \'\\0x\\0\\n\\n\'); printf \'<%s|%s|%s>\' "$x" "${x#?}" "${x%?}"',
+         '<\x00x\x00|x\x00|\x00x>'),
+        ('x=$\'\\0\'; test -n "$x"; echo "$?:${#x}:${#IFS}"', '0:1:4\n'),
         ('printf \'a:b:\\n\' | { IFS=: read a b; printf \'<%s|%s>\' "$a" "$b"; }', '<a|b:>'),
         ('printf \'xx\\n\' | { IFS=x read a b; printf \'<%s|%s>\' "$a" "$b"; }', '<|x>'),
         ('printf \'yes\\n\' >data; read -t v <data; echo "$?:$v"; read -t </dev/null 2>/dev/null; echo "$?"',
@@ -760,6 +776,8 @@ def main():
 
     native("posix dialect flag", "cjshopt dialect status", "posix\n", flags=("--dialect", "posix"))
     bash = ("--dialect", "bash")
+    native("Bash printf -v ends the value at the first NUL",
+           r"""printf -v v 'a\0b'; printf '<%s:%s>' "${#v}" "$v" """, "<1:a>", flags=bash)
     native("Bash dialect flag", "cjshopt dialect status", "bash\n", flags=bash)
     native("Bash dialect assignment", "cjshopt dialect status", "bash\n", flags=("--dialect=bash",))
     native("runtime Bash dialect", "cjshopt dialect bash; cjshopt dialect status", "bash\n")

@@ -540,6 +540,18 @@ Use `cjshopt dialect status` to print the current name.
 Use `cjshopt dialect NAME` to change the mode for subsequent commands. The switch preserves explicit options and reads no startup files.
 Subshells and command substitutions inherit the mode. Their changes stay local.
 
+The three script dialects use the cjsh interpreter. You need the corresponding shells only for live comparisons.
+The table shows how the same input changes with the dialect.
+
+| Script | dash | ksh93 | Zsh |
+| --- | --- | --- | --- |
+| `s="a b"; set -- $s; echo "$#"` | `2` | `2` | `1` |
+| `a=(red blue); echo "${a[1]}"` | Syntax error | `blue` | `red` |
+| `echo word \| read x; echo "${x-unset}"` | `unset` | `word` | `word` |
+| `exit 3+4` | Status 2 | Status 3 | Status 7 |
+
+In all three modes, a script can assign to `PIPESTATUS`. The shell does not write pipeline results to this variable.
+
 ### dash
 
 The dash dialect uses the POSIX grammar. It leaves `POSIXLY_CORRECT` under the control of the script.
@@ -547,7 +559,12 @@ The dash dialect uses the POSIX grammar. It leaves `POSIXLY_CORRECT` under the c
 - Inside a function, `local x` inherits the outer value. A change to the local value stays in the function.
 - Outside a function, `local` ends a noninteractive script with status 2.
 - `local -` saves the current `set` options. The shell restores them when the function returns.
+- `unset` hides a local name until its function returns. It does not expose a variable from an outer scope.
+- `chdir` has the same effect as `cd`. Both commands use the first directory operand.
+- `read` requires a variable name. Use `read -p 'Name: ' name` for a prompt on a terminal.
+- Use `saved=$(trap)` to save the current handlers. A separate subshell such as `(trap)` resets caught signals.
 - Arithmetic rejects `**`, the comma operator, and `base#number`. In `++n`, both plus signs act as unary operators.
+- A variable in arithmetic must contain a number or an empty value. The shell does not evaluate its text as another expression.
 - `echo` interprets escapes. Only the first `-n` suppresses the newline. The command prints `-e` and `-E` as data.
 
 ### ksh93
@@ -555,11 +572,20 @@ The dash dialect uses the POSIX grammar. It leaves `POSIXLY_CORRECT` under the c
 A function that starts with `function name` has a separate variable scope. A function that starts with `name()` shares the caller's scope.
 Use `typeset` to declare a variable. Use `set -A name value ...` to replace an indexed array. The first index is zero.
 
+- Use `integer n=7` or `float price=1.25` to specify the numeric type.
+- Use `typeset -F 3 amount=1.25` to print three decimal places.
+- Use `nameref ref=name` to read or change `name` through `ref`. The expansion `${!ref}` gives the target name.
+- A function that starts with `function` gets its own `OPTIND` for `getopts`.
+- If a signal ends a command, `$?` gives 256 plus the signal number. An explicit `return` can also supply a value above 255.
+- Use `trap -p INT` to print the action for `INT`. Use `trap - INT` to reset it.
+
 KornShell and Zsh modes share these features.
 
 - In a noninteractive shell, `set -u` ends the script with status 1 when a variable expansion needs an unset value.
 - An assignment to a readonly variable ends a noninteractive script with status 1.
 - `print -r -- text` writes literal text. Use `-n` to omit the final newline.
+- Use `IFS=: read -rA parts` to read colon-separated fields into an array.
+- A brace list such as `{left,right}` repeats the result of a command substitution in the same word. It runs the command only once.
 - `whence` resolves command names. Use `-v` for descriptions or `-p` to search only `PATH`.
 - Arithmetic accepts decimal and scientific notation. A leading zero keeps the decimal base. Two integer operands use integer arithmetic.
 - Use `typeset -F x=1.5` for a variable with ten decimal places. Use `x+=2.25` to add to its value.
@@ -578,7 +604,15 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `text[2,4]=x` to replace three characters with one.
 - Use `"${(@)a}"` to keep separate arguments. Use `"${(j:,:)a}"` to join the elements with commas.
 - Use `${=text}` to split a scalar on `IFS` for one expansion.
+- Use `${(s.:.)text}` to split on colons. Use `${(s::)text}` to split into characters.
+- Use `${(P)name}` to expand the parameter that `name` identifies.
+- Use `${(U)text}`, `${(L)text}`, and `${(C)text}` to change case.
+- Use `${(u)a}` to omit duplicate elements in one expansion. Use `typeset -U a` to keep the array unique after assignments.
+- Use `${(o)a}` for ascending order or `${(O)a}` for descending order.
 - Read `$pipestatus` for the exit status of each pipeline command.
+- After a successful `[[ text =~ pattern ]]` test, `$MATCH` contains the match and `$match` contains the captures.
+- Use `**/*.txt` to search the current directory and its subdirectories. This pattern does not follow directory symlinks.
+- Use `setopt KSH_GLOB` to enable KornShell pattern groups such as `@(one|two)`.
 - Use `print -l -- "$@"` to print one argument per line.
 - Apply `:h`, `:t`, `:r`, `:e`, `:l`, and `:u` to parameters. For example, `${path:t:r}` removes the directory and final extension.
 - Use `${text:s/old/new/}` to replace the first occurrence of `old` with `new`.
@@ -588,7 +622,7 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 
 `setopt` and `unsetopt` ignore case and underscores in option names. The prefix `NO` reverses the option.
 Use `[[ -o NAME ]]` to test an option.
-The supported names are `ALIASES`, `ALL_EXPORT`, `AUTO_CD`, `CASE_GLOB`, `CLOBBER`, `ERR_EXIT`, `EXTENDED_GLOB`, `GLOB`, `GLOB_DOTS`, `GLOB_SUBST`, `KSH_ARRAYS`, `NOMATCH`, `NULL_GLOB`, `PIPE_FAIL`, `SH_WORD_SPLIT`, `UNSET`, `VERBOSE`, and `XTRACE`.
+The supported names are `ALIASES`, `ALL_EXPORT`, `AUTO_CD`, `CASE_GLOB`, `CLOBBER`, `ERR_EXIT`, `EXTENDED_GLOB`, `GLOB`, `GLOB_DOTS`, `GLOB_SUBST`, `KSH_ARRAYS`, `KSH_GLOB`, `NOMATCH`, `NULL_GLOB`, `PIPE_FAIL`, `SH_WORD_SPLIT`, `UNSET`, `VERBOSE`, and `XTRACE`.
 
 ## Experimental Bash dialect
 

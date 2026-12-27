@@ -470,6 +470,10 @@ def main():
            "value=global\nitem=bar\nitems=( one two )\n", flags=zsh)
     native("Zsh typeset rejects array append syntax",
            'typeset s=abc; echo "$s"; typeset s+=(d e f); echo bad', "abc\n", 1, zsh)
+    native("Zsh preserves quotes in associative array keys",
+           'typeset -A a; a["foo"]=bar; print -r -- "<${a[foo]}>:<${a[\\"foo\\"]}>"; '
+           'typeset -p a',
+           '<>:<bar>\n' + "typeset -A a=( ['\"foo\"']=bar )\n", flags=zsh)
     native("Zsh export rejects the Bash unexport option",
            'value=old; export value; export -n value=new; echo "status=$? value=$value"; '
            'printenv value',

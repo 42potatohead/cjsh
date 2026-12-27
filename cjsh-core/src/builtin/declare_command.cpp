@@ -736,7 +736,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
              opts.nameref_action == AttributeAction::Set)) {
             if (config::is_zsh_mode()) {
                 throw InterpreterError(base_name + ": readonly variable",
-                                       InterpreterError::Kind::ListAbort);
+                                       InterpreterError::Kind::Parameter);
             }
             fail(base_name + ": readonly variable");
             continue;

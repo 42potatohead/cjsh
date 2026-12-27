@@ -8073,6 +8073,14 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         fields.quoted(joined(values));
                         break;
                     }
+                    if (config::is_zsh_mode() && quoted && !array->star &&
+                        array->name != "@" && values.empty() &&
+                        !variable_manager.is_indexed_array(array->name) &&
+                        !variable_manager.is_associative_array(array->name) &&
+                        !variable_manager.variable_is_set(array->name)) {
+                        fields.quoted("");
+                        break;
+                    }
                     // Unquoted, bash 5.3 joins the parameters with the first IFS
                     // character and splits the result. So an empty parameter is a field
                     // when IFS has no whitespace.

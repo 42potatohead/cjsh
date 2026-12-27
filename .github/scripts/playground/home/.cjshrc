@@ -1,1 +1,2 @@
 # Press Up for an example. Press Ctrl+R to search the command history.
+cjshopt multiline-max-lines 28

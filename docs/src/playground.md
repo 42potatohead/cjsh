@@ -26,7 +26,21 @@ grep '^404' logs/requests.log | cut -d' ' -f2 | sort | uniq -c
 
 The pipeline counts requests for each missing page. It finds two requests for `/guide` and one for `/favicon.ico`.
 
-## Run a script
+## Edit a script in history
+
+Select **↑ Previous** three times in a new session to see the prime calculator.
+You can also press ++ctrl+r++, type a search term, and press ++tab++ to see the code.
+Change the number on the last line. Press ++enter++ to run the script.
+
+| Search term | Last line | What it does |
+| --- | --- | --- |
+| `primes` | `primes 50` | Lists the prime numbers through 50. |
+| `fibonacci` | `fibonacci 12` | Prints the first 12 Fibonacci numbers. |
+| `vampire` | `vampire 1260` | Finds two factors that use the digits of a four-digit number, such as `1260 = 21 * 60`. |
+
+Each script defines a function for this session. After you run the first example, try `primes 100`.
+
+## Save the output
 
 Type `cat he` and press ++tab++ to complete the filename. Run these commands to read the script and save its output.
 

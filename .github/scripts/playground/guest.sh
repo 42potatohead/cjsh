@@ -12,8 +12,15 @@ cp /busybox/busybox /build/cjsh "$root/bin/"
 ln -s busybox "$root/bin/sh"
 cp init "$root/"
 cp -R home/. "$root/home/web_user/"
-# cjsh matches both the command and the directory when it removes duplicates.
-awk '{ print "# cwd=/home/web_user"; print }' history.txt > "$root/home/web_user/.cache/cjsh/history.txt"
+# Each paragraph becomes one editable command. cjsh uses the directory to detect duplicates.
+awk 'BEGIN { RS = "" }
+    {
+        sub(/\n$/, "")
+        gsub(/\\/, "\\\\\\\\")
+        gsub(/\n/, "\\n")
+        print "# cwd=/home/web_user"
+        print
+    }' history.txt > "$root/home/web_user/.cache/cjsh/history.txt"
 touch "$root/home/web_user/.cache/cjsh/.first_boot"
 echo 'web_user:x:1000:1000:Playground:/home/web_user:/bin/cjsh' > "$root/etc/passwd"
 echo 'web_user:x:1000:' > "$root/etc/group"

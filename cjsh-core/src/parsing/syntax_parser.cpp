@@ -286,6 +286,12 @@ bool is_declaration_command(const Word& word, std::string_view source) {
             return name == "local" || name == "let";
         case 'e':
             return name == "export" || name == "eval";
+        case 'f':
+            return name == "float";
+        case 'i':
+            return name == "integer";
+        case 'n':
+            return name == "nameref";
         case 'r':
             return name == "readonly";
         default:

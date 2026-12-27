@@ -171,7 +171,7 @@ class ShellScriptInterpreter {
 
     long long evaluate_arithmetic_expression(std::string_view expr,
                                              std::optional<double>* real = nullptr);
-    static std::string format_decimal(double value, bool fixed, int precision = 10);
+    static std::string format_decimal(double value, bool fixed, int precision = -1);
     // Evaluate the subscript of an indexed array. Errors throw SubscriptError.
     long long evaluate_subscript(std::string_view expr);
     long long evaluate_value_subscript(std::string_view expr);

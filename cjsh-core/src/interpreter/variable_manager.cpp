@@ -388,10 +388,13 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint8
     std::uint8_t& bits = (*attrs_map)[name];
     if (enable) {
         if ((mask & AttrInteger) != 0) {
-            bits = static_cast<std::uint8_t>(bits & ~AttrFloat);
+            bits = static_cast<std::uint8_t>(bits & ~(AttrFloat | AttrExponent));
         }
-        if ((mask & AttrFloat) != 0) {
-            bits = static_cast<std::uint8_t>(bits & ~AttrInteger);
+        if ((mask & (AttrFloat | AttrExponent)) != 0) {
+            bits = static_cast<std::uint8_t>(bits & ~(AttrInteger | AttrExponent));
+        }
+        if ((mask & AttrExponent) != 0) {
+            bits = static_cast<std::uint8_t>(bits & ~(AttrInteger | AttrFloat));
         }
         if ((mask & AttrLowercase) != 0) {
             bits = static_cast<std::uint8_t>(bits & ~(AttrUppercase | AttrCapitalize));
@@ -408,7 +411,7 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint8
         if (bits == AttrNone) {
             (void)attrs_map->erase(name);
         }
-        if ((mask & AttrFloat) != 0) {
+        if ((mask & (AttrFloat | AttrExponent)) != 0) {
             if (local_scope && !force_global && !local_float_precision_stack.empty()) {
                 const size_t frame = find_local_frame(name);
                 if (frame < local_float_precision_stack.size()) {
@@ -489,7 +492,7 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
         return append ? (current + value) : value;
     }
     std::string out;
-    if ((attrs & AttrFloat) != 0 && shell && shell->get_interpreter()) {
+    if ((attrs & (AttrFloat | AttrExponent)) != 0 && shell && shell->get_interpreter()) {
         const auto number = [](const std::string& text) {
             std::optional<double> real;
             const auto integer =
@@ -497,7 +500,8 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
             return real.value_or(static_cast<double>(integer));
         };
         const double rhs = number(value);
-        out = ShellScriptInterpreter::format_decimal(append ? number(current) + rhs : rhs, true,
+        const bool fixed = (attrs & AttrFloat) != 0;
+        out = ShellScriptInterpreter::format_decimal(append ? number(current) + rhs : rhs, fixed,
                                                      get_float_precision(name));
     } else if ((attrs & AttrInteger) != 0 && shell != nullptr &&
                shell->get_interpreter() != nullptr) {
@@ -1652,7 +1656,7 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
     if (attributes != AttrNone) {
         local_attribute_stack.back()[name] = attributes;
     }
-    if (local && (attributes & AttrFloat) != 0) {
+    if (local && (attributes & (AttrFloat | AttrExponent)) != 0) {
         const auto precision = local_float_precision_stack[frame].find(name);
         if (precision != local_float_precision_stack[frame].end()) {
             local_float_precision_stack.back()[name] = precision->second;

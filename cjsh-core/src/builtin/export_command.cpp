@@ -392,7 +392,8 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
             bool invalid_subscript = false;
-            removed = interpreter->get_variable_manager().unset_variable(name, &invalid_subscript);
+            removed = interpreter->get_variable_manager().unset_variable(name, &invalid_subscript,
+                                                                         !config::is_zsh_mode());
             if (invalid_subscript) {
                 success = false;
                 continue;

@@ -3678,6 +3678,26 @@ namespace {
 
 using ArrayFields = ShellScriptInterpreter::ArrayFields;
 
+std::optional<char> zsh_associative_quote(std::string_view source_key) {
+    if (source_key.size() >= 2 && ((source_key.front() == '\'' && source_key.back() == '\'') ||
+                                   (source_key.front() == '"' && source_key.back() == '"'))) {
+        return source_key.front();
+    }
+    return std::nullopt;
+}
+
+std::string expand_zsh_associative_key(std::string_view source_key, std::string expanded_key) {
+    if (const auto quote = zsh_associative_quote(source_key)) {
+        return std::string(1, *quote) + expanded_key + *quote;
+    }
+    if (source_key.find('$') == std::string_view::npos &&
+        source_key.find(static_cast<char>(0x60)) == std::string_view::npos &&
+        source_key.find('\\') == std::string_view::npos) {
+        return std::string(source_key);
+    }
+    return expanded_key;
+}
+
 std::string_view zsh_array_flag(std::string_view& expr) {
     if (expr.size() < 3 || expr.front() != '(') {
         return {};
@@ -4708,13 +4728,7 @@ std::string ShellScriptInterpreter::expand_parameter_name(const syntax::WordPart
             if (config::is_zsh_mode()) {
                 const std::string_view raw_key =
                     source.substr(subscript.begin, subscript.end - subscript.begin);
-                const bool quoted_key =
-                    raw_key.size() >= 2 &&
-                    ((raw_key.front() == '\'' && raw_key.back() == '\'') ||
-                     (raw_key.front() == '"' && raw_key.back() == '"'));
-                if (quoted_key) {
-                    key = std::string(1, raw_key.front()) + key + raw_key.back();
-                }
+                key = expand_zsh_associative_key(raw_key, std::move(key));
             } else {
                 key = cjsh_env::quote_shell_value(key);
             }
@@ -4936,16 +4950,7 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
         if (config::is_zsh_mode() && variable_manager.is_associative_array(array.name)) {
             const std::string_view source_key =
                 source.substr(subscript->begin, subscript->end - subscript->begin);
-            const bool quoted_key =
-                source_key.size() >= 2 &&
-                ((source_key.front() == '\'' && source_key.back() == '\'') ||
-                 (source_key.front() == '"' && source_key.back() == '"'));
-            if (quoted_key) {
-                key = std::string(1, source_key.front()) + key + source_key.back();
-            } else if (source_key.find('$') == std::string_view::npos &&
-                       source_key.find(static_cast<char>(0x60)) == std::string_view::npos) {
-                key.assign(source_key);
-            }
+            key = expand_zsh_associative_key(source_key, std::move(key));
         }
         const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
         const bool length = parameter_name(text).front() == '#';
@@ -6858,7 +6863,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             }
             return set_last_status(status);
         }
-        if (!variable_manager.assign_variable(normalized_target, rhs_value, append)) {
+        if (!variable_manager.assign_variable(normalized_target, rhs_value, append,
+                                              !config::is_zsh_mode())) {
             if (config::is_bash_mode()) {
                 list_abort_ = true;
             }
@@ -7377,9 +7383,7 @@ bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target
         variable_manager.is_associative_array(std::string(text.substr(0, subscript_open)))) {
         const auto subscript =
             text.substr(subscript_open + 1, subscript_close - subscript_open - 1);
-        if (subscript.size() >= 2 &&
-            ((subscript.front() == '\'' && subscript.back() == '\'') ||
-             (subscript.front() == '"' && subscript.back() == '"'))) {
+        if (zsh_associative_quote(subscript)) {
             if (subscript.find('$') == std::string_view::npos &&
                 subscript.find(static_cast<char>(0x60)) == std::string_view::npos) {
                 out.assign(text);

@@ -135,7 +135,8 @@ class VariableManager {
     void restore_temporary_scalar(const TempScalarSnapshot& snapshot);
     void set_environment_variable(const std::string& name, const std::string& value);
     void set_pipeline_status_array(const std::vector<int>& statuses);
-    bool assign_variable(const std::string& target, const std::string& value, bool append = false);
+    bool assign_variable(const std::string& target, const std::string& value, bool append = false,
+                         bool expand_subscript = true);
     // Append suffix to the scalar value of target, as assign_variable with append.
     // A global scalar grows in place, so the time does not depend on its length.
     bool append_to_variable(const std::string& target, std::string_view suffix);
@@ -189,7 +190,8 @@ class VariableManager {
     // attributes that the name has in the previous scope.
     void declare_local(const std::string& name, bool inherit);
     bool unset_local_variable(const std::string& name);
-    bool unset_variable(const std::string& target, bool* invalid_subscript = nullptr);
+    bool unset_variable(const std::string& target, bool* invalid_subscript = nullptr,
+                        bool expand_subscript = true);
     void mark_local_as_exported(const std::string& name);
     // The number of environment values that the current function scope restores at its end.
     size_t saved_export_count() const;
@@ -338,7 +340,8 @@ class VariableManager {
     IndexedArray& prepare_indexed_array(const std::string& name, bool local_scope,
                                         bool keep_existing_values);
     bool assign_array_element_value(const std::string& name, const std::string& index_expr,
-                                    const std::string& value, bool append, bool local_scope);
+                                    const std::string& value, bool append, bool local_scope,
+                                    bool expand_subscript = true);
     bool assign_zsh_range(const std::string& name, std::string_view subscript,
                           const std::vector<ArrayElement>& elements, bool append, bool local_scope);
     void assign_indexed_elements(const std::string& name, size_t frame, IndexedArray& array,

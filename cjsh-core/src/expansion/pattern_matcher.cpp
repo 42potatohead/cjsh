@@ -51,10 +51,6 @@
 
 namespace {
 
-bool ksh_glob_pattern_enabled() {
-    return config::is_zsh_mode() ? config::ksh_glob_enabled : config::extglob_enabled;
-}
-
 enum class PatternNodeKind : std::uint8_t {
     Literal,
     AnyCharacter,
@@ -287,7 +283,7 @@ class GlobPatternParser {
             if (ch == '\\' && position_ + 1 < pattern_.size()) {
                 ++position_;
                 read_literal(node);
-            } else if ((ksh_glob_pattern_enabled() && is_extglob_operator(ch) &&
+            } else if ((config::extglob_enabled && is_extglob_operator(ch) &&
                         position_ + 1 < pattern_.size() && pattern_[position_ + 1] == '(' &&
                         !unclosed_groups_[position_]) ||
                        (config::is_zsh_mode() && ch == '(')) {
@@ -708,7 +704,7 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
     constexpr size_t kCacheSize = 64;
     thread_local std::array<std::optional<CompiledPattern>, kCacheSize> cache;
     const size_t len = pattern.size();
-    const bool extglob_enabled = ksh_glob_pattern_enabled();
+    const bool extglob_enabled = config::extglob_enabled;
     size_t h = len * 131U + static_cast<size_t>(extglob_enabled) * 17U +
                static_cast<size_t>(config::is_zsh_mode()) * 19U +
                static_cast<size_t>(top_level_alternatives) * 31U;

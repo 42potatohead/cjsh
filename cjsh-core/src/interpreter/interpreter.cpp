@@ -262,6 +262,9 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
         case InterpreterError::Kind::Command:
             status = 1;
             break;
+        case InterpreterError::Kind::ShellExit:
+            status = cjsh_env::script_error_exit(1);
+            break;
         case InterpreterError::Kind::Arithmetic:
             is_arithmetic = true;
             if (config::is_ksh_mode() || config::is_zsh_mode()) {

@@ -44,6 +44,7 @@ class InterpreterError : public std::runtime_error {
         Nesting,
         Command,
         ListAbort,
+        ShellExit,
         GlobNoMatch,
         Arithmetic,
         SignalExit

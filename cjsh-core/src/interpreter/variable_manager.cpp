@@ -1464,15 +1464,24 @@ bool VariableManager::set_nameref(const std::string& name, const std::string& ta
         if (!is_valid_identifier(parsed.name)) {
             return false;
         }
-        if (parsed.has_index && !is_array_join_index(parsed.index)) {
+        if (parsed.has_index) {
             if (is_associative_array(parsed.name)) {
-                const std::string key = normalize_associative_key(parsed.index);
+                const auto key = normalize_associative_key(parsed.index, false);
                 normalized_target = parsed.name + '[' + cjsh_env::quote_shell_value(key) + ']';
-            } else if (trim_ascii_view(parsed.index).empty() ||
-                       trim_ascii_view(parsed.index).front() != '-') {
-                if (const auto index = evaluate_array_index_expression(parsed.index)) {
-                    normalized_target = parsed.name + '[' + std::to_string(*index) + ']';
+            } else if (parsed.index.empty()) {
+                normalized_target = parsed.name;
+            } else {
+                // Ksh evaluates an integer index once, when it creates the reference.
+                const auto* array = is_local_variable(parsed.name) ? get_local_array(parsed.name)
+                                                                   : get_global_array(parsed.name);
+                const auto index = parsed.index.find_first_of("$`") == std::string::npos
+                                       ? evaluate_array_index_expression(parsed.index, array)
+                                       : std::nullopt;
+                if (!index) {
+                    throw InterpreterError("typeset: " + parsed.index + ": invalid array index",
+                                           InterpreterError::Kind::ShellExit);
                 }
+                normalized_target = parsed.name + '[' + std::to_string(*index) + ']';
             }
             if (!parse_array_reference(normalized_target, parsed)) {
                 return false;
@@ -1693,7 +1702,10 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
         start = 0;
     }
     if (start < 0) {
-        return values;
+        if (!config::is_ksh_mode()) {
+            return values;
+        }
+        start = 0;
     }
     if (config::is_zsh_mode() && !indexed->empty() && count > 0 &&
         start <= indexed->rbegin()->first) {
@@ -1798,7 +1810,9 @@ void VariableManager::assign_indexed_elements(const std::string& name, size_t fr
             const std::string message = config::is_ksh_mode() && out_of_bounds
                                             ? name + ": subscript out of range"
                                             : array_element_text(element) + ": bad array subscript";
-            throw InterpreterError(message, InterpreterError::Kind::ListAbort);
+            throw InterpreterError(message, config::is_ksh_mode() && out_of_bounds
+                                                ? InterpreterError::Kind::Parameter
+                                                : InterpreterError::Kind::ListAbort);
         }
         std::string& slot = array[*index];
         slot = transform_assigned_value(name, frame, slot, element.value, element.append);
@@ -2387,7 +2401,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (!index) {
             if (out_of_bounds && config::is_ksh_mode()) {
                 throw InterpreterError(key + ": subscript out of range",
-                                       InterpreterError::Kind::ListAbort);
+                                       InterpreterError::Kind::Parameter);
             }
             if (out_of_bounds && include_value && !config::is_posix_mode() &&
                 !config::is_zsh_mode()) {
@@ -3207,7 +3221,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     if (!index.has_value()) {
         if (config::is_ksh_mode() && out_of_bounds) {
             throw InterpreterError(name + ": subscript out of range",
-                                   InterpreterError::Kind::ListAbort);
+                                   InterpreterError::Kind::Parameter);
         }
         throw bad_subscript();
     }
@@ -3367,6 +3381,9 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
             }
         }
         if (parsed.has_index && target.find('[') != std::string::npos) {
+            if (config::is_ksh_mode() && evaluate_array_index_expression(parsed.index) == 0) {
+                return target;
+            }
             return '[' + target;  // As in Bash, an index after array[0] is not valid.
         }
         if (parsed.has_index) {

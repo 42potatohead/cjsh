@@ -1274,67 +1274,76 @@ def main():
            "test=0\nbracket=0\n", flags=bash_assoc)
 
     ksh = ("--dialect", "ksh93")
-    native("Ksh read of unbound nameref stops script",
-           'typeset -n ref; echo before; echo "ref=$ref"; echo after', "before\n", 1, ksh)
     empty_nameref_array = 'typeset -n ref; echo hi; ref=(x y); echo ref=$ref'
-    native("Ksh array assignment replaces an unbound nameref", empty_nameref_array,
-           "hi\nref=x\n", flags=ksh)
     reference = os.environ.get("CJSH_KSH93_REFERENCE")
-    if reference:
-        reference_cases = (
-            ("unbound nameref read", 'typeset -n ref; echo before; echo "ref=$ref"; echo after',
-             (1, "before\n")),
-            ("array assignment clears unbound nameref", empty_nameref_array,
-             (0, "hi\nref=x\n")),
-            ("associative declaration rejects indexed values",
-             'typeset -A m=(one foo); echo after', (1, "")),
-            ("associative append rejects indexed values",
-             'typeset -A m=([old]=v); m+=(one foo); echo after', (1, "")),
-            ("redirect descriptors accept one digit only",
-             "echo hi 9>&1; echo hi 99>&1; echo hi 100>&1",
-             (0, "hi\nhi 99\nhi 100\n")),
-            ("reject nonnumeric descriptor duplication",
-             "target=not-a-file-unit; echo one 1>&$target; echo status=$?",
-             (0, "status=1\n")),
-            ("closed self-duplication fails",
-             ": 3>&3; echo after", (1, "")),
-            ("closed descriptor move fails",
-             ": 3>&3-; echo after", (1, "")),
-            ("special builtin redirection failure stops the script",
-             ": >/dev/null 2> /; echo after", (1, "")),
-            ("append to both streams is unsupported",
-             "echo hi &>> /dev/null", (3, "")),
-            ("named descriptor closes after each command",
-             "echo {myvar}>/dev/stdout; starting_fd=$myvar; "
-             "echo x= {myvar}>/dev/stdout; echo $((myvar-starting_fd))",
-             (0, "\nx=\n0\n")),
-        )
-        for label, script, expected in reference_cases:
+    reference_cases = (
+        ("unbound nameref read", 'typeset -n ref; echo before; echo "ref=$ref"; echo after',
+         (1, "before\n")),
+        ("array assignment clears unbound nameref", empty_nameref_array,
+         (0, "hi\nref=x\n")),
+        ("associative declaration rejects indexed values",
+         'typeset -A m=(one foo); echo after', (1, "")),
+        ("associative append rejects indexed values",
+         'typeset -A m=([old]=v); m+=(one foo); echo after', (1, "")),
+        ("redirect descriptors accept one digit only",
+         "echo hi 9>&1; echo hi 99>&1; echo hi 100>&1",
+         (0, "hi\nhi 99\nhi 100\n")),
+        ("reject nonnumeric descriptor duplication",
+         "target=not-a-file-unit; echo one 1>&$target; echo status=$?",
+         (0, "status=1\n")),
+        ("closed self-duplication fails",
+         ": 3>&3; echo after", (1, "")),
+        ("closed descriptor move fails",
+         ": 3>&3-; echo after", (1, "")),
+        ("special builtin redirection failure stops the script",
+         ": >/dev/null 2> /; echo after", (1, "")),
+        ("append to both streams is unsupported",
+         "echo hi &>> /dev/null", (3, "")),
+        ("named descriptor closes after each command",
+         "echo {myvar}>/dev/stdout; starting_fd=$myvar; "
+         "echo x= {myvar}>/dev/stdout; echo $((myvar-starting_fd))",
+         (0, "\nx=\n0\n")),
+        ("quoted indexed subscript uses arithmetic",
+         "a['foo']=bar; echo ${a['foo']}", (0, "bar\n")),
+        ("spaced compound assignment",
+         "a= (1 '2 3'); echo $a", (0, "1\n")),
+        ("out of range assignment stops the script",
+         "a[9]=x; a[-11]=E; echo after", (1, "")),
+        ("out of range read stops the script",
+         "a=(0 1 2 3 4); unset a[1]; unset a[4]; "
+         "echo before; echo ${a[-5]}; echo after",
+         (1, "before\n")),
+        ("negative array slice clamps to the first element",
+         'a=(v0 v1); echo "[${a[@]: -3}]"', (0, "[v0 v1]\n")),
+        ("negative positional slice includes zero",
+         'set -- a b; [[ ${@: -4} == "$0"* ]]; echo status=$?',
+         (0, "status=0\n")),
+        ("all empty array values use the null default",
+         'a=("" ""); echo "${a[@]:-empty}"', (0, "empty\n")),
+        ("nameref assignment to indexed target",
+         "a=(X Y Z); typeset -n ref='a[0]'; ref[0]=foo; "
+         "echo status=$?; echo ${a[@]}",
+         (0, "status=0\nfoo Y Z\n")),
+        ("nameref rejects whole-array subscript",
+         "typeset -n ref='a[@]'; echo after", (1, "")),
+        ("nameref rejects command substitution in subscript",
+         "typeset -n ref='a[$(echo 2) + 1]'; echo after", (1, "")),
+        ("Ksh rejects Bash indirect array defaults",
+         '(echo "${!a[@]-default}"); echo status=$?', (0, "status=1\n")),
+    )
+    for label, script, expected in reference_cases:
+        native("Ksh " + label, script, expected[1], expected[0], ksh)
+        if reference:
             result = run(reference, [], script)
             check("Ksh reference " + label, result[:2], expected)
     native("Ksh accepts maximum indexed array subscript", "a[4194303]=x; echo ${a[4194303]}",
            "x\n", flags=ksh)
-    native("Ksh redirect descriptors accept one digit only",
-           "echo hi 9>&1; echo hi 99>&1; echo hi 100>&1",
-           "hi\nhi 99\nhi 100\n", flags=ksh)
-    native("Ksh rejects nonnumeric descriptor duplication",
-           "target=not-a-file-unit; echo one 1>&$target; echo status=$?",
-           "status=1\n", flags=ksh)
-    native("Ksh rejects closed self-duplication", ": 3>&3; echo after", "", 1, ksh)
-    native("Ksh rejects moving a closed descriptor", ": 3>&3-; echo after", "", 1, ksh)
     native("Ksh validates the source after earlier redirections",
            ": 8>f 8>&8; echo open=$?; : 8>&- 8>&8; echo after", "open=0\n", 1, ksh)
     native("Ksh applies special builtin rules to the expanded name",
            'name=:; "$name" 9>&9; echo after', "", 1, ksh)
     native("Ksh command prefix suppresses fatal special builtin errors",
            "command : 9>&9; echo status=$?", "status=1\n", flags=ksh)
-    native("Ksh stops after special builtin redirection failure",
-           ": >/dev/null 2> /; echo after", "", 1, ksh)
-    native("Ksh rejects append to both streams", "echo hi &>> /dev/null", "", 3, ksh)
-    native("Ksh closes named descriptors after each command",
-           "echo {myvar}>/dev/stdout; starting_fd=$myvar; "
-           "echo x= {myvar}>/dev/stdout; echo $((myvar-starting_fd))",
-           "\nx=\n0\n", flags=ksh)
     native("Ksh regex keeps quoted ERE metacharacters active",
            '[[ + =~ "+" ]]; echo plus=$?; [[ z =~ "." ]]; echo dot=$?',
            "plus=1\ndot=0\n", flags=ksh)

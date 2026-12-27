@@ -3885,6 +3885,9 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
         return std::nullopt;
     }
     const auto operation = expr.substr(bracket + 3);
+    if (keys && !operation.empty() && config::is_ksh_mode()) {
+        throw InterpreterError("bad substitution", InterpreterError::Kind::Parameter);
+    }
     if (!operation.empty() && (keys || !parameter_operation_at(operation, 0))) {
         return std::nullopt;
     }
@@ -4842,6 +4845,9 @@ std::string ShellScriptInterpreter::expand_parameter_name(const syntax::WordPart
                 key = cjsh_env::quote_shell_value(key);
             }
         } else if (key.empty() || key.find_first_not_of("0123456789") != std::string::npos) {
+            if (config::is_ksh_mode()) {
+                key.erase(std::remove(key.begin(), key.end(), '\''), key.end());
+            }
             // Evaluate the subscript one time, and report its errors here.
             const long long index = evaluate_subscript(key);
             key = std::to_string(index);
@@ -5152,7 +5158,10 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const bool zsh_array = config::is_zsh_mode() && !array_element &&
                            (positional || variable_manager.is_indexed_array(array.name) ||
                             variable_manager.is_associative_array(array.name));
-    const bool null = zsh_array              ? values.empty()
+    const bool null = zsh_array ? values.empty()
+                      : config::is_ksh_mode() && check_null && !positional
+                          ? std::all_of(values.begin(), values.end(),
+                                        [](const auto& value) { return value.empty(); })
                       : quoted && array.star ? join_array(values, array, quoted).empty()
                                              : values.size() == 1 && values.front().empty();
     const bool present = (zsh_array || !values.empty()) && !(check_null && null);
@@ -5308,11 +5317,12 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
             values.clear();
             const auto count = static_cast<long long>(flags::get_positional_parameter_count());
             long long remaining = *length;
-            if (start == 0) {
+            if (start == 0 || (config::is_ksh_mode() && start < -count)) {
                 if (remaining > 0) {
                     values.push_back(variable_manager.get_variable_value("0"));
                     --remaining;
                 }
+                start = 0;
             } else {
                 start += start > 0 ? -1 : count;
                 if (start < 0 && config::is_zsh_mode()) {
@@ -5352,6 +5362,9 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
         }
     } else if (start < 0) {
         start += size;
+        if (config::is_ksh_mode() && start < 0) {
+            start = 0;
+        }
     }
     if (start < 0 && config::is_zsh_mode()) {
         start = 0;

@@ -177,11 +177,11 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
     if (pos_ >= text_.size()) {
         return 0;
     }
-    if (!floating_ && !dash_) {
+    if (!floating_) {
         if (long long simple = 0; evaluate_simple(simple)) {
             return simple;
         }
-        if (long long cached = 0; evaluate_cached_bytecode(expr, cached)) {
+        if (long long cached = 0; !dash_ && evaluate_cached_bytecode(expr, cached)) {
             return cached;
         }
     }
@@ -261,8 +261,8 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
         return item.name.empty() ? item.number : read(item.name);
     };
 
-    // Prefix increment and decrement on a plain identifier: ++x, --x.
-    if (at + 2 < size &&
+    // dash parses ++ and -- as separate signs, both before and after a name.
+    if (!dash_ && at + 2 < size &&
         ((data[at] == '+' && data[at + 1] == '+') || (data[at] == '-' && data[at + 1] == '-'))) {
         const bool inc = data[at] == '+';
         at += 2;
@@ -297,7 +297,7 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
     const char n = (at + 1 < size) ? data[at + 1] : '\0';
 
     // Postfix increment and decrement on a plain identifier: x++, x--.
-    if (!left.name.empty() && ((c == '+' && n == '+') || (c == '-' && n == '-'))) {
+    if (!dash_ && !left.name.empty() && ((c == '+' && n == '+') || (c == '-' && n == '-'))) {
         at += 2;
         spaces();
         if (at == size) {
@@ -1033,8 +1033,8 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(Op prefix) {
     if (has_subscript && skip_ == 0 && fast_target_resolver_ != nullptr) {
         std::string resolved = fast_target_resolver_(fast_context_, name);
         if (!resolved.empty()) {
-            resolved_names_.push_back(std::move(resolved));
-            name = resolved_names_.back();
+            resolved_names_.push_front(std::move(resolved));
+            name = resolved_names_.front();
         }
     }
     // A plain assignment does not read the previous value.

@@ -273,6 +273,10 @@ expect_output "Array elements in arithmetic" \
     'a=(5 6); ((a[1]+=10)); echo $((a[0]*a[1])) ${a[1]}' \
     "80 16"
 
+expect_output "A compound assignment evaluates each subscript once" \
+    'a=(2 3 4); i=0; echo "$((a[i++] += a[i++] * a[i++]))" "$i" "${a[*]}"' \
+    "14 3 14 3 4"
+
 # x and y use the same cache slot. The inner y compiles at a nesting depth of 256 x runs.
 expect_output "Arithmetic cache keeps an expression that runs 256 levels deep" \
     'ww=5; n=256; x="((n-=1) > 0 ? x : (y)) + ww"; y="((m-=1) > 0 ? q : (r)) + vw"; echo $((x))' \

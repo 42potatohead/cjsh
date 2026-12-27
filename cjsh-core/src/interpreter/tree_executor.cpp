@@ -847,14 +847,20 @@ bool is_dynamic_parameter(std::string_view name);
 
 }  // namespace
 
-int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::string_view source,
-                                              size_t begin, size_t line, bool source_command) {
-    if (config::is_posix_mode() && !skip_validation_mode) {
+int ShellScriptInterpreter::execute_tree_list(
+    const syntax::List& list, std::string_view source, size_t begin, size_t line,
+    bool source_command, std::optional<config::ShellDialect>* checked_dialect) {
+    const auto dialect = config::shell_dialect();
+    if (config::uses_posix_grammar(dialect) && !skip_validation_mode &&
+        (!checked_dialect || *checked_dialect != dialect)) {
         if (const auto issue = posix_tree_issue(list, source, false)) {
             print_error(
                 {ErrorType::SYNTAX_ERROR, "", "[" + issue->code + "] " + issue->message, {}});
             return stop_input(block_depth() == 1 ? cjsh_env::script_error_exit(2)
                                                  : cjsh_env::posix_error_exit(2));
+        }
+        if (checked_dialect) {
+            *checked_dialect = dialect;
         }
     }
     // The line of the source offset counted, for error line numbers.
@@ -910,7 +916,10 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 }
             }
             const auto& pipeline = and_or.pipelines[i];
-            if (config::is_posix_mode() && !skip_validation_mode) {
+            // Only POSIX adds runtime checks. An earlier command can change the dialect.
+            const auto current_dialect = config::shell_dialect();
+            if (config::uses_posix_grammar(current_dialect) && !skip_validation_mode &&
+                (current_dialect != dialect || current_dialect != config::ShellDialect::Dash)) {
                 if (const auto issue =
                         posix_pipeline_issue(pipeline, source, true, source_command)) {
                     print_error({ErrorType::SYNTAX_ERROR,
@@ -2977,11 +2986,11 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
     const auto run = [&](const syntax::List& list) {
         return execute_tree_list(list, source, command.span.begin, line);
     };
-    // Each iteration starts at the same source line.
+    // Each iteration uses the same list and source. Keep the syntax check local to this loop.
     const auto prepare_loop_list = [&](const syntax::List& list) {
         const size_t first_line = line + count_lines(source, command.span.begin, list.span.begin);
-        return [&, first_line] {
-            return execute_tree_list(list, source, list.span.begin, first_line);
+        return [&, first_line, checked = std::optional<config::ShellDialect>{}]() mutable {
+            return execute_tree_list(list, source, list.span.begin, first_line, false, &checked);
         };
     };
     // Set BASH_COMMAND and run the DEBUG trap for the head of a loop or a case command.
@@ -3064,8 +3073,8 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         case syntax::CommandKind::While:
         case syntax::CommandKind::Until: {
             LoopScope loop_scope(*this);
-            const auto run_condition = prepare_loop_list(command.lists[0]);
-            const auto run_body = prepare_loop_list(command.lists[1]);
+            auto run_condition = prepare_loop_list(command.lists[0]);
+            auto run_body = prepare_loop_list(command.lists[1]);
             int status = 0;
             for (;;) {
                 if (auto signal =
@@ -3110,7 +3119,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 return 1;
             }
             LoopScope loop_scope(*this);
-            const auto run_body = prepare_loop_list(command.lists.front());
+            auto run_body = prepare_loop_list(command.lists.front());
             int status = 0;
             bool show_menu = true;
             if (!is_for && !announce_head()) {
@@ -3374,7 +3383,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             if (!evaluate(parts[0], value)) {
                 return 1;
             }
-            const auto run_body = prepare_loop_list(command.lists.front());
+            auto run_body = prepare_loop_list(command.lists.front());
             int status = 0;
             for (;;) {
                 if (auto signal =

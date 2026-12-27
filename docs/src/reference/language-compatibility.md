@@ -493,6 +493,9 @@ A backslash at the end of the input is a literal backslash, as in Bash and dash.
 
 In both dialects, a pipeline stage that runs `exit N` supplies status N to the pipeline.
 For example, `true | exit 7` returns 7 and the surrounding shell can continue.
+In native mode, `enable -n` also disables a builtin in the first stage of a pipeline.
+When `echo` reads a name reference in that stage, subscript assignments stay in the child.
+
 In POSIX mode, `case` expands a leading unquoted tilde in the subject and each tested pattern.
 Pattern characters from the home directory match literally.
 In non-POSIX modes, `~+` and `~-` give `PWD` and `OLDPWD`. `~N`, `~+N`, and `~-N` give an entry of the directory stack.

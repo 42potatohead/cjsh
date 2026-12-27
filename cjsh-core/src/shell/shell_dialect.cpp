@@ -41,10 +41,13 @@
 #include "shell_env.h"
 
 namespace config {
-namespace {
+namespace detail {
 // The SIGTERM handler reads the active dialect.
 static_assert(std::atomic<ShellDialect>::is_always_lock_free);
 std::atomic<ShellDialect> current_dialect{ShellDialect::Cjsh};
+}  // namespace detail
+
+namespace {
 std::atomic<ShellDialect> pre_posix_dialect{ShellDialect::Cjsh};
 std::array<bool, 6> saved_native_settings{};
 bool saved_extglob = false;
@@ -61,39 +64,11 @@ std::array<bool*, 6> posix_settings() {
 }
 }  // namespace
 
-ShellDialect shell_dialect() {
-    return current_dialect.load(std::memory_order_relaxed);
-}
-bool is_posix_mode() {
-    return uses_posix_grammar(shell_dialect());
-}
-
-bool is_dash_mode() {
-    return shell_dialect() == ShellDialect::Dash;
-}
-
-bool is_ksh_mode() {
-    return shell_dialect() == ShellDialect::Ksh93;
-}
-
-bool is_zsh_mode() {
-    return shell_dialect() == ShellDialect::Zsh;
-}
-
 int syntax_error_status(bool sourced_file) {
     if (is_zsh_mode()) {
         return sourced_file ? 126 : 1;
     }
     return is_ksh_mode() ? 3 : 2;
-}
-
-bool uses_bash_variables() {
-    const auto dialect = shell_dialect();
-    return dialect == ShellDialect::Cjsh || dialect == ShellDialect::Bash;
-}
-
-bool is_bash_mode() {
-    return shell_dialect() == ShellDialect::Bash;
 }
 
 void set_posix_mode(bool enabled) {
@@ -218,7 +193,7 @@ void set_shell_dialect(ShellDialect dialect) {
         shell->get_interpreter()) {
         shell->get_interpreter()->get_variable_manager().set_pipeline_status_array({});
     }
-    current_dialect.store(dialect, std::memory_order_relaxed);
+    detail::current_dialect.store(dialect, std::memory_order_relaxed);
     if (shell != nullptr) {
         shell->apply_abbreviations_to_line_editor();
     }

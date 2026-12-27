@@ -380,6 +380,7 @@ def main():
                 check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     dash = ("--dialect", "dash")
+    dash_reference = os.environ.get("CJSH_DASH_REFERENCE")
     if "en_us.utf-8" in subprocess.run(["locale", "-a"], capture_output=True,
                                      text=True, check=False).stdout.lower():
         native("dash keeps startup locale after LC_ALL is unset",
@@ -462,6 +463,81 @@ def main():
            "printf '%s\\n' 'echo src:$1:$2' > src; set -- one two; . ./src args to src; "
            "echo after:$1:$2:$#",
            "src:one:two\nafter:one:two:2\n", flags=dash)
+    dash_dot_args = (
+        "printf '%s\\n' 'echo source-args:$@' >source.sh; . ./source.sh foo bar; echo status:$?"
+    )
+    if dash_reference:
+        check("reference dash dot ignores new positional arguments",
+              run(dash_reference, [], dash_dot_args, source="command")[:2],
+              (0, "source-args:\nstatus:0\n"))
+    native("dash dot ignores new positional arguments", dash_dot_args,
+           "source-args:\nstatus:0\n", flags=dash)
+    dash_dot_cwd = "printf 'echo current dir\\n' >cmd; . cmd; echo status:$?"
+    if dash_reference:
+        check("reference dash dot does not search the current directory",
+              run(dash_reference, [], dash_dot_cwd, source="command")[:2],
+              (2, ""))
+    native("dash dot does not search the current directory", dash_dot_cwd, "", 2,
+           flags=dash)
+    dash_dot_directory = "mkdir -p dir; . ./dir/; echo status:$?"
+    if dash_reference:
+        check("reference dash dot accepts a directory",
+              run(dash_reference, [], dash_dot_directory, source="command")[:2],
+              (0, "status:0\n"))
+    native("dash dot accepts a directory", dash_dot_directory, "status:0\n", flags=dash)
+    dash_dot_function = (
+        "printf 'echo before\\neval() { :; }\\necho after\\n' >bad.sh; "
+        ". ./bad.sh; echo outer"
+    )
+    if dash_reference:
+        check("reference dash stops at function errors in dot files",
+              run(dash_reference, [], dash_dot_function, source="command")[:2],
+              (2, "before\n"))
+    native("dash stops at function errors in dot files", dash_dot_function, "before\n", 2, dash)
+    dash_eval_dashdash = "eval -- echo hi; echo status:$?"
+    if dash_reference:
+        check("reference dash eval treats -- as command text",
+              run(dash_reference, [], dash_eval_dashdash, source="command")[:2],
+              (0, "status:127\n"))
+    native("dash eval treats -- as command text", dash_eval_dashdash, "status:127\n", flags=dash)
+    dash_eval_option = "eval -z; echo status:$?"
+    if dash_reference:
+        check("reference dash eval treats options as command text",
+              run(dash_reference, [], dash_eval_option, source="command")[:2],
+              (0, "status:127\n"))
+    native("dash eval treats options as command text", dash_eval_option, "status:127\n", flags=dash)
+    dash_redefine_eval = "eval() { echo bad; }; eval 'echo bad'; echo bad"
+    if dash_reference:
+        check("reference dash rejects eval function definitions",
+              run(dash_reference, [], dash_redefine_eval, source="command")[:2], (2, ""))
+    native("dash rejects eval function definitions", dash_redefine_eval, "", 2, dash)
+    dash_redefine_eval_after = "echo before; eval() { :; }; echo after"
+    if dash_reference:
+        check("reference dash stops at eval function definitions",
+              run(dash_reference, [], dash_redefine_eval_after, source="command")[:2],
+              (2, ""))
+    native("dash stops at eval function definitions", dash_redefine_eval_after, "", 2,
+           dash)
+    dash_redefine_eval_next_line = "echo before\neval() { :; }\necho after"
+    if dash_reference:
+        check("reference dash stops before later lines after invalid functions",
+              run(dash_reference, [], dash_redefine_eval_next_line, source="command")[:2],
+              (2, "before\n"))
+    native("dash stops before later lines after invalid functions", dash_redefine_eval_next_line,
+           "before\n", 2, dash)
+    dash_eval_complete_list = "eval 'echo before; eval() { :; }; echo after'; echo outer"
+    if dash_reference:
+        check("reference dash parses complete eval lists before execution",
+              run(dash_reference, [], dash_eval_complete_list, source="command")[:2], (2, ""))
+    native("dash parses complete eval lists before execution", dash_eval_complete_list, "", 2,
+           dash)
+    dash_eval_next_line = "eval 'echo before\neval() { :; }\necho after'; echo outer"
+    if dash_reference:
+        check("reference dash executes prior eval lines before syntax errors",
+              run(dash_reference, [], dash_eval_next_line, source="command")[:2],
+              (2, "before\n"))
+    native("dash executes prior eval lines before syntax errors", dash_eval_next_line,
+           "before\n", 2, dash)
     native("dash special builtin assignments keep export state",
            "plain=bar :; printf 'shell:%s\\n' \"$plain\"; "
            "env | grep '^plain=' || echo hidden; export kept=old; kept=new :; "
@@ -534,6 +610,11 @@ def main():
            "status:2\ncaller\n", flags=dash)
     native("dash exits before a function continues after an invalid local option",
            "f() { local -a value; echo inside; }; f; echo caller", "", 2, dash)
+    dash_local_readonly = "f() { readonly y; local x=1 y=$((x)); echo y=$y; }; f; echo after"
+    if dash_reference:
+        check("reference dash stops at readonly local assignments",
+              run(dash_reference, [], dash_local_readonly, source="command")[:2], (2, ""))
+    native("dash stops at readonly local assignments", dash_local_readonly, "", 2, dash)
     for source in ("file", "dot", "source", "stdin"):
         result = run(cjsh, ["--no-config", *dash],
                      'f() { local bad-name=x; echo inside:$?; }; f; echo caller', source=source)
@@ -560,7 +641,6 @@ def main():
         "echo \\\n$\\\n\\\n(\\\n\\\n(\\\n\\\n1\\\n\\\n \\\n + \\\n \\\n2\\\n\\\n)\\\n\\\n)\n"
     )
     expected_continuation = (0, "3\n")
-    dash_reference = os.environ.get("CJSH_DASH_REFERENCE")
     if dash_reference:
         check("reference dash stdin arithmetic continuation",
               run(dash_reference, [], arithmetic_continuation, source="stdin")[:2],

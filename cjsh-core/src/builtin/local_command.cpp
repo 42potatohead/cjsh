@@ -38,6 +38,7 @@
 
 #include "error_out.h"
 #include "interpreter.h"
+#include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -116,6 +117,14 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
 
     const int status = declare_command(args, shell);
     if (config::is_dash_mode() && status != 0) {
+        const bool readonly_operand = std::any_of(args.begin() + 1, args.end(), [](const auto& arg) {
+            AssignmentOperand operand;
+            (void)parse_assignment_operand(arg, operand, false);
+            return readonly_manager_is_declared(operand.name);
+        });
+        if (readonly_operand) {
+            return cjsh_env::posix_line_error_exit(2);
+        }
         if (command_prefix_invokes_builtin("local")) {
             return cjsh_env::posix_line_error_exit(2);
         }

@@ -108,17 +108,20 @@ int source_command(const std::vector<std::string>& args) {
         }
         if (!path_target.empty()) {
             target_path = std::move(path_target);
-        } else if (config::is_posix_mode() || !options.empty()) {
+        } else if (config::is_posix_mode() || config::is_dash_mode() || !options.empty()) {
             target_path.clear();
         }
     }
-    if ((config::is_posix_mode() || !options.empty()) &&
+    if ((config::is_posix_mode() || config::is_dash_mode() || !options.empty()) &&
         (target_path.empty() || access(target_path.c_str(), R_OK) != 0)) {
         print_error({ErrorType::FILE_NOT_FOUND, command_name, "cannot read file: " + filename, {}});
-        return posix_special_builtin_error(1);
+        return posix_special_builtin_error(config::is_dash_mode() ? 2 : 1);
     }
     if (std::filesystem::exists(target_path, status_ec) &&
         std::filesystem::is_directory(target_path, status_ec)) {
+        if (config::is_dash_mode()) {
+            return 0;
+        }
         print_error({ErrorType::RUNTIME_ERROR, command_name, "is a directory: " + filename, {}});
         // A POSIX shell continues after this error, as in dash and Bash. A file that the
         // shell cannot read ends it.

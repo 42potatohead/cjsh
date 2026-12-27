@@ -853,8 +853,91 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
 
     const bool list_tail = std::exchange(subshell_tail_exec_allowed_, false);
     int last_code = 0;
+    // Dash validates each complete command list before it runs any item in that list.
+    const auto has_dash_special_function = [&](const auto& self,
+                                               const syntax::Command& command) -> bool {
+        if (command.kind == syntax::CommandKind::Function &&
+            is_posix_special_builtin(command.name)) {
+            return true;
+        }
+        for (const auto& child : command.children) {
+            if (self(self, child)) {
+                return true;
+            }
+        }
+        for (const auto& nested : command.lists) {
+            for (const auto& nested_item : nested.items) {
+                for (const auto& pipeline : nested_item.and_or.pipelines) {
+                    for (const auto& nested_command : pipeline.commands) {
+                        if (self(self, nested_command)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        for (const auto& case_item : command.items) {
+            if (case_item.body) {
+                for (const auto& nested_item : case_item.body->items) {
+                    for (const auto& pipeline : nested_item.and_or.pipelines) {
+                        for (const auto& nested_command : pipeline.commands) {
+                            if (self(self, nested_command)) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    };
+    size_t dash_preflight_end = 0;
     for (size_t item_idx = 0; item_idx < list.items.size(); ++item_idx) {
         const auto& item = list.items[item_idx];
+        if (config::is_dash_mode() && item_idx >= dash_preflight_end) {
+            size_t complete_end = item_idx;
+            while (complete_end + 1 < list.items.size()) {
+                const size_t gap_begin = list.items[complete_end].and_or.span.end;
+                const size_t gap_end = list.items[complete_end + 1].and_or.span.begin;
+                bool new_line = false;
+                std::size_t backslashes = 0;
+                for (std::size_t offset = gap_begin; offset < gap_end; ++offset) {
+                    const char ch = source[offset];
+                    if (ch == '\\') {
+                        ++backslashes;
+                    } else {
+                        if (ch == '\n' && backslashes % 2 == 0) {
+                            new_line = true;
+                            break;
+                        }
+                        backslashes = 0;
+                    }
+                }
+                if (new_line) {
+                    break;
+                }
+                ++complete_end;
+            }
+            dash_preflight_end = complete_end + 1;
+            bool invalid_function = false;
+            for (size_t checked = item_idx; checked <= complete_end && !invalid_function; ++checked) {
+                for (const auto& pipeline : list.items[checked].and_or.pipelines) {
+                    for (const auto& command : pipeline.commands) {
+                        if (has_dash_special_function(has_dash_special_function, command)) {
+                            invalid_function = true;
+                            break;
+                        }
+                    }
+                    if (invalid_function) {
+                        break;
+                    }
+                }
+            }
+            if (invalid_function) {
+                print_error({ErrorType::SYNTAX_ERROR, "", "Bad function name", {}});
+                return stop_input(cjsh_env::script_error_exit(2));
+            }
+        }
         const std::string_view item_terminator = background_terminator(item, source);
         const bool is_last_item = (item_idx + 1 == list.items.size()) && item_terminator.empty();
         // A background and-or list runs as one job.
@@ -3173,6 +3256,10 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return status;
         }
         case syntax::CommandKind::Function: {
+            if (config::is_dash_mode() && is_posix_special_builtin(command.name)) {
+                print_error({ErrorType::SYNTAX_ERROR, "", "Bad function name", {}});
+                return stop_input(cjsh_env::script_error_exit(2));
+            }
             if (readonly_function_manager_is(command.name)) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "readonly",

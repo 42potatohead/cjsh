@@ -7487,6 +7487,10 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
     target.pop_back();
     bool append = false;
     const std::string name = normalize_assignment_target(target, append);
+    if (config::is_zsh_mode() && append) {
+        throw InterpreterError(name + ": not valid in this context",
+                               InterpreterError::Kind::ListAbort);
+    }
     const bool makes_local = utility != "export" && utility != "readonly";
     std::string flags;
     for (const auto& option : options) {

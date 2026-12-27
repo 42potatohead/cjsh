@@ -468,6 +468,8 @@ def main():
            'value=global; typeset value; f() { local item=bar; local item; }; f; '
            'typeset -a items=(one two); typeset items',
            "value=global\nitem=bar\nitems=( one two )\n", flags=zsh)
+    native("Zsh typeset rejects array append syntax",
+           'typeset s=abc; echo "$s"; typeset s+=(d e f); echo bad', "abc\n", 1, zsh)
     native("Zsh unique array flag",
            'a=(x y x "two words" y); print -l -- ${(u)a}',
            "x\ny\ntwo words\n", flags=zsh)

@@ -1837,8 +1837,14 @@ static size_t command_name_index(const std::vector<std::string>& args) {
 
 static bool exec_keeps_redirections(const std::vector<std::string>& args) {
     const size_t i = command_name_index(args);
-    return i < args.size() && args[i] == "exec" &&
-           (i + 1 == args.size() || (i + 2 == args.size() && args.back() == "--"));
+    if (i >= args.size() || args[i] != "exec") {
+        return false;
+    }
+    if (i + 1 == args.size()) {
+        return true;
+    }
+    return i + 2 == args.size() && !config::is_dash_mode() &&
+           args.back() == (config::is_zsh_mode() ? "-" : "--");
 }
 
 // preserve parent-shell builtin effects while temporarily changing descriptors.

@@ -133,6 +133,10 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ('umask 022; umask 002 077 2>/dev/null; echo $?; umask; umask -p 2>/dev/null; echo $?; umask invalid 2>/dev/null; echo $?',
+         '0\n0002\n2\n2\n'),
+        ('umask 022; umask 10077 2>/dev/null; echo $?; umask; umask 0888 2>/dev/null; echo $?; umask',
+         '0\n0077\n2\n0077\n'),
         ("trap 'echo bye' EXIT; trap 'echo go' INT; trap EXIT; trap; trap INT; trap",
          "trap -- 'echo go' INT\n"),
         ('trap \'echo bye\' EXIT; (trap); echo ONE; echo "$(trap)"; echo TWO; trap | cat',
@@ -207,6 +211,11 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('umask 022; umask 002 077 2>/dev/null; echo $?; umask; umask -p 2>/dev/null; echo $?; umask invalid 2>/dev/null; echo $?',
+         '0\n0002\n2\n1\n'),
+        ('umask 022; umask 10077 2>/dev/null; echo $?; umask; umask 0888 2>/dev/null; echo $?; umask',
+         '0\n0077\n1\n0077\n'),
+        ('exec -- 3>&1; echo hi >&3; echo status:$?', 'hi\nstatus:0\n'),
         ("trap 'echo bye' EXIT; trap 'echo go' INT; trap '' TERM; trap; trap -p TERM INT HUP; trap - EXIT",
          "trap -- '' TERM\ntrap -- 'echo go' INT\ntrap -- 'echo bye' EXIT\n\necho go\n"),
         ('trap \'echo bye\' EXIT; (trap); echo ONE; echo "$(trap)"; echo TWO; trap | cat',
@@ -367,6 +376,11 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('umask 022; umask 002 077 2>/dev/null; echo $?; umask; umask -p 2>/dev/null; echo $?; umask invalid 2>/dev/null; echo $?',
+         '1\n022\n1\n1\n'),
+        ('umask 022; umask 10077 2>/dev/null; echo $?; umask; umask 0888 2>/dev/null; echo $?; umask',
+         '0\n077\n1\n077\n'),
+        ('umask 022; umask -S 007; umask; umask -S; umask 123; umask', '007\nu=rwx,g=rwx,o=\n0123\n'),
         ('trap \'echo bye\' EXIT; (trap); echo ONE; echo "$(trap)"; echo TWO; trap | cat', 'ONE\n\nTWO\nbye\n'),
         ("trap 'echo start; echo second' USR1; trap '# nothing' INT; trap true HUP; trap",
          "trap -- true HUP\ntrap -- '' INT\ntrap -- $'echo start\\necho second' USR1\n"),
@@ -579,6 +593,15 @@ def main():
     native("runtime switches", "cjshopt dialect posix; cjshopt dialect status; cjshopt dialect cjsh; cjshopt dialect status", "posix\ncjsh\n")
     native("invalid dialect preserves selection", "cjshopt dialect typo 2>/dev/null; cjshopt dialect status", "cjsh\n")
     native("native pipeline representation", 'false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"', "<1 0>\n")
+    for mode in ("dash", "ksh93", "zsh"):
+        native(f"{mode} stops after exec fails", "exec cjsh_no_such_dialect_tool; echo bad",
+               "", 127, flags=("--dialect", mode))
+    for mode, status in (("dash", 127), ("zsh", 1)):
+        native(f"{mode} exec with only --", "exec -- 3>&1; echo bad >&3", "",
+               status, flags=("--dialect", mode))
+    native("dash treats -- as an executable", "exec -- /bin/echo bad", "", 127, flags=("--dialect=dash",))
+    native("ksh93 rejects exec -l", "exec -l /bin/echo bad", "", 2, flags=("--dialect=ksh93",))
+    native("Zsh exec accepts a login shell marker", "exec - /bin/echo ok", "ok\n", flags=("--dialect=zsh",))
     for option in ("-p", "-l"):
         native(f"dash rejects trap {option}", f"trap {option}; echo bad", "", 2, flags=("--dialect=dash",))
     native("ksh trap needs a signal", "trap 'echo done' EXIT; trap EXIT; echo bad", "done\n", 1,

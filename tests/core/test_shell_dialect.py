@@ -479,6 +479,12 @@ def main():
     native("dash command local exits on an invalid name",
            "f() { command local bad-name=x; echo inside:$?; }; f; echo caller", "", 2,
            dash)
+    native("dash command local leaves valid assignments alone",
+           'f() { command local value=local; echo status:$? value=${value-unset}; }; f',
+           "status:0 value=unset\n", flags=dash)
+    native("dash command local returns option errors without exiting",
+           "f() { command local -a value; echo status:$?; }; f; echo caller",
+           "status:2\ncaller\n", flags=dash)
     native("dash exits before a function continues after an invalid local option",
            "f() { local -a value; echo inside; }; f; echo caller", "", 2, dash)
     for source in ("file", "dot", "source", "stdin"):

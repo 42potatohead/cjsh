@@ -373,7 +373,7 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
 
         if (config::is_zsh_mode() && readonly_manager_is(base_name)) {
             throw InterpreterError(base_name + ": readonly variable",
-                                   InterpreterError::Kind::ListAbort);
+                                   InterpreterError::Kind::Parameter);
         }
         if (!readonly_manager_can_assign(base_name, "unset")) {
             success = false;

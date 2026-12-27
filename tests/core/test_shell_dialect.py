@@ -1206,6 +1206,9 @@ def main():
            'typeset -A a; a["foo"]=bar; print -r -- "<${a[foo]}>:<${a[\\"foo\\"]}>"; '
            'typeset -p a',
            '<>:<bar>\n' + "typeset -A a=( ['\"foo\"']=bar )\n", flags=zsh)
+    native("Zsh quoted unset indexed arrays keep one empty field",
+           'print -rl -- 1 "${a[@]}" 2 ${a[@]} 3 "${a[*]}" 4 ${a[*]} 5',
+           "1\n\n2\n3\n\n4\n5\n", flags=zsh)
     native("Zsh export rejects the Bash unexport option",
            'value=old; export value; export -n value=new; echo "status=$? value=$value"; '
            'printenv value',
@@ -1214,8 +1217,12 @@ def main():
            'set -o errexit; export -n missing; echo bad', "", 1, zsh)
     native("Zsh local readonly errors stop the current list",
            'f() { readonly y; local x=1 y=$((x)); echo bad; }; f; echo bad', "", 1, zsh)
+    native("Zsh local readonly errors stop later lines",
+           'f() { readonly y\nlocal x=1 y=$((x))\necho bad\n}\nf\necho bad', "", 1, zsh)
     native("Zsh unset readonly errors stop the current list",
            'readonly R=foo; unset R; echo bad', "", 1, zsh)
+    native("Zsh unset readonly errors stop later lines",
+           'readonly R=foo\nunset R\necho bad', "", 1, zsh)
     native("Zsh unique array flag",
            'a=(x y x "two words" y); print -l -- ${(u)a}',
            "x\ny\ntwo words\n", flags=zsh)

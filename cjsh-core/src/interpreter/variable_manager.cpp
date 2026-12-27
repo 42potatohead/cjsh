@@ -2444,7 +2444,8 @@ bool VariableManager::parse_array_reference(const std::string& target,
 
 std::optional<long long> VariableManager::evaluate_array_index_expression(
     std::string_view expr, const IndexedArray* array, bool* out_of_bounds) const {
-    const std::string_view trimmed = trim_ascii_view(expr);
+    std::string_view trimmed = trim_ascii_view(expr);
+    std::string ksh_arithmetic_storage;
     const auto positive_index = [](long long value) -> std::optional<long long> {
         if (config::is_zsh_mode() && !shell->get_shell_option(ShellOption::KshArrays)) {
             return value == 0 ? std::nullopt : std::optional<long long>{value - 1};
@@ -2498,6 +2499,16 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
                 return value;
             }
         }
+    }
+
+    if (config::is_ksh_mode() && trimmed.find('\'') != std::string_view::npos) {
+        ksh_arithmetic_storage.reserve(trimmed.size());
+        for (const char ch : trimmed) {
+            if (ch != '\'') {
+                ksh_arithmetic_storage.push_back(ch);
+            }
+        }
+        trimmed = trim_ascii_view(ksh_arithmetic_storage);
     }
 
     long long result = 0;

@@ -234,7 +234,7 @@ async function expectRecording(page, filename, state) {
   })).toEqual([filename, state])
 }
 
-test('all eight recordings load and update their captions and guide links', async ({ page }) => {
+test('all nine recordings load and update their captions and guide links', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('./')
   await page.getByRole('button', { name: 'Show more demos' }).click()
@@ -242,7 +242,7 @@ test('all eight recordings load and update their captions and guide links', asyn
   await previous.click()
   await expect(previous).toBeDisabled()
   const choices = page.locator('.demo-controls input')
-  await expect(choices).toHaveCount(8)
+  await expect(choices).toHaveCount(9)
   for (const choice of await choices.all()) {
     const { recording, guide, description } = await choice.evaluate(el => ({ ...el.dataset }))
     await choice.locator('..').click()

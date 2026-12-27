@@ -3702,6 +3702,9 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
         return std::nullopt;
     }
     std::string_view expr = parameter_name(text);
+    if (config::is_zsh_mode() && !expr.empty() && expr.front() == '!') {
+        return std::nullopt;
+    }
     // POSIX mode has no arrays. It applies only a pattern removal to each positional
     // parameter, as Bash, ksh, and yash do.
     const bool posix = config::is_posix_mode();
@@ -4589,6 +4592,9 @@ std::optional<ShellScriptInterpreter::IndirectParameter> ShellScriptInterpreter:
     const syntax::WordPart& part, std::string_view source, std::string_view expr, size_t op) {
     if (config::is_posix_mode() || op < 2 || op > expr.size() || expr.front() != '!') {
         return std::nullopt;
+    }
+    if (config::is_zsh_mode()) {
+        throw InterpreterError("bad substitution", InterpreterError::Kind::Parameter);
     }
     std::string reference(expr.substr(1, op - 1));
     IndirectParameter result{{}, '!' + reference, false};

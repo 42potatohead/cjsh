@@ -83,7 +83,7 @@ int match_regular_expression(const std::string& text, const std::string& express
         if (config::is_bash_mode()) {
             print_error({ErrorType::INVALID_ARGUMENT, "[[", "invalid regular expression", {}});
         }
-        return 2;
+        return config::is_ksh_mode() ? 1 : 2;
     }
     regex.compiled = true;
     std::vector<regmatch_t> matches(regex.value.re_nsub + 1);

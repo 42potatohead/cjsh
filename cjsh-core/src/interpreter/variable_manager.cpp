@@ -2188,8 +2188,11 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     }
     // LINENO is the line of the command that runs now, as POSIX requires.
     if (is_line_number(name)) {
-        return {include_value ? std::to_string(ActiveLineScope::current_line()) : std::string{},
-                true};
+        auto line = ActiveLineScope::current_line();
+        if (line != 0 && config::is_zsh_mode() && in_function_scope()) {
+            --line;
+        }
+        return {include_value ? std::to_string(line) : std::string{}, true};
     }
     if (is_dynamic_bash_scalar(name)) {
         return {include_value ? *read_dynamic_bash_scalar(name) : std::string{}, true};

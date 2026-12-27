@@ -918,9 +918,11 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
             ActiveLineScope pipeline_line_scope(pipeline_line + 1, source, pipeline.span.begin);
-            if (!announce_pipeline(pipeline, source, terminator, pipeline_line)) {
+            if ((i == 0 || !config::is_zsh_mode()) &&
+                !announce_pipeline(pipeline, source, terminator, pipeline_line)) {
                 continue;
             }
+            zsh_err_handled_ = false;
             pipeline_status_utils::set_explicit_return(false);
             // A command with only assignments runs from its word parts.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
@@ -975,6 +977,10 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 }
                 continue;
             }
+            // ksh93 exempts a standalone arithmetic test from ERR and errexit.
+            const bool ksh_arithmetic =
+                config::is_ksh_mode() && pipeline.commands.size() == 1 &&
+                pipeline.commands.front().kind == syntax::CommandKind::Arithmetic;
             // Standalone (( ... )) and [[ ... ]] without redirections skip pipeline setup.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 !pipeline.timed && pipeline.span.begin == pipeline.commands.front().span.begin &&
@@ -1003,7 +1009,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                             shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
                         return set_last_status(*signal);
                     }
-                    if (failure_stops_shell(status)) {
+                    if (!ksh_arithmetic && failure_stops_shell(status)) {
                         return stop_input(cjsh_env::errexit_exit(status));
                     }
                     return status;
@@ -1064,7 +1070,9 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                 status = 0;
                                 handled = true;
                             } else if (cmd_name == "return" && stage.words.size() <= 2 &&
-                                       (in_function_call() || in_source_scope())) {
+                                       (in_function_call() || in_source_scope()) &&
+                                       !(config::is_zsh_mode() &&
+                                         trap_manager_has_active_err_trap())) {
                                 if (stage.words.size() == 1) {
                                     shell->mark_terminal_dirty();
                                     // A trap action returns the status from before the action.
@@ -1491,7 +1499,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                         shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
                     return set_last_status(*signal);
                 }
-                if (std::exchange(tree_status_exempt, false)) {
+                if (std::exchange(tree_status_exempt, false) || ksh_arithmetic) {
                     return status;
                 }
                 if (failure_stops_shell(status)) {
@@ -2637,7 +2645,10 @@ bool ShellScriptInterpreter::failure_stops_shell(int status) {
     // ignores errexit and continues at the next line.
     const bool line_dropped = list_abort_;
     if (!line_dropped || !config::is_bash_mode()) {
-        shell_script_interpreter::detail::run_err_trap(status);
+        // Zsh runs ERR once for a failure that propagates through function calls.
+        if (!zsh_err_handled_ && !shell->errexit_suppressed()) {
+            zsh_err_handled_ = trap_manager_execute_err_trap(status) && config::is_zsh_mode();
+        }
         list_abort_ = line_dropped;
     } else if (arithmetic_abort_) {
         return false;
@@ -2907,9 +2918,15 @@ bool ShellScriptInterpreter::announce_pipeline(const syntax::Pipeline& pipeline,
     if (!tracks && !trap_manager_has_active_debug_trap()) {
         return true;
     }
+    if (config::is_zsh_mode()) {
+        return run_debug_trap();
+    }
     const bool alone = pipeline.commands.size() == 1 && terminator.empty();
     bool proceed = true;
     for (const auto& command : pipeline.commands) {
+        if (config::is_ksh_mode() && &command != &pipeline.commands.back()) {
+            continue;
+        }
         const bool simple = command.kind == syntax::CommandKind::Simple;
         const bool condition = command.kind == syntax::CommandKind::Test ||
                                command.kind == syntax::CommandKind::Arithmetic;
@@ -2948,7 +2965,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         if (tracks_bash_command_ && !trap_manager_action_running()) {
             variable_manager.set_bash_command(text());
         }
-        return run_debug_trap();
+        return config::is_zsh_mode() || run_debug_trap();
     };
     const auto head = [&] { return syntax::print_command_head(command, source); };
     // Trace and announce the head of a loop or a case command. dash has no trace for a head.
@@ -3243,7 +3260,8 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             shift_spans(list, begin);
             definition->tree_list = std::make_shared<const syntax::List>(std::move(list));
             definition->function_keyword = command.function_keyword;
-            definition->tree_line = line + count_lines(source, command.span.begin, begin);
+            definition->header_lines = count_lines(source, command.span.begin, begin);
+            definition->tree_line = line + definition->header_lines;
             definition->defined_source =
                 !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
             functions[command.name] = std::move(definition);
@@ -6247,6 +6265,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                                                              captured.output, captured.exit_code)) {
                 captured.success = true;
             } else if (parsed && !backquote &&
+                       !(config::is_zsh_mode() && trap_manager_has_active_debug_trap()) &&
                        (try_inline_substitution(*substitution->body, body_source, captured.output,
                                                 captured.exit_code) ||
                         try_spawn_substitution(*substitution->body, body_source, captured.output,

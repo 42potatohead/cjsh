@@ -189,5 +189,8 @@ int return_command(const std::vector<std::string>& args) {
         return exit_code;
     }
     interpreter.control_flow_state().request_return(exit_code);
+    if (config::is_zsh_mode() && exit_code != 0) {
+        (void)interpreter.failure_stops_shell(exit_code);
+    }
     return exit_code;
 }

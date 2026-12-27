@@ -486,9 +486,15 @@ int ShellScriptInterpreter::execute_function_call(
     int exit_code;
     {
         flags::ScopedPositionalParameters positional_params(std::move(parameters));
-        exit_code =
-            execute_tree_list(*function_definition->tree_list, *function_definition->tree_source, 0,
-                              function_definition->tree_line);
+        const auto& definition = *function_definition;
+        const auto& tree = *definition.tree_list;
+        const auto& body = tree.items.front().and_or.pipelines.front().commands.front();
+        // The braces that define a Zsh function do not run an extra DEBUG trap.
+        const bool group = config::is_zsh_mode() && body.kind == syntax::CommandKind::Group &&
+                           body.redirections.empty();
+        exit_code = execute_tree_list(
+            group ? body.lists.front() : tree, *definition.tree_source, 0,
+            config::is_zsh_mode() ? definition.header_lines : definition.tree_line);
 
         if (auto returned = control_flow.consume_return()) {
             exit_code = *returned;

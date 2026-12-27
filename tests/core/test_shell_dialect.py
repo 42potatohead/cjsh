@@ -133,6 +133,9 @@ SCRIPT_CASES = {
          'typeset -A map; map[plain]=word; map["two words"]="two words"; typeset -p map',
          "typeset -a sparse=([0]=x [2]=z)\n"
          "typeset -A map=([plain]=word ['two words']='two words')\n"),
+        ('a["1"]=double; a[\'2\']=single; a[3+\'4\']=math; '
+         'typeset -p a; echo "${#a[@]}:${a[1]}:${a[2]}:${a[7]}"',
+         "typeset -a a=([1]=double [2]=single [7]=math)\n3:double:single:math\n"),
         ("alias say='print hi'; whence -v if say; whence say", "if is a keyword\nsay is an alias for 'print hi'\n'print hi'\n"),
         ('PATH=/bin; whence -v sh :; whence -vp sh', "sh is a tracked alias for /bin/sh\n: is a special shell builtin\n/bin/sh\n"),
         (r'print "line\cend" next; print stuff', "line stuff\n"),

@@ -1169,6 +1169,23 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
     } scope(active_param_context_, &context);
 
     if (elements != nullptr) {
+        const std::string_view parameter_name = std::string_view(param_expr).substr(0, name_end);
+        const std::string_view operation = std::string_view(param_expr).substr(name_end);
+        const size_t subscript = parameter_name.rfind('[');
+        const bool zsh_star_transform =
+            config::is_zsh_mode() && subscript != std::string_view::npos &&
+            parameter_name.substr(subscript) == "[*]" &&
+            is_valid_identifier(parameter_name.substr(0, subscript)) && !operation.empty() &&
+            std::string_view("#%/").find(operation.front()) != std::string_view::npos;
+        if (zsh_star_transform && !elements->empty()) {
+            std::string ifs_storage;
+            const auto separator = string_utils::first_character(
+                cjsh_env::get_ifs_delimiters_view(ifs_storage));
+            elements->assign(1, string_utils::join_strings(*elements, separator));
+            context.element = &elements->front();
+            elements->front() = param_evaluator_->expand(param_expr, name_end);
+            return {};
+        }
         for (auto& value : *elements) {
             context.element = &value;
             value = param_evaluator_->expand(param_expr, name_end);

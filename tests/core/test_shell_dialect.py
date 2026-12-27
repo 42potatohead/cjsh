@@ -485,6 +485,11 @@ def main():
            'local -A appended; appended[1]=old; appended+=string; '
            'print -r -- "${appended[1]} ${appended[2]} ${appended}"; }; f',
            "s t string\ns t string\n", flags=zsh)
+    native("Zsh star-array pattern operations use the joined scalar",
+           'a=("-x-" "y-y" "-z-"); print -r -- "${a[*]#-}"; '
+           'print -rl -- "${a[@]#-}"; IFS=:; print -r -- "${a[*]#-}"; '
+           'b=(foo foo); print -r -- "${b[*]/foo/bar}"; print -rl -- "${b[@]/foo/bar}"',
+           "x- y-y -z-\nx-\ny-y\nz-\nx-:y-y:-z-\nbar:foo\nbar\nbar\n", flags=zsh)
     native("Zsh bare arrays join with IFS in parameter defaults",
            'a=(one two); IFS=:; printf "default=<%s>\\n" "${a-default}"; '
            'printf "scalar=<%s>\\n" $a',

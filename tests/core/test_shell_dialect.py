@@ -147,6 +147,9 @@ SCRIPT_CASES = {
          "typeset -l -i n=3\ntypeset -l -E f=1.234567891\ntypeset -n ref=n\n"
          "3:1.234567891:3\ninteger is a shell builtin\nfloat is a shell builtin\n"
          "nameref is a shell builtin\n"),
+        ('a=(one two); nameref r="a[1]"; echo "${!r}:$r"; r=changed; '
+         'echo "${a[1]}"; typeset -p r',
+         "a[1]:two\nchanged\ntypeset -n r='a[1]'\n"),
         ('typeset -E3 sci=1234; echo "$sci"; typeset -p sci',
          "1.23e+03\ntypeset -E 3 sci=1.23e+03\n"),
         ('x=foo; typeset -u x; typeset -p x; a=1+2; typeset -i a; typeset -p a; '

@@ -351,6 +351,11 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             }
             continue;
         }
+        if (config::is_dash_mode() && name.find_first_of("[]") != std::string::npos) {
+            print_error({ErrorType::INVALID_ARGUMENT, "unset", "invalid name: " + name, {}});
+            success = false;
+            continue;
+        }
         std::string base_name;
         bool has_index = false;
 
@@ -416,5 +421,5 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
         }
     }
 
-    return success ? 0 : 1;
+    return success ? 0 : (config::is_dash_mode() ? 2 : 1);
 }

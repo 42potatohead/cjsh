@@ -380,7 +380,7 @@ constexpr std::array<BuiltinEntry, 86> kBuiltins = {{
     {"float",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::declare_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagKsh},
+     kFlagKshZsh},
     {"generate-completions",
      [](Built_ins& s,
         const std::vector<std::string>&
@@ -402,7 +402,7 @@ constexpr std::array<BuiltinEntry, 86> kBuiltins = {{
     {"integer",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::declare_command(a, BuiltinDispatch::owner_shell(s)); },
-     kFlagKsh},
+     kFlagKshZsh},
     {"jobname", [](Built_ins&, const std::vector<std::string>& a) { return ::jobname_command(a); },
      kFlagPosixRestricted},
     {"jobs", [](Built_ins&, const std::vector<std::string>& a) { return ::jobs_command(a); },

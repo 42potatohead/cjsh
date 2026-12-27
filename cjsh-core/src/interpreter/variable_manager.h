@@ -60,7 +60,11 @@ class VariableManager {
     using ExportedLocalsStack = std::vector<std::vector<std::string>>;
     using AttributeMap = std::unordered_map<std::string, std::uint16_t>;
     using AttributeStack = std::vector<AttributeMap>;
-    using FloatPrecisionMap = std::unordered_map<std::string, int>;
+    struct FloatState {
+        int precision = 10;
+        std::optional<double> number;
+    };
+    using FloatPrecisionMap = std::unordered_map<std::string, FloatState>;
     using FloatPrecisionStack = std::vector<FloatPrecisionMap>;
 
     enum VariableAttr : std::uint16_t {
@@ -110,6 +114,7 @@ class VariableManager {
     void set_float_precision(const std::string& name, int precision, bool local_scope,
                              bool force_global);
     int get_float_precision(const std::string& name) const;
+    std::optional<double> get_float_value(const std::string& name) const;
     bool is_global_indexed_array(const std::string& name) const;
     bool is_global_associative_array(const std::string& name) const;
     bool has_global_value(const std::string& name) const;
@@ -312,9 +317,14 @@ class VariableManager {
     size_t find_local_frame(const std::string& name) const;
     size_t find_local_frame(const std::string& name, size_t limit) const;
     std::uint16_t attributes_for_frame(const std::string& name, size_t frame) const;
+    FloatState float_state(const std::string& name, size_t frame) const;
+    std::string transform_scalar(const std::string& name, size_t frame, const std::string& current,
+                                 const std::string& value, bool append);
     std::string transform_assigned_value(const std::string& name, size_t frame,
                                          const std::string& current, const std::string& value,
-                                         bool append) const;
+                                         bool append,
+                                         std::optional<double>* number = nullptr) const;
+    void store_global_scalar(const std::string& name, const std::string& stored);
     bool is_dynamic_bash_scalar(std::string_view name) const;
     // True for a dynamic scalar that an assignment changes and that unset removes.
     bool is_assignable_dynamic_scalar(std::string_view name) const;

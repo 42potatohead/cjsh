@@ -85,7 +85,7 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     auto* interpreter = shell->get_interpreter();
-    if (interpreter == nullptr || !interpreter->in_function_scope()) {
+    if (interpreter == nullptr || (!config::is_zsh_mode() && !interpreter->in_function_scope())) {
         print_error({ErrorType::RUNTIME_ERROR, "local", "not available outside of functions", {}});
         return config::is_dash_mode() ? cjsh_env::posix_line_error_exit(2) : 1;
     }

@@ -852,6 +852,8 @@ std::string ShellScriptInterpreter::format_decimal(double value, bool fixed, int
     stream.imbue(std::locale::classic());
     if (fixed) {
         stream << std::fixed << std::setprecision(precision >= 0 ? precision : 10);
+    } else if (zsh && precision >= 0) {
+        stream << std::scientific << std::setprecision(precision > 0 ? precision - 1 : 9);
     } else {
         stream << std::setprecision(precision >= 0 ? precision : (zsh ? 17 : 15));
     }
@@ -879,6 +881,12 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         const auto& variables = self->variable_manager;
         const bool bare = !name_view.empty() && name_view.back() != ']';
         if (bare) {
+            if (decimal) {
+                if (const auto number = variables.get_float_value(name)) {
+                    *decimal = *number;
+                    return 0;
+                }
+            }
             const auto lookup = self->variable_manager.find_plain_scalar_ptr(name);
             if (lookup.resolved) {
                 if (lookup.value == nullptr) {

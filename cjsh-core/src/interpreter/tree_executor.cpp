@@ -2134,8 +2134,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             last_argument = single_stage.args.back();
             if (ksh_input) {
                 const auto& name = single_stage.args[first];
-                if (declaration_utility(name) || name == "integer" || name == "float" ||
-                    name == "nameref") {
+                if (declaration_utility(name) || name == "nameref") {
                     if (const auto equals = last_argument->find('='); equals != std::string::npos) {
                         last_argument->erase(equals);
                     }
@@ -7460,7 +7459,9 @@ bool command_wrapper(std::string_view name) {
 
 bool declaration_utility(std::string_view name) {
     return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
-           name == "readonly";
+           name == "readonly" ||
+           ((config::is_zsh_mode() || config::is_ksh_mode()) &&
+            (name == "integer" || name == "float"));
 }
 
 bool is_text_assignment_utility(std::string_view name) {
@@ -7854,13 +7855,18 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
     std::string flags;
     for (const auto& option : options) {
         for (const char flag : option.substr(option.front() == '-' ? 1 : option.size())) {
-            if (std::string_view(makes_local ? "aAcgIilu" : "aA").find(flag) !=
+            if (std::string_view(makes_local ? "aAcgIiluEF" : "aA").find(flag) !=
                 std::string_view::npos) {
                 flags.push_back(flag);
             }
         }
     }
     if (is_valid_identifier(name)) {
+        if (config::is_zsh_mode() && (utility == "integer" || utility == "float" ||
+                                      flags.find_first_of("iEF") != std::string::npos)) {
+            throw InterpreterError(name + ": inconsistent type for assignment",
+                                   InterpreterError::Kind::ListAbort);
+        }
         if (readonly_manager_is(name)) {
             throw InterpreterError(name + ": readonly variable", InterpreterError::Kind::ListAbort);
         }

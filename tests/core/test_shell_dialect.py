@@ -270,6 +270,13 @@ f""",
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('typeset -F1 x=1.34; echo $x $((x*100)); x+=0.04; echo $x $((x*100)); typeset -F3 x;echo $x',
+         '1.3 134\n1.4 138\n1.380\n'),
+        ('typeset -F2 a=1.2345; typeset -E a; echo $a; typeset -F a;echo $a', '1.23\n1.2300000000\n'),
+        ('typeset -F2 x=1.234; unset x; x=42;echo $((x+1)); typeset -F2 x=1.234; integer x=7; echo $((x+1))',
+         '43\n8\n'),
+        ('typeset -F2 v=1.23456789;typeset -F v;echo $v; typeset -F1 v;echo $v $((v*10))',
+         '1.2345678900\n1.2 12.3456789\n'),
         ('set -- a b; shift 1 unused; echo "$?:$*"; command shift 2 2>/dev/null; echo "$?:$*"; command shift -1 2>/dev/null; echo "$?:$*"',
          '0:b\n1:b\n2:b\n'),
         ('for v in a; do command break x 2>/dev/null; echo "$?"; command continue 0 2>/dev/null; echo "$?"; done; break; echo ok',
@@ -567,6 +574,20 @@ f""",
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('typeset -F1 x=1.34; echo $x $((x*100)); x+=0.04; echo $x $((x*100));typeset -F3 x;echo $x',
+         '1.3 134.\n1.4 138.\n1.380\n'),
+        ('float price=12.5; integer count=1+2; echo $((price*count)); typeset -p price count',
+         '37.5\ntypeset -E price=1.250000000e+01\ntypeset -i count=3\n'),
+        ('typeset -E 4 x=12.3456; typeset -F0 y=2; declare -FE z=3.25; typeset -p x y z',
+         'typeset -E x=1.235e+01\ntypeset -F y=2.0000000000\ntypeset -F z=3.2500000000\n'),
+        ('float -F 3 rate=9.1254; ((rate++)); echo $rate; typeset -E 6 rate; echo $rate; integer rate; echo $rate',
+         '10.125\n1.01254e+01\n10\n'),
+        ('typeset -F2 outer=12.3125; f() { local -E3 outer=123; echo $outer; }; f; echo $outer; echo $((outer*16))',
+         '1.23e+02\n12.31\n197.\n'),
+        ('typeset -F2 a; float b; integer c; echo $a:$b:$c; typeset -p a b c',
+         '0.00:0.000000000e+00:0\ntypeset -F a=0.00\ntypeset -E b=0.000000000e+00\ntypeset -i c=0\n'),
+        ('typeset -F2 v=4.125; v+=0.125; echo $v; typeset -i v; echo $v; float v=2;echo $v',
+         '4.25\n4\n2.000000000e+00\n'),
         ('{ set -C; echo first >>x; echo "$?"; /bin/echo next >>y; echo "$?"; [[ ! -e x && ! -e y ]] && print missing; echo start >>!x;echo end >>x; cat x; } 2>/dev/null',
          '1\n1\nmissing\nstart\nend\n'),
         ('{ setopt noclobber; : 3>>file; echo "$?"; { echo text >&3; } 3>>|file; echo old >!file;echo new >>|file;echo again >>file;cat file; } 2>/dev/null',
@@ -1781,6 +1802,11 @@ c_c
            's=old; suffix=; typeset "s${suffix}+=foo"; echo after', "", 1, zsh)
     native("Zsh declare -F without names prints no functions",
            'foo() { :; }; declare -F', "", flags=zsh)
+    native("Zsh rejects a numeric array declaration", "typeset -F2 a=(1 2); echo after", "", 1, zsh)
+    native("Zsh rejects options after an attached precision", "typeset -F2x x=1.25", "", 1, zsh)
+    native("Zsh rejects float options for integer", "integer -F x=1.25", "", 1, zsh)
+    native("Zsh declares local variables at the top level",
+           "local -F2 x=1.256; local -p x", "typeset -F x=1.26\n", flags=zsh)
     native("Zsh declare -F sets the floating-point attribute",
            'foo() { :; }; declare -F foo bar=2.75; typeset -p foo bar',
            "typeset -F foo=0.0000000000\ntypeset -F bar=2.7500000000\n", flags=zsh)

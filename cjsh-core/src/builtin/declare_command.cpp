@@ -82,12 +82,12 @@ struct DeclareOptions {
     std::optional<int> float_precision;
 };
 
-bool is_typeset_alias(const std::string& command_name) {
-    return command_name == "typeset";
+bool has_float_options() {
+    return config::is_zsh_mode() || config::is_ksh_mode();
 }
 
 std::string preferred_command_name(const std::string& command_name) {
-    return is_typeset_alias(command_name) || command_name == "local" || command_name == "integer" ||
+    return command_name == "typeset" || command_name == "local" || command_name == "integer" ||
                    command_name == "float" || command_name == "nameref"
                ? command_name
                : "declare";
@@ -118,7 +118,7 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             opts.function_mode = true;
             return true;
         case 'F':
-            if (config::is_zsh_mode() || (config::is_ksh_mode() && command_name == "typeset")) {
+            if (has_float_options()) {
                 opts.float_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
                 return true;
             }
@@ -129,7 +129,7 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             opts.function_name_only = true;
             return true;
         case 'E':
-            if (command_name == "typeset" && config::is_ksh_mode()) {
+            if (has_float_options()) {
                 opts.exponent_action =
                     (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
                 return true;
@@ -236,31 +236,60 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
 
         const char prefix = token[0];
         for (size_t j = 1; j < token.size(); ++j) {
-            if ((token[j] == 'F' || token[j] == 'E') && command_name == "typeset" &&
-                config::is_ksh_mode()) {
-                if (j + 1 < token.size()) {
-                    int precision = 0;
-                    if (!parse_float_precision(std::string_view(token).substr(j + 1), precision)) {
-                        return print_invalid_option(command_name, token);
-                    }
-                    opts.float_precision = precision;
-                    if (!apply_option_char(prefix, token[j], command_name, opts)) {
-                        return false;
-                    }
-                    break;
-                } else if (i + 1 < args.size() && !args[i + 1].empty() &&
-                           std::all_of(args[i + 1].begin(), args[i + 1].end(),
-                                       [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) {
-                    int precision = 0;
-                    if (!parse_float_precision(args[i + 1], precision)) {
-                        return print_invalid_option(command_name, args[i + 1]);
-                    }
-                    opts.float_precision = precision;
-                    ++i;
+            const char option = token[j];
+            if (config::is_zsh_mode() &&
+                ((command_name == "integer" && (option == 'E' || option == 'F')) ||
+                 (command_name == "float" && option == 'i'))) {
+                return print_invalid_option(command_name, prefix, option);
+            }
+            if (!apply_option_char(prefix, option, command_name, opts)) {
+                return false;
+            }
+            if (prefix != '-' || !has_float_options()) {
+                continue;
+            }
+            if (config::is_ksh_mode() && (option == 'F' || option == 'E' || option == 'i')) {
+                if (option != 'i') {
+                    opts.integer_action = AttributeAction::NoChange;
+                }
+                if (option != 'F') {
+                    opts.float_action = AttributeAction::NoChange;
+                }
+                if (option != 'E') {
+                    opts.exponent_action = AttributeAction::NoChange;
                 }
             }
-            if (!apply_option_char(prefix, token[j], command_name, opts)) {
-                return false;
+            if (option != 'F' && option != 'E') {
+                continue;
+            }
+            std::string_view digits;
+            if (j + 1 < token.size()) {
+                const auto rest = std::string_view(token).substr(j + 1);
+                digits = rest.substr(0, rest.find_first_not_of("0123456789"));
+                j += digits.size();
+            } else if (i + 1 < args.size() && !args[i + 1].empty() &&
+                       args[i + 1].find_first_not_of("0123456789") == std::string::npos) {
+                digits = args[++i];
+            }
+            if (config::is_zsh_mode()) {
+                if (!digits.empty() && j + 1 < token.size()) {
+                    return print_invalid_option(command_name, token);
+                }
+                if (option == 'E' && opts.float_action == AttributeAction::Set) {
+                    continue;
+                }
+                if (option == 'F') {
+                    opts.float_precision.reset();
+                }
+            }
+            if (!digits.empty()) {
+                int precision = 0;
+                if (!parse_float_precision(digits, precision)) {
+                    return print_invalid_option(command_name, token);
+                }
+                opts.float_precision = config::is_zsh_mode() && precision == 0 ? 10 : precision;
+            } else if (config::is_ksh_mode()) {
+                opts.float_precision = 10;
             }
         }
 
@@ -269,6 +298,14 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
 
     // Two letter case attributes cancel each other, as in Bash.
     const auto sets = [](AttributeAction action) { return action == AttributeAction::Set; };
+    if (config::is_zsh_mode()) {
+        if (sets(opts.integer_action) && (sets(opts.float_action) || sets(opts.exponent_action))) {
+            opts.integer_action = opts.float_action = opts.exponent_action =
+                AttributeAction::NoChange;
+        } else if (sets(opts.float_action) && sets(opts.exponent_action)) {
+            opts.exponent_action = AttributeAction::NoChange;
+        }
+    }
     if (!config::is_ksh_mode() &&
         sets(opts.lowercase_action) + sets(opts.uppercase_action) + sets(opts.capitalize_action) >
             1) {
@@ -665,9 +702,11 @@ void print_zsh_value(const std::string& name, const VariableManager& variables) 
 int handle_print_mode(const std::vector<std::string>& args, size_t operand_start,
                       const DeclareOptions& opts, const std::string& command_name,
                       ShellScriptInterpreter* interpreter) {
+    const bool local_only =
+        command_name == "local" && (!config::is_zsh_mode() || interpreter->in_function_scope());
     std::vector<std::string> all_names =
-        command_name == "local" ? interpreter->get_variable_manager().get_current_local_names()
-                                : collect_printable_variable_names(interpreter);
+        local_only ? interpreter->get_variable_manager().get_current_local_names()
+                   : collect_printable_variable_names(interpreter);
     std::unordered_set<std::string> all_name_set(all_names.begin(), all_names.end());
     const auto& variables = interpreter->get_variable_manager();
 
@@ -676,8 +715,7 @@ int handle_print_mode(const std::vector<std::string>& args, size_t operand_start
     if (operand_start >= args.size()) {
         for (const std::string& name : all_names) {
             // Like Bash, local lists each local variable with any attributes.
-            if (command_name != "local" &&
-                !variable_matches_print_filter(name, opts, interpreter)) {
+            if (!local_only && !variable_matches_print_filter(name, opts, interpreter)) {
                 continue;
             }
             print_variable_declaration(name, interpreter);
@@ -697,7 +735,7 @@ int handle_print_mode(const std::vector<std::string>& args, size_t operand_start
         // Like Bash, -g does not change which variables -p prints.
         const bool exists =
             all_name_set.find(name) != all_name_set.end() ||
-            (command_name != "local" &&
+            (!local_only &&
              (variables.variable_is_set(name) || variables.is_declared_unset(name, false) ||
               variables.is_indexed_array(name) || variables.is_associative_array(name) ||
               std::getenv(name.c_str()) != nullptr));
@@ -792,16 +830,14 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     auto* interpreter = shell->get_interpreter();
 
     DeclareOptions opts;
-    if (config::is_ksh_mode()) {
-        if (command_name == "integer") {
-            opts.integer_action = AttributeAction::Set;
+    if (command_name == "integer" || command_name == "float") {
+        (command_name == "integer" ? opts.integer_action : opts.exponent_action) =
+            AttributeAction::Set;
+        if (config::is_ksh_mode()) {
             opts.lowercase_action = AttributeAction::Set;
-        } else if (command_name == "float") {
-            opts.exponent_action = AttributeAction::Set;
-            opts.lowercase_action = AttributeAction::Set;
-        } else if (command_name == "nameref") {
-            opts.nameref_action = AttributeAction::Set;
         }
+    } else if (command_name == "nameref") {
+        opts.nameref_action = AttributeAction::Set;
     }
     size_t operand_start = 1;
     if (!parse_declare_options(args, command_name, opts, operand_start)) {
@@ -997,17 +1033,20 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                 variable_manager.set_nameref(base_name, nameref_target, force_global_scope);
         } else {
             if (!operand.has_assignment) {
-                const bool ksh_transform = config::is_ksh_mode() && (sets_numeric || sets_case);
+                const bool transform =
+                    (has_float_options() && sets_numeric) || (config::is_ksh_mode() && sets_case);
                 if (opts.compound_action == AttributeAction::Set) {
                     assignment_ok = variable_manager.assign_array_literal(base_name, {}, false,
                                                                           force_global_scope);
-                } else if ((opts.float_action == AttributeAction::Set ||
-                            opts.exponent_action == AttributeAction::Set || ksh_transform) &&
-                           !is_array() &&
+                } else if (transform && !is_array() &&
                            (config::is_zsh_mode() || variable_manager.variable_is_set(base_name))) {
+                    const auto previous_float = variable_manager.get_float_value(base_name);
                     assignment_ok = assign_value_for_scope(
                         variable_manager, force_global_scope, normalized_target,
-                        variable_manager.get_variable_value(base_name), false);
+                        previous_float
+                            ? ShellScriptInterpreter::format_decimal(*previous_float, false)
+                            : variable_manager.get_variable_value(base_name),
+                        false);
                 } else if (!local_scope) {
                     variable_manager.declare_global_unset(base_name);
                 }
@@ -1046,6 +1085,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                        opts.associative_action == AttributeAction::NoChange &&
                                        opts.nameref_action == AttributeAction::NoChange &&
                                        opts.float_action == AttributeAction::NoChange &&
+                                       opts.exponent_action == AttributeAction::NoChange &&
                                        opts.integer_action == AttributeAction::NoChange &&
                                        opts.lowercase_action == AttributeAction::NoChange &&
                                        opts.uppercase_action == AttributeAction::NoChange &&

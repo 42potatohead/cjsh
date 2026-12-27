@@ -263,7 +263,7 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
         }
         auto& slot = local->second;
         const std::string current = slot ? *slot : std::string{};
-        slot = transform_assigned_value(name, top, current, value, false);
+        slot = transform_scalar(name, top, current, value, false);
         reset_getopts_pos_if_optind(name, *slot);
         if (shell && shell->get_shell_option(ShellOption::Allexport)) {
             mark_local_as_exported(name);
@@ -390,6 +390,7 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint1
         attrs_map = &global_variable_attributes;
     }
     std::uint16_t& bits = (*attrs_map)[name];
+    const auto old_float = bits & (AttrFloat | AttrExponent);
     if (enable) {
         if ((mask & AttrInteger) != 0) {
             bits = static_cast<std::uint16_t>(bits & ~(AttrFloat | AttrExponent));
@@ -412,19 +413,18 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint1
         bits = static_cast<std::uint16_t>(bits | mask);
     } else {
         bits = static_cast<std::uint16_t>(bits & ~mask);
-        if (bits == AttrNone) {
-            (void)attrs_map->erase(name);
-        }
-        if ((mask & (AttrFloat | AttrExponent)) != 0) {
-            if (local_scope && !force_global && !local_float_precision_stack.empty()) {
-                const size_t frame = find_local_frame(name);
-                if (frame < local_float_precision_stack.size()) {
-                    (void)local_float_precision_stack[frame].erase(name);
-                }
-            } else {
-                (void)global_float_precision.erase(name);
-            }
-        }
+    }
+    const auto new_float = bits & (AttrFloat | AttrExponent);
+    if (bits == AttrNone) {
+        attrs_map->erase(name);
+    }
+    if (old_float && (!new_float || (config::is_ksh_mode() && new_float != old_float))) {
+        const size_t frame =
+            local_scope && !force_global ? find_local_frame(name) : local_variable_stack.size();
+        auto& values = frame < local_float_precision_stack.size()
+                           ? local_float_precision_stack[frame]
+                           : global_float_precision;
+        values.erase(name);
     }
     if (enable && config::is_zsh_mode() && (mask & AttrUnique) != 0) {
         const size_t frame =
@@ -447,24 +447,34 @@ void VariableManager::set_float_precision(const std::string& name, int precision
         auto& values = frame < local_float_precision_stack.size()
                            ? local_float_precision_stack[frame]
                            : local_float_precision_stack.back();
-        values[name] = precision;
+        values[name].precision = precision;
     } else {
-        global_float_precision[name] = precision;
+        global_float_precision[name].precision = precision;
     }
 }
 
+VariableManager::FloatState VariableManager::float_state(const std::string& name,
+                                                         size_t frame) const {
+    const auto& values = frame < local_float_precision_stack.size()
+                             ? local_float_precision_stack[frame]
+                             : global_float_precision;
+    const auto it = values.find(name);
+    return it == values.end() ? FloatState{} : it->second;
+}
+
 int VariableManager::get_float_precision(const std::string& name) const {
-    if (!local_float_precision_stack.empty()) {
-        const size_t frame = find_local_frame(name);
-        if (frame < local_float_precision_stack.size()) {
-            const auto it = local_float_precision_stack[frame].find(name);
-            if (it != local_float_precision_stack[frame].end()) {
-                return it->second;
-            }
-        }
+    return float_state(name, find_local_frame(name)).precision;
+}
+
+std::optional<double> VariableManager::get_float_value(const std::string& name) const {
+    if (global_float_precision.empty() && local_float_precision_stack.empty()) {
+        return std::nullopt;
     }
-    const auto it = global_float_precision.find(name);
-    return it == global_float_precision.end() ? 10 : it->second;
+    const auto frame = find_local_frame(name);
+    if ((attributes_for_frame(name, frame) & (AttrFloat | AttrExponent)) == 0) {
+        return std::nullopt;
+    }
+    return float_state(name, frame).number;
 }
 
 std::uint16_t VariableManager::get_variable_attributes(const std::string& name) const {
@@ -482,9 +492,25 @@ std::uint16_t VariableManager::attributes_for_frame(const std::string& name, siz
     return bits;
 }
 
+std::string VariableManager::transform_scalar(const std::string& name, size_t frame,
+                                              const std::string& current, const std::string& value,
+                                              bool append) {
+    std::optional<double> number;
+    auto text = transform_assigned_value(name, frame, current, value, append, &number);
+    // Arithmetic reads the full number. Only parameter expansion uses the display precision.
+    if (number) {
+        auto& values = frame < local_float_precision_stack.size()
+                           ? local_float_precision_stack[frame]
+                           : global_float_precision;
+        values[name].number = number;
+    }
+    return text;
+}
+
 std::string VariableManager::transform_assigned_value(const std::string& name, size_t frame,
                                                       const std::string& current,
-                                                      const std::string& value, bool append) const {
+                                                      const std::string& value, bool append,
+                                                      std::optional<double>* scalar) const {
     const std::uint16_t attrs = attributes_for_frame(name, frame);
     if (attrs == AttrNone) {
         return append ? (current + value) : value;
@@ -497,10 +523,16 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
                 shell->get_interpreter()->evaluate_arithmetic_expression(text, &real);
             return real.value_or(static_cast<double>(integer));
         };
-        const double rhs = number(value);
-        const bool fixed = (attrs & AttrFloat) != 0;
-        out = ShellScriptInterpreter::format_decimal(append ? number(current) + rhs : rhs, fixed,
-                                                     get_float_precision(name));
+        const auto state = float_state(name, frame);
+        double result = number(value);
+        if (append) {
+            result += state.number ? *state.number : number(current);
+        }
+        if (scalar) {
+            *scalar = result;
+        }
+        out = ShellScriptInterpreter::format_decimal(result, (attrs & AttrFloat) != 0,
+                                                     state.precision);
     } else if ((attrs & AttrInteger) != 0 && shell != nullptr &&
                shell->get_interpreter() != nullptr) {
         const auto evaluate = [](const std::string& text) -> long long {
@@ -917,14 +949,18 @@ void VariableManager::set_environment_variable(const std::string& name, const st
         return;
     }
     if (shell) {
+        if (global_variable_attributes.empty() && !config::is_zsh_dimension(name)) {
+            store_global_scalar(name, value);
+        } else {
+            store_global_scalar(
+                name, transform_scalar(name, local_variable_stack.size(), {}, value, false));
+        }
+    }
+}
+
+void VariableManager::store_global_scalar(const std::string& name, const std::string& stored) {
+    if (shell) {
         (void)global_declared_unset.erase(name);
-        std::string transformed;
-        // read, printf -v, and loops write here without a transformation of the value.
-        const std::string& stored =
-            global_variable_attributes.empty() && !config::is_zsh_dimension(name)
-                ? value
-                : (transformed = transform_assigned_value(name, local_variable_stack.size(), {},
-                                                          value, false));
         auto& env_vars = cjsh_env::env_vars();
         env_vars[name] = stored;
         if (name == "PATH") {
@@ -1852,14 +1888,8 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
     if (attributes != AttrNone) {
         local_attribute_stack.back()[name] = attributes;
     }
-    if (local && (attributes & (AttrFloat | AttrExponent)) != 0) {
-        const auto precision = local_float_precision_stack[frame].find(name);
-        if (precision != local_float_precision_stack[frame].end()) {
-            local_float_precision_stack.back()[name] = precision->second;
-        } else if (const auto global_precision = global_float_precision.find(name);
-                   global_precision != global_float_precision.end()) {
-            local_float_precision_stack.back()[name] = global_precision->second;
-        }
+    if ((attributes & (AttrFloat | AttrExponent)) != 0) {
+        local_float_precision_stack.back()[name] = float_state(name, frame);
     }
 }
 
@@ -2136,7 +2166,7 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
 
 bool VariableManager::assign_numeric_variable(const std::string& name, long long value) {
     if ((config::is_ksh_mode() || config::is_zsh_mode()) &&
-        (get_variable_attributes(name) & AttrFloat) != 0) {
+        (get_variable_attributes(name) & (AttrFloat | AttrExponent)) != 0) {
         return assign_variable(name, std::to_string(value));
     }
     char buffer[32];
@@ -2990,7 +3020,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         auto& scalars = local_variable_stack[frame];
         if (const auto it = scalars.find(name); it != scalars.end()) {
             const std::string current = it->second ? *it->second : std::string{};
-            it->second = transform_assigned_value(name, frame, current, value, append);
+            it->second = transform_scalar(name, frame, current, value, append);
             if (name == "PATH") {
                 cjsh_filesystem::reset_path_hash();
             }
@@ -3023,7 +3053,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
 
         auto& scalar = scalars[name];
         const std::string current = scalar ? *scalar : std::string{};
-        scalar = transform_assigned_value(name, frame, current, value, append);
+        scalar = transform_scalar(name, frame, current, value, append);
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
@@ -3041,15 +3071,8 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
     if (shell) {
         auto& env_vars = cjsh_env::env_vars();
         if (const auto it = env_vars.find(name); it != env_vars.end()) {
-            it->second = transform_assigned_value(name, global_frame, it->second, value, append);
-            if (name == "PATH") {
-                cjsh_filesystem::reset_path_hash();
-            }
-            reset_getopts_pos_if_optind(name, it->second);
-            if (name == "PIPESTATUS" || name == "_") {
-                cjsh_env::invalidate_special_var_cache();
-            }
-            cjsh_env::mirror_set_to_process_env(name, it->second);
+            store_global_scalar(name,
+                                transform_scalar(name, global_frame, it->second, value, append));
             return true;
         }
     }
@@ -3070,9 +3093,8 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
 
     const std::string current =
         has_global_scalar_binding(name) ? get_global_scalar_value(name) : std::string{};
-    const std::string final_value =
-        transform_assigned_value(name, global_frame, current, value, append);
-    set_environment_variable(name, final_value);
+    const std::string final_value = transform_scalar(name, global_frame, current, value, append);
+    store_global_scalar(name, final_value);
     return true;
 }
 

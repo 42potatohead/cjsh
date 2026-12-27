@@ -305,6 +305,9 @@ bool is_declaration_command(const Word& word, std::string_view source,
     if (dialect == config::ShellDialect::Ksh93) {
         return is_one_of(name, {"typeset", "readonly", "export", "integer", "float", "nameref"});
     }
+    if (dialect == config::ShellDialect::Zsh && (name == "integer" || name == "float")) {
+        return true;
+    }
     if (name.size() < 3 || name.size() > 8) {
         return false;
     }

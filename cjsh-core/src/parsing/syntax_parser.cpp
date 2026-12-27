@@ -1397,6 +1397,27 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
     }
     const char ch = source_[after];
     WordPart part;
+    constexpr std::string_view ksh_match_name = ".sh.match";
+    if (rules_.dialect == config::ShellDialect::Ksh93 &&
+        source_.compare(after, ksh_match_name.size(), ksh_match_name) == 0 &&
+        (after + ksh_match_name.size() == source_.size() ||
+         !is_valid_identifier_char(source_[after + ksh_match_name.size()]))) {
+        pos_ = after + ksh_match_name.size();
+        if (pos_ < source_.size() && source_[pos_] == '[') {
+            if (const auto close = find_subscript_close(pos_, true)) {
+                auto& parts = std::get<WordPart::Parts>(part.payload);
+                ++pos_;
+                while (pos_ < *close) {
+                    scan_nested_construct(parts, true);
+                }
+                pos_ = *close + 1;
+            }
+        }
+        part.kind = WordPartKind::Parameter;
+        part.span = {begin, pos_};
+        record(RegionKind::Parameter, part.span);
+        return part;
+    }
     if (ch == '(') {
         const size_t second = skip_continuations(after + 1);
         if (second < source_.size() && source_[second] == '(') {

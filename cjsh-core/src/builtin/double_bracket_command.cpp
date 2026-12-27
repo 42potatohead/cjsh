@@ -88,7 +88,7 @@ int match_regular_expression(const std::string& text, const std::string& express
     regex.compiled = true;
     std::vector<regmatch_t> matches(regex.value.re_nsub + 1);
     const int matched = regexec(&regex.value, text.c_str(), matches.size(), matches.data(), 0);
-    if (matched == 0 && interpreter && !config::is_ksh_mode()) {
+    if (matched == 0 && interpreter) {
         std::vector<std::string> captures;
         captures.reserve(matches.size());
         for (const auto& match : matches) {
@@ -97,8 +97,12 @@ int match_regular_expression(const std::string& text, const std::string& express
                                    : text.substr(static_cast<size_t>(match.rm_so),
                                                  static_cast<size_t>(match.rm_eo - match.rm_so)));
         }
-        (void)interpreter->get_variable_manager().set_indexed_array_elements("BASH_REMATCH",
-                                                                             captures, true);
+        if (config::is_ksh_mode()) {
+            interpreter->set_ksh_match(std::move(captures));
+        } else {
+            (void)interpreter->get_variable_manager().set_indexed_array_elements("BASH_REMATCH",
+                                                                                 captures, true);
+        }
     }
     return matched == 0 ? 0 : 1;
 }

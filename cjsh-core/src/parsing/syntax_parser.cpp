@@ -1402,6 +1402,9 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
                 record(RegionKind::Arithmetic, part.span);
                 return part;
             }
+            if (rules_.dialect == config::ShellDialect::Dash) {
+                fail("invalid arithmetic expression", begin);
+            }
             // Not arithmetic: read $( ( ... ) ... ) again as a command substitution.
             WordPart substitution =
                 scan_nested_list(begin, after + 1, WordPartKind::CommandSubstitution);

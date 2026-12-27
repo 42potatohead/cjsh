@@ -411,6 +411,11 @@ def main():
     native("dash test resolves ambiguous parentheses before ==",
            "test '(' == ')'; echo status:$?; test 0 -eq 0 -a '(' == ')'; echo status:$?",
            "status:0\nstatus:0\n", flags=dash)
+    native("dash rejects arithmetic expansions with command lists",
+           'echo $(( echo 1\necho 2\n(( x ))\n: $(( x ))\necho 3\n) )', "", 2, dash)
+    native("dash syntax check rejects arithmetic expansions with command lists",
+           'echo $(( echo 1\necho 2\n(( x ))\n: $(( x ))\necho 3\n) )', "", 2,
+           flags=(*dash, "-n"))
     for source in ("file", "eval", "dot", "source", "stdin"):
         result = run(cjsh, ["--no-config", *dash], "echo ${%}\necho after", source=source)
         check("dash invalid substitution in " + source, result[:2], (2, ""))

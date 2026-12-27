@@ -393,6 +393,7 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
 }
 
 void print_variable_declaration(const std::string& name, ShellScriptInterpreter* interpreter) {
+    const bool zsh = config::is_zsh_mode();
     std::string attrs;
     const auto& variables = interpreter->get_variable_manager();
     const bool is_nameref = variables.is_nameref(name);
@@ -430,7 +431,14 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         attrs.push_back('u');
     }
 
-    std::cout << "declare -" << (attrs.empty() ? "-" : attrs);
+    if (zsh) {
+        std::cout << "typeset";
+        if (!attrs.empty()) {
+            std::cout << " -" << attrs;
+        }
+    } else {
+        std::cout << "declare -" << (attrs.empty() ? "-" : attrs);
+    }
 
     std::string value;
     bool has_value = false;
@@ -441,7 +449,23 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         const auto entries = variables.get_array_entries(name);
         std::cout << ' ' << name;
         if (!entries.empty() || (var_attrs & VariableManager::AttrUnassigned) == 0) {
-            std::cout << '=' << cjsh_env::format_array_assignment(entries, is_associative);
+            std::cout << '=';
+            if (!zsh) {
+                std::cout << cjsh_env::format_array_assignment(entries, is_associative);
+            } else {
+                std::cout << "( ";
+                for (size_t i = 0; i < entries.size(); ++i) {
+                    const auto& [key, element] = entries[i];
+                    if (i > 0) {
+                        std::cout << ' ';
+                    }
+                    if (is_associative) {
+                        std::cout << '[' << cjsh_env::quote_reusable_value(key) << "]=";
+                    }
+                    std::cout << cjsh_env::quote_reusable_value(element);
+                }
+                std::cout << " )";
+            }
         }
         std::cout << '\n';
         return;
@@ -456,7 +480,11 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     }
 
     if (has_value) {
-        std::cout << ' ' << name << '=' << cjsh_env::quote_declared_value(value);
+        const auto formatted =
+            zsh && !cjsh_env::value_needs_ansi_quote(value)
+                ? cjsh_env::quote_reusable_value(value)
+                : cjsh_env::quote_declared_value(value);
+        std::cout << ' ' << name << '=' << formatted;
     } else {
         std::cout << ' ' << name;
     }

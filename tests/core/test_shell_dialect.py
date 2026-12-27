@@ -429,6 +429,12 @@ def main():
     native("Zsh kshglob expands filename patterns",
            ': > kshglob-foo; : > kshglob-bar; setopt kshglob; print -l -- kshglob-@(foo|bar)',
            "kshglob-bar\nkshglob-foo\n", flags=zsh)
+    native("Zsh typeset -p formatting",
+           'typeset -a a=(one "two words"); typeset -A assoc=([x]="y z"); '
+           'typeset empty=""; typeset -p a assoc empty; declare -p empty',
+           "typeset -a a=( one 'two words' )\n"
+           "typeset -A assoc=( [x]='y z' )\n"
+           "typeset empty=''\ntypeset empty=''\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

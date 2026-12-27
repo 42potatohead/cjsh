@@ -2145,6 +2145,9 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         return {include_value && value != nullptr ? *value : std::string{}, value != nullptr};
     };
     auto indexed_value = [&](const IndexedArray& array) -> VariableLookup {
+        if (!indexed && config::is_zsh_mode()) {
+            return {include_value ? join_array_values(array) : std::string{}, true};
+        }
         if (join) {
             return {include_value ? join_array_values(array) : std::string{}, !array.empty()};
         }
@@ -2557,14 +2560,20 @@ std::string VariableManager::join_array_values(const IndexedArray& array) const 
         return "";
     }
 
+    std::string ifs_storage;
+    const std::string_view separator =
+        config::is_zsh_mode()
+            ? string_utils::first_character(cjsh_env::get_ifs_delimiters_view(ifs_storage))
+            : std::string_view(" ");
     std::string joined;
-    bool first = true;
-    for (const auto& [_, value] : array) {
-        if (!first) {
-            joined.push_back(' ');
+    long long previous = -1;
+    for (const auto& [index, value] : array) {
+        const long long delimiters = previous < 0 ? index : index - previous;
+        for (long long i = 0; i < delimiters; ++i) {
+            joined.append(separator);
         }
         joined += value;
-        first = false;
+        previous = index;
     }
     return joined;
 }

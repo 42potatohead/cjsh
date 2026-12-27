@@ -1868,6 +1868,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         std::string_view(value).substr(0, value.size() - (move ? 1 : 0));
                     const bool digits = !number.empty() && number.find_first_not_of("0123456789") ==
                                                                std::string_view::npos;
+                    if (move && config::is_dash_mode()) {
+                        throw InterpreterError("invalid file descriptor: " + value,
+                                               InterpreterError::Kind::Runtime);
+                    }
                     if (value == "-") {
                         type = CommandRedirectionType::Close;
                     } else if (digits && numeric_utils::parse_int_strict(number, target)) {

@@ -1048,6 +1048,10 @@ def main():
     native("dash redirection errors return status 2",
            "true < missing; echo builtin:$?; cat < missing; echo external:$?",
            "builtin:2\nexternal:2\n", flags=dash)
+    native("dash limits redirection numbers to one digit",
+           "echo hi 9>&1; echo hi 99>&1; echo hi 100>&1; 20> /dev/null; echo status:$?",
+           "hi\nhi 99\nhi 100\nstatus:127\n", flags=dash)
+    native("dash rejects moved file descriptors", ": 3>&3-; echo bad", "", 2, dash)
     native("dash treats subscript assignment as a command", "value[0]=x; echo status:$?",
            "status:127\n", flags=dash)
     native("dash echo maps invalid hex escapes to NUL", r"echo '\x' '\xg'", "\0 \0g\n", flags=dash)

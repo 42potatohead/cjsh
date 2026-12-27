@@ -2274,6 +2274,9 @@ bool Parser::at_redirection() {
     }
     const std::string_view text = token.text;
     if (is_digits(text)) {
+        if (rules_.dialect == config::ShellDialect::Dash && text.size() > 1) {
+            return false;
+        }
         return true;
     }
     if (!rules_.named_descriptor || text.size() <= 2 || text.front() != '{' || text.back() != '}') {

@@ -2605,9 +2605,13 @@ Command Parser::parse_command() {
         }
     } else if (token.kind == TokenKind::Operator && token.text == "(") {
         if (paren_at(token.span.end) != std::string_view::npos) {
-            command = parse_arithmetic_command();
-            if (command && !rules_.arithmetic_command) {
-                not_available("the (( )) command", command->span.begin);
+            if (rules_.dialect == config::ShellDialect::Dash) {
+                command = parse_subshell();
+            } else {
+                command = parse_arithmetic_command();
+                if (command && !rules_.arithmetic_command) {
+                    not_available("the (( )) command", command->span.begin);
+                }
             }
         }
         if (!command) {

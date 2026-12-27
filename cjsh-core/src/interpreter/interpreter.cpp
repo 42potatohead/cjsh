@@ -860,7 +860,8 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
             const auto lookup = self->variable_manager.find_plain_scalar_ptr(name);
             if (lookup.resolved) {
                 if (lookup.value == nullptr) {
-                    if (shell && shell->get_shell_option(ShellOption::Nounset)) {
+                    if (shell && shell->get_shell_option(ShellOption::Nounset) &&
+                        !config::is_dash_mode()) {
                         throw InterpreterError(name + ": parameter not set",
                                                InterpreterError::Kind::Nounset);
                     }

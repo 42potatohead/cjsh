@@ -130,8 +130,12 @@ constexpr unsigned kFlagZsh = 1U << 7U;
 constexpr unsigned kFlagNoKsh = 1U << 8U;
 constexpr unsigned kFlagNoKshZsh = 1U << 9U;
 constexpr unsigned kFlagKsh = 1U << 10U;
+constexpr unsigned kFlagDash = 1U << 11U;
 
 bool available_in_dialect(unsigned flags) {
+    if ((flags & kFlagDash) != 0) {
+        return config::is_dash_mode();
+    }
     if ((flags & kFlagKsh) != 0) {
         return config::is_ksh_mode();
     }
@@ -263,7 +267,7 @@ int invoke_help_builtin(Built_ins& self, const std::vector<std::string>& args) {
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 86> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -303,6 +307,7 @@ constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
      },
      kFlagPosixRestricted | kFlagNoKshZsh},
     {"cd", &BuiltinDispatch::invoke_cd, kFlagNone},
+    {"chdir", &BuiltinDispatch::invoke_cd, kFlagDash},
     {"cjsh-widget",
      [](Built_ins&, const std::vector<std::string>& a) { return ::widget_builtin(a); },
      kFlagPosixRestricted},

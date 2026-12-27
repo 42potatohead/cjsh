@@ -765,7 +765,7 @@ Parser::Token Parser::lex() {
     // A tolerant POSIX scan reads <( as two operators, as the POSIX grammar does.
     const bool zsh_glob_group = rules_.dialect == config::ShellDialect::Zsh && ch == '(' &&
                                 (allow_zsh_glob_word_ ||
-                                 (in_double_bracket_ && expect_test_pattern_));
+                                 (in_double_bracket_ && expect_test_pattern_ && !expect_regex_));
     if (is_metachar(ch) &&
         ((!process_substitution || !rules_.process_substitution) && !zsh_glob_group)) {
         size_t end = 0;
@@ -1015,7 +1015,8 @@ Word Parser::scan_word() {
             break;
         }
         if (ch == '(' && rules_.dialect == config::ShellDialect::Zsh &&
-            (allow_zsh_glob_word_ || (in_double_bracket_ && expect_test_pattern_))) {
+            (allow_zsh_glob_word_ ||
+             (in_double_bracket_ && expect_test_pattern_ && !expect_regex_))) {
             word.parts.push_back(scan_extended_glob(pos_));
             continue;
         }
@@ -3302,7 +3303,11 @@ Parser::Token Parser::parse_condition_term(Command& command) {
         const bool regular_expression = second.text == "=~";
         expect_test_pattern_ = second.text.find('=') != std::string_view::npos;
         add_condition_word(command, std::move(second));
-        second = regular_expression ? next_regular_expression() : next();
+        {
+            RestoreFlag regex_scope{expect_regex_, expect_regex_};
+            expect_regex_ = regular_expression;
+            second = regular_expression ? next_regular_expression() : next();
+        }
         expect_test_pattern_ = false;
     }
     if (second.kind != TokenKind::Word || is_condition_end(second)) {
@@ -3316,10 +3321,12 @@ Parser::Token Parser::parse_condition_term(Command& command) {
 // blank or an operator inside the parentheses. The text between its parts is literal.
 Parser::Token Parser::next_regular_expression() {
     Token result = next();
-    const auto starts_part = [](const Token& token) {
+    const bool zsh_regex = rules_.dialect == config::ShellDialect::Zsh;
+    const auto starts_part = [zsh_regex](const Token& token) {
         return token.kind == TokenKind::Word ||
                (token.kind == TokenKind::Operator &&
-                (token.text == "(" || token.text == "|" || token.text == "||"));
+                (token.text == "(" ||
+                 (!zsh_regex && (token.text == "|" || token.text == "||"))));
     };
     if (!starts_part(result) || is_condition_end(result)) {
         return result;
@@ -3357,6 +3364,20 @@ Parser::Token Parser::next_regular_expression() {
         in_regex_group_ = false;
         if (part.kind == TokenKind::End) {
             unexpected(part, "')'");
+        }
+        if (zsh_regex && depth != 0) {
+            const bool bare_word_operator =
+                part.kind == TokenKind::Word && part.word.parts.size() == 1 &&
+                part.word.parts.front().kind == WordPartKind::Literal &&
+                (part.text == ";" || part.text == "&" || part.text == "&&" ||
+                 part.text == "<" || part.text == ">" || part.text == "<>" ||
+                 part.text == "<<" || part.text == ">>" || part.text == ">|");
+            const bool shell_operator =
+                part.kind == TokenKind::Operator && part.text != "(" && part.text != ")" &&
+                part.text != "|" && part.text != "||";
+            if (bare_word_operator || shell_operator) {
+                unexpected(part, "a regular expression");
+            }
         }
         if (part.kind == TokenKind::Operator && part.text == "(") {
             ++depth;

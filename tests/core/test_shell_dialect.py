@@ -214,6 +214,14 @@ def main():
         result = run(cjsh, ["--no-config", *flags], script)
         check(name, result[:2], (status, stdout))
 
+    def native_error(name, script, flags=()):
+        nonlocal failures, total
+        result = run(cjsh, ["--no-config", *flags], script)
+        total += 1
+        if result[0] == 0 or result[1]:
+            failures += 1
+            print(f"FAIL {name}: expected a nonzero status and no output; got {result[:2]!r}")
+
     native("default dialect", "cjshopt dialect status", "cjsh\n")
     native("last dialect wins", "cjshopt dialect status", "cjsh\n", flags=("--posix", "--dialect=cjsh"))
     native("runtime switches", "cjshopt dialect posix; cjshopt dialect status; cjshopt dialect cjsh; cjshopt dialect status", "posix\ncjsh\n")
@@ -426,6 +434,20 @@ def main():
     native("Zsh rejects Bash indirect expansion", 'target=hello; value=target; echo "${!value}"',
            "", 1, zsh)
     native("Zsh rejects Bash array key expansion", 'a=(one two); echo "${!a[@]}"', "", 1, zsh)
+    native_error("Zsh rejects semicolon in unquoted regex group",
+                 'echo before; [[ ";" =~ (;) ]]; echo after', zsh)
+    native_error("Zsh rejects ampersand in unquoted regex group",
+                 'echo before; [[ "&" =~ (&) ]]; echo after', zsh)
+    native_error("Zsh rejects angle operators in unquoted regex group",
+                 'echo before; [[ "<>" =~ (<>) ]]; echo after', zsh)
+    native_error("Zsh rejects ungrouped regex alternation",
+                 'echo before; [[ b =~ a|b ]]; echo after', zsh)
+    native("Zsh regex groups match the actual pattern",
+           '[[ c =~ (a|b) ]] && echo bad; [[ b =~ (a|b) ]] && echo yes', "yes\n", flags=zsh)
+    native("Zsh quoted regex operators stay literal", '[[ ";" =~ ";" ]] && echo yes',
+           "yes\n", flags=zsh)
+    native("Zsh escaped regex operators stay literal", '[[ ";" =~ \\; ]] && echo yes',
+           "yes\n", flags=zsh)
     native("Zsh rejects odd associative array literals",
            'typeset -A a; a=(key value dangling); echo after', "", 1, zsh)
     native("Zsh indirect parameter flag", 'target=hello; name=target; echo "${(P)name}"; '

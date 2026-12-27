@@ -39,30 +39,35 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-27
+
 ### Added
 
-- Run commands, pipelines, and executable scripts in the browser playground. Select **↑ Previous** to try the prime, Fibonacci, and vampire number examples.
-- Add experimental `dash`, `ksh93`, and `zsh` script dialects. Select one with `--dialect`, `cjshopt dialect`, or the corresponding invocation name.
+- Run scripts in the experimental `dash`, `ksh93`, and `zsh` dialects. Select a dialect with `--dialect`, `cjshopt dialect`, or the corresponding invocation name.
 - Support `local -` in the Bash and dash dialects. Support the Bash options `localvar_inherit` and `localvar_unset`.
 - Add `chdir` in dash mode and `nameref` in ksh93 mode.
 - Support `integer` and `float` in ksh93 and Zsh modes. Keep numeric precision during arithmetic.
 - Support Zsh array modifiers, `typeset -U`, recursive globs, and regular expression captures.
+- Run commands, pipelines, and executable scripts in the browser playground. Select **↑ Previous** to try the prime, Fibonacci, and vampire number examples.
 
 ### Changed
 
-- Match the script dialects more closely for command lookup, field splitting, arithmetic, input, traps, and exit statuses.
+- Match each reference shell more closely for command lookup, field splitting, arithmetic, input, traps, and exit statuses.
 - Keep the selected dialect when a conformance test starts a child shell.
 - Compare standard output and exit status with installed shells in optional Oils runs.
 
 ### Fixed
 
-- End `mapfile`, `$(<file)`, and a script that comes from a pipe when `SIGTERM`, `SIGHUP`, or Ctrl-C arrives. They continued to wait for input.
-- End each wait for input when a signal arrives immediately before the wait starts. In rare cases, `read`, `source`, and a shell that reads commands from standard input missed the signal.
-- Keep the whole record when `read` gets a trapped signal during a long line of a file. In rare cases, `read` gave only the first part of the line with status 0.
-- Print no error when a signal ends `read`. When a trapped signal ends `read -t`, the status is 1 and not the status of a timeout.
+- Preserve shared history when cjsh trims the file while Bash keeps it open for appends. Report errors when cjsh cannot clear history.
+- Keep the parent shell's command paths and hit counts intact when a pipeline resolves commands in Bash mode.
+- Stop `mapfile`, `$(<file)`, and scripts that read from a pipe when they receive `SIGTERM`, `SIGHUP`, or Ctrl-C.
+- Handle signals that arrive just before `read`, `source`, or the shell starts to wait for input.
+- Keep the whole record when `read` receives a trapped signal during a long line in a file. Previously, `read` could return only part of the line with status 0.
+- Suppress the error message when a signal interrupts `read`. When a trapped signal interrupts `read -t`, return status 1 instead of a timeout status.
 - Restore the 63 Isocline functions that 2.1.0 removed, including `ic_readline`, `ic_add_completion`, and `ic_async_stop`.
   Restore the two callback types, `IC_VERSION`, and the key aliases from 2.0.3.
 - Allow Isocline programs to reuse marker and prompt strings when they change the corresponding settings.
+- Support systems whose headers or kernel lack `F_DUPFD_CLOEXEC`.
 
 ## [2.1.0] - 2026-12-26
 
@@ -1725,7 +1730,8 @@ The v1.5.11 release did not complete. This release includes all changes since v1
 - Included JSON prompt themes, a shared-library plugin engine, and an optional built-in AI assistant.
 - Included CMake builds, installation helpers, and shell compatibility tests.
 
-[Unreleased]: https://github.com/cjshell/cjsh/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/cjshell/cjsh/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/cjshell/cjsh/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/cjshell/cjsh/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/cjshell/cjsh/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/cjshell/cjsh/compare/v2.0.1...v2.0.2

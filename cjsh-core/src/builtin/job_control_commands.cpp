@@ -477,7 +477,7 @@ int jobs_command(const std::vector<std::string>& args) {
 }
 
 int wait_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(args,
+    if (!config::is_dash_mode() && builtin_handle_help(args,
                             {"Usage: wait [-fn] [-p VARNAME] [ID ...]",
                              "Wait for specified jobs or processes. Without IDs, wait for all.",
                              "  -f          Wait for termination instead of a stop",
@@ -496,7 +496,10 @@ int wait_command(const std::vector<std::string>& args) {
     std::vector<BuiltinParsedShortOption> options;
     if (!builtin_parse_short_options_ex(
             args, operand_index, "wait",
-            [](char option) { return option == 'n' || option == 'f' || option == 'p'; },
+            [](char option) {
+                return !config::is_dash_mode() &&
+                       (option == 'n' || option == 'f' || option == 'p');
+            },
             [](char option) { return option == 'p'; }, options)) {
         return 2;
     }

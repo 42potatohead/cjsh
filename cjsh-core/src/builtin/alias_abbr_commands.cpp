@@ -63,7 +63,11 @@ void print_named_mapping(const Mapping& mapping, const std::string& command_name
         if (!omit_prefix) {
             std::cout << command_name << " ";
         }
-        std::cout << name << "=" << cjsh_env::quote_shell_value(value) << '\n';
+        const auto assignment = name + "=" + value;
+        std::cout << (omit_prefix && config::is_dash_mode()
+                          ? cjsh_env::quote_shell_value(assignment)
+                          : name + "=" + cjsh_env::quote_shell_value(value))
+                  << '\n';
     }
 }
 
@@ -91,7 +95,11 @@ bool assign_or_print_named_entries(const std::vector<std::string>& args, size_t 
             if (!omit_prefix) {
                 std::cout << command_name << " ";
             }
-            std::cout << it->first << "=" << cjsh_env::quote_shell_value(it->second) << '\n';
+            const auto assignment = it->first + "=" + it->second;
+            std::cout << (omit_prefix && config::is_dash_mode()
+                              ? cjsh_env::quote_shell_value(assignment)
+                              : it->first + "=" + cjsh_env::quote_shell_value(it->second))
+                      << '\n';
         } else {
             print_error(
                 {ErrorType::UNKNOWN_ERROR, command_name, args[i] + ": not found", not_found_hints});
@@ -141,6 +149,9 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
         });
     if (!options_ok) {
         return 2;
+    }
+    if (config::is_dash_mode() && args.size() > 1 && args[1] == "--") {
+        start_index = 1;
     }
 
     if (shell == nullptr) {
@@ -215,6 +226,9 @@ int unalias_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (start_index >= args.size()) {
+        if (config::is_dash_mode()) {
+            return 0;
+        }
         print_error({ErrorType::INVALID_ARGUMENT, "unalias", "not enough arguments", {}});
         return 2;
     }

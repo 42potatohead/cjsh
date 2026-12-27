@@ -498,6 +498,14 @@ def main():
     native("dash treats [[ as a command", "[[ 1 == 1 ]]; echo \"$?\"", "127\n", flags=dash)
     native("dash syntax check treats [[ as a command", "[[ 1 == 1 ]]", "", flags=(*dash, "-n"))
     native("dash rejects extglob command syntax", "[[ x == @(x|y) ]]; echo after", "", 2, dash)
+    native("dash treats function as a command", "function; echo status:$?", "status:127\n", flags=dash)
+    native("dash alias -- reports an error and defines later names",
+           "alias -- foo=echo\necho status:$?\nfoo x", "status:1\nx\n", flags=dash)
+    native("dash named alias output quotes the full assignment",
+           "alias foo='echo hi'; alias foo", "'foo=echo hi'\n", flags=dash)
+    native("dash alias list output quotes the full assignment",
+           "alias foo='echo hi'; alias", "'foo=echo hi'\n", flags=dash)
+    native("dash unalias without operands succeeds", "unalias; echo status:$?", "status:0\n", flags=dash)
     native("dash looks up unsupported builtin names",
            "declare -f missing; echo declare:$?; typeset -p missing; echo typeset:$?; "
            "source missing; echo source:$?",
@@ -520,6 +528,7 @@ def main():
     native("dash rejects subscript unset names", "unset 'value[0]'", "", 2, dash)
     native("dash readonly unset returns status 2", "readonly value=x; unset value; echo bad", "", 2, dash)
     native("POSIX keeps rejecting [[ syntax", "[[ 1 == 1 ]]", "", 2, ("--posix", "-n"))
+    native("POSIX keeps rejecting function syntax", "function f { :; }", "", 2, ("--posix",))
     native("POSIX keeps rejecting declare", "declare -f missing", "", 2, ("--posix",))
     native("POSIX keeps rejecting subscript assignment", "value[0]=x", "", 2, ("--posix",))
     native("POSIX invalid unset keeps status 1", "unset %", "", 1, ("--posix",))

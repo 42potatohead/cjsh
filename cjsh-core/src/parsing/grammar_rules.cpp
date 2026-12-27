@@ -95,6 +95,7 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
         rules.double_bracket_test = rules.dialect != config::ShellDialect::Dash;
         rules.array_assignment = rules.dialect != config::ShellDialect::Dash;
         rules.extended_glob = rules.dialect != config::ShellDialect::Dash;
+        rules.function_keyword = rules.dialect != config::ShellDialect::Dash;
         rules.redirect_output_and_error = false;
         rules.ampersand_ends_command = true;
         rules.repeated_bang = false;

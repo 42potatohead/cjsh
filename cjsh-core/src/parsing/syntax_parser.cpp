@@ -2735,7 +2735,8 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         if (token.kind != TokenKind::Word) {
             break;
         }
-        if (command.words.empty() && !rules_.array_assignment && !token.word.parts.empty() &&
+        if (command.words.empty() && rules_.dialect == config::ShellDialect::Posix &&
+            !rules_.array_assignment && !token.word.parts.empty() &&
             token.word.parts.front().kind == WordPartKind::Literal) {
             const Span first = token.word.parts.front().span;
             const std::string_view text = source_.substr(first.begin, first.end - first.begin);

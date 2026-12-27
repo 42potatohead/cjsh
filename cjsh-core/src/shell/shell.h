@@ -117,6 +117,7 @@ enum class ShellOption : std::uint8_t {
     LocalvarUnset,
     ShWordSplit,
     GlobSubst,
+    BadPattern,
     KshArrays,
     FunctionArgZero,
     Rcs,

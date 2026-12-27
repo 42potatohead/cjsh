@@ -295,7 +295,8 @@ bool is_special_builtin(std::string_view name) {
 }
 
 // The commands whose arguments can assign arrays: declare a=(1 2).
-bool is_declaration_command(const Word& word, std::string_view source, config::ShellDialect dialect) {
+bool is_declaration_command(const Word& word, std::string_view source,
+                            config::ShellDialect dialect) {
     if (word.parts.size() != 1 || word.parts.front().kind != WordPartKind::Literal) {
         return false;
     }
@@ -1009,7 +1010,8 @@ std::optional<size_t> Parser::find_subscript_close(size_t open_bracket, bool arr
             ++i;
             continue;
         }
-        if (ch == '\n' && !array_element) {
+        if (!array_element && (ch == '\n' || (rules_.dialect == config::ShellDialect::Zsh &&
+                                              (ch == ' ' || ch == '\t')))) {
             return std::nullopt;
         }
         if (ch == '[') {
@@ -2746,7 +2748,8 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         return rules_.dialect == config::ShellDialect::Ksh93 &&
                source_.substr(span.begin, span.end - span.begin) == "command";
     };
-    bool declaration_command = !command.words.empty() &&
+    bool declaration_command =
+        !command.words.empty() &&
         is_declaration_command(command.words[command.words.size() > 1 && command_prefix() ? 1 : 0],
                                source_, rules_.dialect);
     // One word can still start a function definition, so it gets no resume point.
@@ -3390,8 +3393,8 @@ Parser::Token Parser::next_regular_expression() {
             return true;
         }
         return config::is_ksh_mode() &&
-               (token.text == ";" || token.text == "&" || token.text == "<" ||
-                token.text == ">" || token.text == "<>");
+               (token.text == ";" || token.text == "&" || token.text == "<" || token.text == ">" ||
+                token.text == "<>");
     };
     if (!starts_part(result) || is_condition_end(result)) {
         return result;

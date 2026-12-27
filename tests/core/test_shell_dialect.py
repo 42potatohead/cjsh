@@ -82,6 +82,8 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None, arguments
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ('x=ab; p=; printf \'<%s>\\n\' "${x/$p/X}" "${x/#$p/X}" "${x/%$p/X}"; x=; printf \'<%s>\\n\' "${x//$p/X}" "${x/$p/X}"',
+     '<Xab>\n<Xab>\n<abX>\n<X>\n<X>\n'),
     ('test -t wrong 2>/dev/null; echo "$?"; [ -t ]; echo "$?"', '1\n1\n'),
     ('test \'\' -eq 0; echo "$?"; test \' \' -lt 1; echo "$?"', '0\n0\n'),
     ('alias cj_sub=echo; echo "$(cj_sub sub)"', 'sub\n'),
@@ -237,6 +239,8 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('x="/_/"; print -r -- "${x////c}" "${x//\\//c}" "${x///c}" "${x///}"',
+         '/c//c_/c//c c_c c/c_c/c /_/\n'),
         ('echo "$(( + )):$(( + + ))"; i=1; echo "$((+i=42)):$i"; test + -eq 0; echo "$?"', '0:0\n42:42\n0\n'),
         ('test ! -a /; echo "$?"; test ! -o glob; echo "$?"; test ! -a \'\'; echo "$?"', '1\n1\n0\n'),
         ('op=-t; test $op; echo "$?"; test -t; echo "$?"; test -t $missing; echo "$?"; test ! -t; echo "$?"',
@@ -528,6 +532,19 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('x=a/b; y=\'a\\/b\'; for p in "$x" "$y"; do print -r -- "$p" "${p//"a\\/b"/q}" "${p//\'a\\/b\'/q}" "${p//"$y"/q}" "${p//$y/q}"; done',
+         'a/b q q a/b a/b\na\\/b a\\/b a\\/b q q\n'),
+        ('i=5;echo $((++(i))) "$i";echo $(((i)++)) "$i"; echo $(((i)=3)) "$i";echo $(((i=7)++)) "$i"',
+         '6 6\n6 7\n3 3\n7 8\n'),
+        ('a[$((1 + 1))]=yes; print -r -- "${a[2]}"', 'yes\n'),
+        ('unsetopt BAD_PATTERN; echo no[such; setopt KSH_GLOB; echo bad[such; setopt BAD_PATTERN; [[ -o badpattern ]]; echo $?',
+         'no[such\nbad[such\n0\n'),
+        ('unsetopt badpattern; a[5 + 3]= 2>/dev/null; echo status=$?', 'status=127\n'),
+        ('x=abc; printf \'<%s>\\n\' ${x//b/\'q\'} "${x//b/\'q\'}" ${x//b/"q"} "${x//b/"q"}"',
+         "<aqc>\n<a'q'c>\n<aqc>\n<aqc>\n"),
+        ('x=a/b; print -r -- "${x/\'/\'/q}" "${x//a\'/\'b/q}" "${x//\'a\'\\/b/q}" "${x//"a"\\/b/q}" "${x//"a\\/b"/q}"',
+         'a/b a/b q q q\n'),
+        ('x="\'a/b\'";print -r -- "${x//\'a/b\'/q}" "${x//\'a\'\\/b/q}"', "b'/q/b' 'q'\n"),
         ('touch -t 202001020305 f; [ -N f ]; echo "$?"; [[ -N f ]]; echo "$?"', '0\n0\n'),
         ('test -a / 2>/dev/null; echo "$?"; test -R HOME 2>/dev/null; echo "$?"; test -o nounset 2>/dev/null; echo "$?"',
          '2\n2\n2\n'),
@@ -1517,6 +1534,9 @@ def main():
                    '"; echo after\necho next', "before\n", 1, flags)
             native(dialect + " skips unused conversion " + expr,
                    'false && echo "' + expr + '"; echo ok', "ok\n", flags=flags)
+        for expr in ("++2", "--5", "2++3", "++(i+1)", "(i,j)++"):
+            native(dialect + " rejects non-variable increment " + expr,
+                   f'i=1; j=2; echo $(({expr})); echo after', "", 1, flags)
         for expr in ('echo $((1/0))', '[[ 2 -gt 1/0 ]]'):
             native(dialect + " fatal arithmetic " + expr, expr + '; echo after\necho next', "", 1, flags)
             native(dialect + " arithmetic in eval " + expr, "eval '" + expr +
@@ -1528,6 +1548,8 @@ def main():
         script = f"echo bad; a=([x]=value {mixed}); echo bad"
         native("ksh93 requires a subscript after a keyed element " + mixed, script, "", 3, ksh)
         native("ksh93 checks keyed arrays with -n " + mixed, script, "", 3, (*ksh, "-n"))
+    native("ksh93 rejects a grouped increment target", 'i=1; echo $((++(i)))', "", 1, ksh)
+    native("Zsh checks brackets under KSH_GLOB", 'setopt KSH_GLOB; echo bad[x', "", 1, zsh)
     native("ksh93 arithmetic failure in a test", '((1/0)) || echo no; echo after', "", 1, ksh)
     native("ksh93 declaration alias on the next line",
            'alias def=typeset\ndef -a arr=(a b); echo "${arr[1]}"', "b\n", flags=ksh)

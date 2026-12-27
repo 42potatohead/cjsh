@@ -5325,13 +5325,39 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     syntax::Word word;
     word.span = {begin, end};
     size_t pos = begin;
+    // Zsh can split a quoted word at the slash between a pattern and its replacement.
+    if (config::is_zsh_mode() && unescape_all_backslashes && child != children.begin() &&
+        begin != 0 && source[begin - 1] == '/') {
+        const auto& quote = *std::prev(child);
+        if (quote.span.end > begin && (quote.kind == syntax::WordPartKind::DoubleQuoted ||
+                                       quote.kind == syntax::WordPartKind::SingleQuoted)) {
+            auto& suffix = word.parts.emplace_back(quote);
+            suffix.span.begin = begin - 1;
+            if (quote.kind == syntax::WordPartKind::SingleQuoted && quoted) {
+                suffix.kind = syntax::WordPartKind::Literal;
+                suffix.span.begin = begin;
+            } else if (auto* parts = std::get_if<syntax::WordPart::Parts>(&suffix.payload)) {
+                parts->erase(parts->begin(),
+                             std::find_if(parts->begin(), parts->end(), [begin](const auto& item) {
+                                 return item.span.begin >= begin;
+                             }));
+            }
+            pos = quote.span.end;
+        }
+    }
     while (pos < end) {
         if (child != children.end() && child->span.begin == pos) {
             if (child->span.end > end) {
+                if (pattern && config::is_zsh_mode() && end < source.size() && source[end] == '/' &&
+                    (child->kind == syntax::WordPartKind::SingleQuoted ||
+                     child->kind == syntax::WordPartKind::DoubleQuoted)) {
+                    word.parts.emplace_back().span = {pos, end};
+                    break;
+                }
                 throw InterpreterError("invalid parameter operand");
             }
             word.parts.push_back(*child);
-            if (quoted && !unescape_all_backslashes &&
+            if (quoted && (!unescape_all_backslashes || config::is_zsh_mode()) &&
                 child->kind == syntax::WordPartKind::SingleQuoted) {
                 word.parts.back().kind = syntax::WordPartKind::Literal;
             }
@@ -5368,7 +5394,8 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
         }
     }
     if (pattern) {
-        return home.value_or("") + expand_match_word(word, source, true);
+        const bool escape_slash = config::is_zsh_mode() && begin && source[begin - 1] == '/';
+        return home.value_or("") + expand_match_word(word, source, true, false, escape_slash);
     }
     if (emit_default) {
         emit_default(word, home);
@@ -6205,7 +6232,7 @@ bool ShellScriptInterpreter::expand_parameter_value(
 
 bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                                                std::string_view source, bool quoted,
-                                               std::string& out) {
+                                               std::string& out, bool escape_slash) {
     if (&part == skipped_part_) {
         return true;
     }
@@ -6218,6 +6245,15 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             out.append(escape_value(text));
             return true;
         case syntax::WordPartKind::SingleQuoted:
+            if (escape_slash) {
+                for (size_t i = 1; i + 1 < text.size(); ++i) {
+                    if (text[i] == '\\' && text[i + 1] == '/') {
+                        ++i;
+                    }
+                    out += text[i];
+                }
+                return true;
+            }
             out.append(text.substr(1, text.size() - 2));
             return true;
         case syntax::WordPartKind::DollarSingleQuoted:
@@ -6244,7 +6280,9 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
                 }
                 const char ch = source[pos];
                 if (ch == '\\' && pos + 1 < end &&
-                    std::string_view("$`\"\\\n").find(source[pos + 1]) != std::string_view::npos) {
+                    ((escape_slash && source[pos + 1] == '/') ||
+                     std::string_view("$`\"\\\n").find(source[pos + 1]) !=
+                         std::string_view::npos)) {
                     if (source[pos + 1] != '\n') {
                         out += source[pos + 1];
                     }
@@ -6402,7 +6440,7 @@ std::string ShellScriptInterpreter::expand_redirection_target(const syntax::Word
 
 std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
                                                       std::string_view source, bool pattern,
-                                                      bool expand_tilde) {
+                                                      bool expand_tilde, bool escape_slash) {
     // A lone unquoted literal, such as a case pattern, expands to its own text.
     if (word.parts.size() == 1 && word.parts.front().kind == syntax::WordPartKind::Literal &&
         &word.parts.front() != skipped_part_) {
@@ -6466,7 +6504,7 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
                 },
                 value);
         } else {
-            (void)expand_value_part(part, source, false, value);
+            (void)expand_value_part(part, source, false, value, escape_slash);
         }
         const bool quoted =
             part.kind == syntax::WordPartKind::SingleQuoted ||
@@ -6582,42 +6620,6 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
         return std::nullopt;
     }
     const bool xtrace_enabled = shell && shell->get_shell_option(ShellOption::Xtrace);
-    const auto reject_zsh_spaced_array_subscript = [](std::string_view target) {
-        if (!config::is_zsh_mode()) {
-            return;
-        }
-        const size_t open = target.find('[');
-        if (open == std::string_view::npos) {
-            return;
-        }
-        char quote = '\0';
-        bool escaped = false;
-        for (size_t i = open + 1; i < target.size(); ++i) {
-            const char ch = target[i];
-            if (escaped) {
-                escaped = false;
-                continue;
-            }
-            if (ch == '\\' && quote != '\'') {
-                escaped = true;
-                continue;
-            }
-            if (quote != '\0') {
-                if (ch == quote) {
-                    quote = '\0';
-                }
-                continue;
-            }
-            if (ch == '\'' || ch == '"') {
-                quote = ch;
-            } else if (ch == ']') {
-                return;
-            } else if (std::isspace(static_cast<unsigned char>(ch)) != 0) {
-                throw InterpreterError("bad pattern: " + std::string(target.substr(0, i)),
-                                       InterpreterError::Kind::GlobNoMatch);
-            }
-        }
-    };
     for (const auto& word : command.assignments) {
         const auto& parts = word.parts;
         if (!config::is_posix_mode() && parts.size() == 2 &&
@@ -6628,7 +6630,6 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             if (target.empty() || target.back() != '=') {
                 return std::nullopt;
             }
-            reject_zsh_spaced_array_subscript(target.substr(0, target.size() - 1));
             bool append = false;
             const auto name = normalize_assignment_target(
                 std::string(target.substr(0, target.size() - 1)), append);
@@ -6815,7 +6816,6 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             });
         std::string prefix = syntax::join_word_prefix(word, source, equals_offset + 1);
         std::string target(prefix.substr(0, prefix.size() - 1));
-        reject_zsh_spaced_array_subscript(target);
         bool append = false;
         target = normalize_assignment_target(std::move(target), append);
         const std::string base_name = assignment_target_base_name(target);

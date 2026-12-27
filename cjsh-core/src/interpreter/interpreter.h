@@ -383,7 +383,7 @@ class ShellScriptInterpreter {
     // Expand word parts after begin without field splitting or pathname expansion.
     // Return false when the tree does not support a part.
     std::string expand_match_word(const syntax::Word& word, std::string_view source, bool pattern,
-                                  bool expand_tilde = false);
+                                  bool expand_tilde = false, bool escape_slash = false);
     // Expand the operand of a redirection to one word. Throw when it gives another count.
     std::string expand_redirection_target(const syntax::Word& target, std::string_view source,
                                           std::string_view op);
@@ -434,7 +434,7 @@ class ShellScriptInterpreter {
                                   long long& out, bool trace = false,
                                   std::string* decimal = nullptr);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
-                           std::string& out);
+                           std::string& out, bool escape_slash = false);
     std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
                                             bool redirections_applied = false,
                                             int default_status = 0);

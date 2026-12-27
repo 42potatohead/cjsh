@@ -789,18 +789,22 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     char quote = '\0';  // The quote character, or $ for $'...'.
     size_t parentheses = 0;
     size_t braces = 0;
-    // In ${x////y}, the slash after // is the pattern.
-    const size_t scan_start =
-        global && replacement_expr[0] == '/' && !config::is_zsh_mode() ? 1 : 0;
-    for (size_t i = scan_start; i < replacement_expr.size();
-         ++i) {
+    const bool zsh = config::is_zsh_mode();
+    const bool ksh = config::is_ksh_mode();
+    // Bash reads the first slash after // as the pattern. Ksh and Zsh give it an empty pattern.
+    const size_t scan_start = global && replacement_expr[0] == '/' && !ksh && !zsh ? 1 : 0;
+    for (size_t i = scan_start; i < replacement_expr.size(); ++i) {
         const char ch = replacement_expr[i];
         if (escaped) {
             escaped = false;
             continue;
         }
+        if (zsh && ch == '/' && parentheses == 0 && braces == 0) {
+            slash_pos = i;
+            break;
+        }
         const bool after_dollar = std::exchange(dollar, ch == '$' && !dollar);
-        if (ch == '\\' && quote != '\'') {
+        if (ch == '\\' && (quote != '\'' || zsh)) {
             escaped = true;
             continue;
         }
@@ -842,10 +846,6 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     std::string pattern = replacement_expr.substr(0, slash_pos);
     std::string replacement =
         slash_pos == std::string::npos ? std::string{} : replacement_expr.substr(slash_pos + 1);
-    if (config::is_zsh_mode() && global && pattern.find('/') != std::string::npos &&
-        pattern.find_first_of("'\"") != std::string::npos) {
-        return value;
-    }
 
     const bool patsub_enabled = !config::is_posix_mode() && shell != nullptr &&
                                 shell->get_shell_option(ShellOption::PatsubReplacement);
@@ -885,16 +885,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         }
     }
 
-    if (pattern.empty()) {
-        if (config::is_zsh_mode() && global && !replacement.empty()) {
-            std::string result;
-            const auto offsets = string_utils::character_offsets(value);
-            for (size_t i = 0; i + 1 < offsets.size(); ++i) {
-                result += replacement;
-                result.append(value, offsets[i], offsets[i + 1] - offsets[i]);
-            }
-            return result;
-        }
+    if (pattern.empty() && !ksh && !zsh) {
         return value;
     }
 
@@ -915,38 +906,27 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
         (void)pattern.erase(0, 1);
     }
     if (pattern.empty()) {
-        if (config::is_zsh_mode() && global && !replacement.empty() && !anchor_prefix &&
-            !anchor_suffix) {
-            std::string result;
-            const auto offsets = string_utils::character_offsets(value);
-            for (size_t i = 0; i + 1 < offsets.size(); ++i) {
-                result += replacement;
-                result.append(value, offsets[i], offsets[i + 1] - offsets[i]);
-            }
-            return result;
-        }
         const std::string rendered = render_patsub_replacement(replacement, "", patsub_enabled);
-        if (config::is_ksh_mode()) {
-            if (!global) {
-                return rendered + value;
-            }
-            const auto offsets = string_utils::character_offsets(value);
-            std::string result;
-            for (size_t index = 0; index < offsets.size(); ++index) {
-                result += rendered;
-                if (index + 1 < offsets.size()) {
-                    result.append(value, offsets[index], offsets[index + 1] - offsets[index]);
-                }
-            }
-            return result;
-        }
-        if (anchor_prefix) {
-            return rendered + value;
-        }
         if (anchor_suffix) {
             return value + rendered;
         }
-        return value;
+        if (anchor_prefix || ((ksh || zsh) && (!global || value.empty()))) {
+            return rendered + value;
+        }
+        if ((!ksh && !zsh) || rendered.empty()) {
+            return value;
+        }
+        // Both shells insert before each character. Only ksh93 also inserts at the end.
+        std::string result;
+        const auto offsets = string_utils::character_offsets(value);
+        for (size_t i = 0; i + 1 < offsets.size(); ++i) {
+            result += rendered;
+            result.append(value, offsets[i], offsets[i + 1] - offsets[i]);
+        }
+        if (ksh) {
+            result += rendered;
+        }
+        return result;
     }
 
     const std::string match_value = nocasematch ? string_utils::to_lower_copy(value) : value;

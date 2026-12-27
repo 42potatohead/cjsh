@@ -741,6 +741,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::comma() {
     Value value = assignment();
     while (accept(Op::Comma)) {
         value = assignment();
+        value.name = {};
     }
     return value;
 }
@@ -760,7 +761,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::assignment() {
         result = combine(tok.op, target, result);
     }
     store(target.name, result);
-    result.name = {};
+    result.name = floating_ && floating_->zsh ? target.name : std::string_view{};
     return result;
 }
 
@@ -814,7 +815,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(int min_prec) {
         // postfix() takes ++ and -- after a variable. After another operand, bash and dash
         // read a binary sign and a unary sign, so 7--3 is 10. bash does not do this before
         // a variable.
-        if (tok.op == Op::Inc || tok.op == Op::Dec) {
+        if (!floating_ && (tok.op == Op::Inc || tok.op == Op::Dec)) {
             size_t next = pos_ + tok.len;
             while (next < text_.size() && is_ascii_space(text_[next])) {
                 ++next;
@@ -860,8 +861,11 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary() {
         skip_spaces();
         // ++ and -- before a variable change it. Before anything else, bash reads
         // them as two signs, so ++5 is 5.
-        if (pos_ < text_.size() && is_valid_identifier_start(text_[pos_])) {
+        if (floating_ || (pos_ < text_.size() && is_valid_identifier_start(text_[pos_]))) {
             const Value target = primary(tok.op);
+            if (target.name.empty()) {
+                fail("attempted assignment to non-variable");
+            }
             if (target.real && !floating_->zsh && skip_ == 0) {
                 fail("increment requires an integer");
             }
@@ -926,7 +930,9 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(Op prefix) {
         if (!accept(Op::RParen)) {
             fail("missing `)'");
         }
-        value.name = {};
+        if (!floating_ || !floating_->zsh) {
+            value.name = {};
+        }
         return value;
     }
     if (floating_ && (c == '.' || is_ascii_digit(c))) {

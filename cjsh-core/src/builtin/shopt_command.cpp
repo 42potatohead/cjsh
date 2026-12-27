@@ -182,6 +182,7 @@ constexpr ZshOption zsh_options[] = {
     {"allexport", ShellOption::Allexport, 'a'},
     {"autocd", ShellOption::Autocd, 'J'},
     {"autolist", ShellOption::AutoList, '9', true},
+    {"badpattern", ShellOption::BadPattern, '2', true, false, true},
     {"beep", ShellOption::Beep, 'B', true, false, true},
     {"bgnice", ShellOption::BgNice, '6', true},
     {"caseglob", ShellOption::Nocaseglob, 0, true, true},

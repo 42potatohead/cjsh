@@ -51,7 +51,11 @@ The playground uses the development branch of cjsh. It can differ from the lates
 The following downloads include the source and configuration for the guest.
 See the [build instructions](https://github.com/cjshell/cjsh/tree/master/.github/scripts/playground) for each component.
 
-- Linux 6.18.71 — [kernel source and configuration](assets/playground/runtime/linux-source.tar.xz)
-- BusyBox 1.38.0 — [source](assets/playground/runtime/busybox-1.38.0.tar.bz2), [configuration](assets/playground/runtime/busybox.config), [license](assets/playground/runtime/busybox-LICENSE)
-- SeaBIOS 1.16.2 — [source and licenses](assets/playground/runtime/seabios-1.16.2.tar.gz), [configuration](assets/playground/runtime/seabios.config)
-- v86 — [BSD license](assets/playground/runtime/v86-LICENSE), [MIT notices](assets/playground/runtime/v86-MIT)
+- Linux 6.18.71 — <a href="../assets/playground/runtime/linux-source.tar.xz" download>kernel source and configuration</a>
+- BusyBox 1.38.0 — <a href="../assets/playground/runtime/busybox-1.38.0.tar.bz2" download>source</a>,
+  <a href="../assets/playground/runtime/busybox.config" download>configuration</a>,
+  <a href="../assets/playground/runtime/busybox-LICENSE" download>license</a>
+- SeaBIOS 1.16.2 — <a href="../assets/playground/runtime/seabios-1.16.2.tar.gz" download>source and licenses</a>,
+  <a href="../assets/playground/runtime/seabios.config" download>configuration</a>
+- v86 — <a href="../assets/playground/runtime/v86-LICENSE" download>BSD license</a>,
+  <a href="../assets/playground/runtime/v86-MIT" download>MIT notices</a>

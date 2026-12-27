@@ -796,6 +796,10 @@ def main():
                     check("reference " + name, run(reference, prefix, script, source), expected)
                 check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
+    ksh = ("--dialect", "ksh93")
+    native("ksh rejects invalid nameref target", "ref='#'; typeset -n ref", "", 1, ksh)
+    native("ksh rejects circular nameref", "typeset -n a=b; typeset -n b=a", "", 1, ksh)
+
     dash = ("--dialect", "dash")
     if "en_us.utf-8" in subprocess.run(["locale", "-a"], capture_output=True,
                                      text=True, check=False).stdout.lower():

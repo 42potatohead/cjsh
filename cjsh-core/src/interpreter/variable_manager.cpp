@@ -1336,6 +1336,18 @@ bool VariableManager::set_nameref(const std::string& name, const std::string& ta
     if (!normalized_target.empty() && !parse_array_reference(normalized_target, parsed)) {
         return false;
     }
+    if (config::is_ksh_mode() && !normalized_target.empty()) {
+        if (!is_valid_identifier(parsed.name)) {
+            return false;
+        }
+        bool circular = false;
+        const std::string resolved_target = resolve_nameref_reference(normalized_target, &circular);
+        ParsedArrayReference resolved;
+        if (circular ||
+            (parse_array_reference(resolved_target, resolved) && resolved.name == name)) {
+            return false;
+        }
+    }
 
     const bool local_scope = !force_global && !local_nameref_stack.empty();
     if (local_scope) {

@@ -864,8 +864,16 @@ def main():
                 check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     ksh = ("--dialect", "ksh93")
-    native("ksh rejects invalid nameref target", "ref='#'; typeset -n ref", "", 1, ksh)
-    native("ksh rejects circular nameref", "typeset -n a=b; typeset -n b=a", "", 1, ksh)
+    native("ksh stops after invalid nameref target", "ref='#'; typeset -n ref; echo after", "", 1, ksh)
+    native("ksh stops after circular nameref", "typeset -n a=b; typeset -n b=a; echo after", "", 1, ksh)
+    native("ksh stops after invalid declaration name", "typeset bad-name; echo after", "", 1, ksh)
+    native("ksh stops after array type conversion error",
+           "typeset -a a=(x); typeset -A a; echo after", "", 1, ksh)
+    native("ksh stops after invalid declaration option", "typeset -z a; echo after", "", 2, ksh)
+    native("ksh stops after invalid negative presence subscript",
+           "a=(one two); [[ -v a[-3] ]]; echo after", "", 1, ksh)
+    native("ksh stops after invalid negative array read",
+           'a=(one two); echo "${a[-3]}"; echo after', "", 1, ksh)
 
     dash = ("--dialect", "dash")
     if "en_us.utf-8" in subprocess.run(["locale", "-a"], capture_output=True,

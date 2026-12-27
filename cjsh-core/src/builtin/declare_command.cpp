@@ -776,6 +776,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     }
     size_t operand_start = 1;
     if (!parse_declare_options(args, command_name, opts, operand_start)) {
+        if (config::is_ksh_mode()) {
+            interpreter->drop_line();
+        }
         return config::is_zsh_mode() ? 1 : 2;
     }
 
@@ -799,6 +802,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     auto& variable_manager = interpreter->get_variable_manager();
 
     for (size_t i = operand_start; i < args.size(); ++i) {
+        if (config::is_ksh_mode() && interpreter->line_stopped()) {
+            break;
+        }
         if (command_name == "local" && args[i] == "-" &&
             (config::is_bash_mode() || config::is_dash_mode())) {
             variable_manager.save_local_options();
@@ -815,6 +821,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         const auto fail = [&](const std::string& message) {
             print_error({ErrorType::INVALID_ARGUMENT, command_name, message, {}});
             all_successful = false;
+            if (config::is_ksh_mode()) {
+                interpreter->drop_line();
+            }
         };
 
         if (!is_valid_identifier(base_name) ||

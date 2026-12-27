@@ -2222,13 +2222,13 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             indexed ? evaluate_array_index_expression(parsed_index, &array, &out_of_bounds)
                     : std::optional<long long>{0};
         if (!index) {
+            if (out_of_bounds && config::is_ksh_mode()) {
+                throw InterpreterError(key + ": subscript out of range",
+                                       InterpreterError::Kind::ListAbort);
+            }
             if (out_of_bounds && include_value && !config::is_posix_mode() &&
                 !config::is_zsh_mode()) {
-                print_error(
-                    {ErrorType::RUNTIME_ERROR,
-                     key,
-                     config::is_ksh_mode() ? "subscript out of range" : "bad array subscript",
-                     {}});
+                print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
             }
             return {};
         }

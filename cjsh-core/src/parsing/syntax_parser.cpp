@@ -746,7 +746,10 @@ std::string_view Parser::match_operator(size_t& end) {
                 if (data[p1] == '>' && !rules_.ampersand_ends_command) {
                     const size_t p2 = next_pos(p1 + 1);
                     if (p2 < size && data[p2] == '>' &&
-                        accept_gated("&>>", rules_.redirect_output_and_error, p2 + 1)) {
+                        accept_gated("&>>",
+                                     rules_.redirect_output_and_error &&
+                                         rules_.dialect != config::ShellDialect::Ksh93,
+                                     p2 + 1)) {
                         return output_operator("&>>", p2 + 1);
                     }
                     if (accept_gated("&>", rules_.redirect_output_and_error, p1 + 1)) {
@@ -2373,10 +2376,8 @@ bool Parser::at_redirection() {
     }
     const std::string_view text = token.text;
     if (is_digits(text)) {
-        if (rules_.dialect == config::ShellDialect::Dash && text.size() > 1) {
-            return false;
-        }
-        return true;
+        return text.size() == 1 || (rules_.dialect != config::ShellDialect::Dash &&
+                                    rules_.dialect != config::ShellDialect::Ksh93);
     }
     if (!rules_.named_descriptor || text.size() <= 2 || text.front() != '{' || text.back() != '}') {
         return false;

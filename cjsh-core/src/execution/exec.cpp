@@ -1246,6 +1246,11 @@ void detach_redirected_substitutions(ProcessSubstitutionResources& resources) {
                    children.end());
 }
 
+bool descriptor_available(int fd) {
+    const int flags = fcntl(fd, F_GETFD);
+    return flags >= 0 && (!config::is_ksh_mode() || !(flags & FD_CLOEXEC));
+}
+
 int append_flags(CommandRedirectionType type) {
     const bool require_file = config::is_zsh_mode() && type == CommandRedirectionType::Append &&
                               shell && shell->get_shell_option(ShellOption::Noclobber) &&
@@ -1327,6 +1332,14 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 }
                 break;
             case CommandRedirectionType::Duplicate: {
+                // Check after preceding opens and closes. Ksh even checks a self-duplication.
+                if (config::is_ksh_mode() && !descriptor_available(redirection.target_fd)) {
+                    const int target = redirection.target_fd;
+                    return fail(ErrorType::RUNTIME_ERROR,
+                                target < 0 ? redirection.value + ": bad file unit number"
+                                           : std::to_string(target) +
+                                                 ": cannot open [Bad file descriptor]");
+                }
                 // A descriptor onto itself needs no call. Bash and dash accept a closed one.
                 if (redirection.target_fd == redirection.fd) {
                     break;
@@ -1433,7 +1446,7 @@ pid_t spawn_external_command_with_actions(
         if (const auto tracked = find_fd_state(fd)) {
             return *tracked;
         }
-        return fcntl(fd, F_GETFD) >= 0;
+        return descriptor_available(fd);
     };
 
     if (stdin_fd >= 0) {
@@ -1888,8 +1901,9 @@ int Exec::execute_builtin_with_redirections(Command cmd) {
 
     if (!action_invoked) {
         last_exit_code = exit_code;
-        if (is_posix_special_builtin(command_name)) {
-            (void)cjsh_env::posix_error_exit(exit_code);
+        if ((config::is_posix_mode() || config::is_ksh_mode()) &&
+            is_posix_special_builtin(command_name)) {
+            (void)cjsh_env::script_error_exit(exit_code);
         }
         return exit_code;
     }
@@ -1939,8 +1953,9 @@ int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& act
         run_with_command_redirections(cmd, pin_and_run, command_name, false, &invoked);
     if (!invoked) {
         last_exit_code = status;
-        if (is_posix_special_builtin(command_name)) {
-            (void)cjsh_env::posix_error_exit(status);
+        if ((config::is_posix_mode() || config::is_ksh_mode()) &&
+            is_posix_special_builtin(command_name)) {
+            (void)cjsh_env::script_error_exit(status);
         }
         return status;
     }
@@ -3168,7 +3183,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     };
     // Bash leaves the descriptor of {name}>file open unless varredir_close is set.
     const bool close_named =
-        shell != nullptr && shell->get_shell_option(ShellOption::VarredirClose);
+        config::is_ksh_mode() ||
+        (shell != nullptr && shell->get_shell_option(ShellOption::VarredirClose));
     for (const auto& redirection : cmd.redirection_order) {
         const int fd = redirection.destination_fd();
         const bool keep = !close_named && std::find(cmd.named_fds.begin(), cmd.named_fds.end(),

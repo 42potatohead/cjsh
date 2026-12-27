@@ -1886,15 +1886,19 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         type = CommandRedirectionType::Close;
                     } else if (digits && numeric_utils::parse_int_strict(number, target)) {
                         if (move) {
-                            if (target != fd) {
+                            if (target != fd || config::is_ksh_mode()) {
                                 prepared.add_redirection(type, "", fd, target);
                             }
                             prepared.add_redirection(CommandRedirectionType::Close, "", target);
                             continue;
                         }
                     } else if (!digits && redirect.op == ">&" && fd == STDOUT_FILENO &&
-                               redirect.fd_variable.empty() && !config::is_posix_mode()) {
+                               redirect.fd_variable.empty() && !config::is_posix_mode() &&
+                               !config::is_ksh_mode()) {
                         type = CommandRedirectionType::BothOutput;
+                    } else if (config::is_ksh_mode()) {
+                        // Report the invalid source with the other ordered redirections.
+                        target = -1;
                     } else if (config::is_posix_mode()) {
                         throw InterpreterError("invalid file descriptor: " + value);
                     } else {
@@ -5993,14 +5997,14 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
                 type = CommandRedirectionType::Close;
             } else if (digits && numeric_utils::parse_int_strict(number, target)) {
                 if (move) {
-                    if (target != fd) {
+                    if (target != fd || config::is_ksh_mode()) {
                         prepared_redirs.add_redirection(type, "", fd, target);
                     }
                     prepared_redirs.add_redirection(CommandRedirectionType::Close, "", target);
                     continue;
                 }
             } else if (!digits && redirect.op == ">&" && fd == STDOUT_FILENO &&
-                       !config::is_posix_mode()) {
+                       !config::is_posix_mode() && !config::is_ksh_mode()) {
                 type = CommandRedirectionType::BothOutput;
             } else {
                 return false;

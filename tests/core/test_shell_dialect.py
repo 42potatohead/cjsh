@@ -426,8 +426,12 @@ def main():
     native("Zsh extendedglob does not enable Ksh patterns in [[ ]]",
            'setopt extendedglob; [[ --verbose == --@(help|verbose) ]]; echo "status=$?"',
            "status=1\n", flags=zsh)
+    native("Zsh KSH_GLOB stays enabled when extendedglob is unset",
+           'setopt kshglob; unsetopt extendedglob; [[ --verbose == --@(help|verbose) ]]; '
+           'echo "status=$?"', "status=0\n", flags=zsh)
     native("Zsh kshglob expands filename patterns",
-           ': > kshglob-foo; : > kshglob-bar; setopt kshglob; print -l -- kshglob-@(foo|bar)',
+           ': > kshglob-foo; : > kshglob-bar; setopt kshglob; unsetopt extendedglob; '
+           'print -l -- kshglob-@(foo|bar)',
            "kshglob-bar\nkshglob-foo\n", flags=zsh)
     native("Zsh typeset -p formatting",
            'typeset -a a=(one "two words"); typeset -A assoc=([x]="y z"); '

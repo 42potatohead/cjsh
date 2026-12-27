@@ -1076,8 +1076,9 @@ void Shell::change_shell_option(ShellOption option, bool value) {
         config::no_exec = false;
     }
     if (option == ShellOption::Extglob) {
-        config::extglob_enabled =
-            value && !config::is_posix_mode() && !config::is_zsh_mode();
+        config::extglob_enabled = config::is_zsh_mode()
+                                      ? config::ksh_glob_enabled
+                                      : value && !config::is_posix_mode();
     } else if (option == ShellOption::KshGlob) {
         config::ksh_glob_enabled = value && config::is_zsh_mode();
         config::extglob_enabled = config::ksh_glob_enabled;

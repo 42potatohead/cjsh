@@ -1299,6 +1299,20 @@ bool VariableManager::set_nameref(const std::string& name, const std::string& ta
         if (!is_valid_identifier(parsed.name)) {
             return false;
         }
+        if (parsed.has_index && !is_array_join_index(parsed.index)) {
+            if (is_associative_array(parsed.name)) {
+                const std::string key = normalize_associative_key(parsed.index);
+                normalized_target = parsed.name + '[' + cjsh_env::quote_shell_value(key) + ']';
+            } else if (trim_ascii_view(parsed.index).empty() ||
+                       trim_ascii_view(parsed.index).front() != '-') {
+                if (const auto index = evaluate_array_index_expression(parsed.index)) {
+                    normalized_target = parsed.name + '[' + std::to_string(*index) + ']';
+                }
+            }
+            if (!parse_array_reference(normalized_target, parsed)) {
+                return false;
+            }
+        }
         bool circular = false;
         const std::string resolved_target = resolve_nameref_reference(normalized_target, &circular);
         ParsedArrayReference resolved;

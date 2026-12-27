@@ -114,6 +114,10 @@ SCRIPT_CASES = {
     "ksh93": SHARED_CASES + [
         ('a=foo; foo=bar; echo "${!a}"', "a\n"),
         ('foo=bar; typeset -n ref=foo; echo "${!ref}"', "foo\n"),
+        ('i=1; a=(zero one two); typeset -n ref="a[i]"; i=2; echo "$ref"; '
+         'ref=changed; echo "${a[1]}:${a[2]}"', "one\nchanged:two\n"),
+        ('typeset -A a=([x]=one [y]=two); i=x; typeset -n ref="a[$i]"; '
+         'i=y; echo "$ref"', "one\n"),
         ('unset a; echo "${!a:-fallback}"', "a\n"),
         ('i=5; a=([i]=ABC [X]=x); echo "${!a[@]}:${a[i]}:${a[X]}"', "X i:ABC:x\n"),
         ('i=5; typeset -a a; a=([i]=ABC [X]=x); echo "${!a[@]}:${a[i]}:${a[X]}"',

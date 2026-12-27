@@ -316,6 +316,69 @@ def agent(typ, key, wait, wait_for):
     wait(4)
 
 
+def dialects(typ, key, wait, wait_for):
+    wait(1.0)
+    typ("cjshopt dialect ", speed=0.04)
+    wait(0.4)
+    key("Tab")
+    wait(1.8)
+    key("Down", "Down", "Down", gap=0.35)
+    wait(0.5)
+    key("Escape")
+    typ("status", speed=0.04)
+    wait(0.3)
+    key("Enter")
+    wait(0.9)
+
+    typ("[[ main.c == *.c ]] && echo native", speed=0.035)
+    wait(0.4)
+    key("Enter")
+    wait(0.9)
+
+    typ("cjshopt dialect posix", speed=0.035)
+    key("Enter")
+    wait(0.5)
+    typ("[[ main.c == *.c ]]", speed=0.035)
+    wait(1.0)
+    key("Enter")
+    wait(1.2)
+
+    typ("cjshopt dialect bash", speed=0.035)
+    key("Enter")
+    wait(0.5)
+    typ('false | true; echo "PIPESTATUS=(${PIPESTATUS[0]} ${PIPESTATUS[1]})"', speed=0.03)
+    wait(0.4)
+    key("Enter")
+    wait(1.0)
+
+    typ("cjshopt dialect dash", speed=0.035)
+    key("Enter")
+    wait(0.5)
+    typ("x=outer", speed=0.035)
+    key("Enter")
+    wait(0.4)
+    typ('f() { local x; echo "$x"; }; f', speed=0.035)
+    wait(0.4)
+    key("Enter")
+    wait(1.0)
+
+    typ("cjshopt dialect ksh93", speed=0.035)
+    key("Enter")
+    wait(0.5)
+    typ('a=(red blue); print -r -- "${a[0]} $((1.5 + 2.25))"', speed=0.03)
+    wait(0.4)
+    key("Enter")
+    wait(1.0)
+
+    typ("cjshopt dialect zsh", speed=0.035)
+    key("Enter")
+    wait(0.5)
+    typ('a=(red blue); print -r -- "$a[1] ${(j:,:)a}" *(/)', speed=0.03)
+    wait(0.5)
+    key("Enter")
+    wait(3.2)
+
+
 SCENES = {
     "overview": {"size": (110, 28), "output": "docs/src/cjsh_recording.svg", "run": overview,
                  "env": {"CJSH_SHOW_CREATED": "1"}, "flags": ["--show-startup-time"]},
@@ -338,4 +401,5 @@ SCENES = {
               "real_login": ["claude"],
               "rc": "cjshopt agent-mode set --trigger-prefix '@@ ' "
                     "--command 'claude -p --model haiku'\n"},
+    "dialects": {"size": (100, 24), "output": "docs/src/demos/dialects.svg", "run": dialects},
 }

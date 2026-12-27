@@ -118,6 +118,13 @@ enum class ShellOption : std::uint8_t {
     ShWordSplit,
     GlobSubst,
     KshArrays,
+    Rcs,
+    Beep,
+    AutoList,
+    BgNice,
+    ListTypes,
+    HashDirs,
+    PushdSilent,
     Count
 };
 
@@ -135,6 +142,7 @@ get_shell_option_descriptors();
 std::optional<ShellOption> parse_shell_option(const std::string& name);
 std::optional<ShellOption> parse_shopt_option(const std::string& name);
 std::optional<ShellOption> parse_shell_option_short(char short_flag);
+std::optional<ShellOption> parse_ksh_option(std::string name, bool& enable);
 
 enum class HookType : std::uint8_t {
     Precmd,
@@ -237,7 +245,6 @@ class Shell {
             case ShellOption::Allexport:
             case ShellOption::Pipefail:
             case ShellOption::Monitor:
-            case ShellOption::Notify:
             case ShellOption::Ignoreeof:
             case ShellOption::Nolog:
                 return shell_options[static_cast<size_t>(option)];

@@ -327,7 +327,8 @@ int pushd_command(const std::vector<std::string>& args, std::string& current_dir
     auto& stack = shell->get_directory_stack();
     const bool zsh = config::is_zsh_mode();
     const auto print_stack = [&] {
-        return zsh && !shell->get_interactive_mode()
+        return zsh && (!shell->get_interactive_mode() ||
+                       shell->get_shell_option(ShellOption::PushdSilent))
                    ? 0
                    : dirs_command({"dirs"}, current_directory, shell);
     };
@@ -469,6 +470,8 @@ int popd_command(const std::vector<std::string>& args, std::string& current_dire
             return status;
         }
     }
-    return zsh && !shell->get_interactive_mode() ? 0
-                                                 : dirs_command({"dirs"}, current_directory, shell);
+    return zsh && (!shell->get_interactive_mode() ||
+                   shell->get_shell_option(ShellOption::PushdSilent))
+               ? 0
+               : dirs_command({"dirs"}, current_directory, shell);
 }

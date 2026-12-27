@@ -244,7 +244,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
     switch (kind) {
         case InterpreterError::Kind::SignalExit:
             return failure->signal_status;
-        case InterpreterError::Kind::BadSubstitution:
+        case InterpreterError::Kind::InputAbort:
             status = stop_expansion();
             break;
         case InterpreterError::Kind::Nounset:

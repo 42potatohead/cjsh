@@ -99,6 +99,7 @@ bool interactive_mode = true;
 bool force_interactive = false;
 bool execute_command = false;
 bool commands_from_stdin = false;
+bool command_has_argv0 = false;
 std::string cmd_to_execute;
 bool no_exec = false;
 bool no_config = false;

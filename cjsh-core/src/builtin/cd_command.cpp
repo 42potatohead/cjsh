@@ -271,7 +271,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
              {}});
         return 1;
     }
-    if (from_variable) {
+    if (from_variable && !zsh) {
         std::cout << target << '\n';
     } else if ((!zsh || (shell && shell->get_interactive_mode())) && !physical_path_error &&
                (operand == "-" || !cdpath_target.empty())) {

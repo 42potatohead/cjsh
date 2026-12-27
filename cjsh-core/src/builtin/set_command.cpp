@@ -28,6 +28,7 @@
 
 #include "set_command.h"
 
+#include "builtin.h"
 #include "builtin_help.h"
 
 #include <algorithm>
@@ -43,12 +44,14 @@
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "numeric_utils.h"
 #include "parser_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "shopt_command.h"
 #include "string_utils.h"
 
 namespace {
@@ -68,20 +71,40 @@ std::string pad_option_name(const std::string& name) {
 }
 
 void print_option_status(Shell* shell, bool reusable = false) {
+    if (config::is_zsh_mode()) {
+        print_zsh_options(*shell, reusable);
+        return;
+    }
     std::map<std::string_view, bool> options{
         {"posix", config::shell_dialect() == config::ShellDialect::Posix}};
     for (const auto& opt : get_shell_option_descriptors()) {
-        if (opt.shopt || (config::is_dash_mode() && opt.option == ShellOption::Hashall) ||
+        if (opt.shopt ||
+            (config::is_dash_mode() &&
+             (opt.option == ShellOption::Hashall || opt.option == ShellOption::Functrace)) ||
+            (config::is_ksh_mode() && opt.option == ShellOption::Errtrace) ||
             (config::is_posix_mode() &&
              (opt.option == ShellOption::BraceExpand || opt.option == ShellOption::HistExpand ||
               opt.option == ShellOption::Errtrace))) {
             continue;
         }
-        options.emplace(opt.name, shell->get_shell_option(opt.option));
+        if (config::is_ksh_mode() &&
+            (opt.option == ShellOption::Noglob || opt.option == ShellOption::Noexec ||
+             opt.option == ShellOption::Noclobber || opt.option == ShellOption::Nounset)) {
+            options.emplace(std::string_view(opt.name).substr(2),
+                            !shell->get_shell_option(opt.option));
+        } else {
+            options.emplace(opt.name, shell->get_shell_option(opt.option));
+        }
+    }
+    if (!reusable && config::is_ksh_mode()) {
+        std::cout << "Current option settings\n";
     }
     for (const auto& [name, enabled] : options) {
         if (reusable) {
             std::cout << "set " << (enabled ? "-o " : "+o ") << name << '\n';
+        } else if (config::is_ksh_mode()) {
+            std::cout << name << std::string(25 - std::min(name.size(), size_t{24}), ' ')
+                      << (enabled ? "on" : "off") << '\n';
         } else {
             std::cout << pad_option_name(std::string(name)) << '\t' << (enabled ? "on" : "off")
                       << '\n';
@@ -98,6 +121,18 @@ void print_option_status(Shell* shell, bool reusable = false) {
 }
 
 bool add_short_flag(char flag, bool enable, Shell* shell, OptionChanges& changes) {
+    if (config::is_zsh_mode()) {
+        if (const auto entry = zsh_option(flag)) {
+            changes.emplace_back([shell, entry, enable] {
+                shell->set_shell_option(entry->option, enable != entry->inverted);
+            });
+            return true;
+        }
+    }
+    if ((config::is_ksh_mode() && (flag == 'T' || flag == 'E')) ||
+        (config::is_dash_mode() && flag == 'T')) {
+        return false;
+    }
     auto option = parse_shell_option_short(flag);
     if (!option.has_value() || (config::is_dash_mode() && *option == ShellOption::Hashall)) {
         return false;
@@ -157,8 +192,20 @@ bool handle_named_option(const std::string& raw_option, bool enable, Shell* shel
         return true;
     }
 
-    auto option = parse_shell_option(normalized_key);
-    if (option.has_value() && (!config::is_dash_mode() || *option != ShellOption::Hashall)) {
+    if (config::is_zsh_mode()) {
+        const auto entry = zsh_option(normalized_key);
+        if (!entry) {
+            return false;
+        }
+        changes.emplace_back([shell, entry, enable] {
+            shell->set_shell_option(entry->option, enable != entry->inverted);
+        });
+        return true;
+    }
+    const auto option = config::is_ksh_mode() ? parse_ksh_option(normalized_key, enable)
+                                              : parse_shell_option(normalized_key);
+    if (option && !(config::is_dash_mode() &&
+                    (*option == ShellOption::Hashall || *option == ShellOption::Functrace))) {
         changes.emplace_back([shell, option, enable] { shell->set_shell_option(*option, enable); });
         return true;
     }
@@ -198,7 +245,14 @@ bool handle_long_errexit_severity(const std::vector<std::string>& args, size_t& 
 }
 
 int report_invalid_option(const std::string& context) {
-    print_error({ErrorType::INVALID_ARGUMENT, "set", "option '" + context + "' not supported", {}});
+    const auto message = "option '" + context + "' not supported";
+    if (config::is_zsh_mode() && special_builtin_error_is_fatal()) {
+        throw InterpreterError(message, InterpreterError::Kind::InputAbort);
+    }
+    print_error({ErrorType::INVALID_ARGUMENT, "set", message, {}});
+    if (config::is_ksh_mode()) {
+        return special_builtin_error_is_fatal() ? cjsh_env::script_error_exit(2) : 2;
+    }
     // An invalid option is a usage error in Bash and dash. Native mode keeps status 1.
     return config::is_bash_mode() || config::is_posix_mode() ? 2 : 1;
 }
@@ -377,13 +431,13 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                 positional_specified = true;
                 continue;
             }
-            // set - turns off -x and -v, and any later operands set the positional
-            // parameters, as in bash and dash.
-            if (arg == "-") {
-                (void)add_short_flag('x', false, shell, changes);
-                (void)add_short_flag('v', false, shell, changes);
+            if (arg == "-" || (arg == "+" && (config::is_zsh_mode() || config::is_ksh_mode()))) {
+                if (arg == "-" && !config::is_zsh_mode()) {
+                    (void)add_short_flag('x', false, shell, changes);
+                    (void)add_short_flag('v', false, shell, changes);
+                }
                 parsing_options = false;
-                positional_specified = i + 1 < args.size();
+                positional_specified = (config::is_zsh_mode() && arg == "-") || i + 1 < args.size();
                 continue;
             }
             // A lone '+' is ignored as an empty option flag (POSIX/Bash/Dash).

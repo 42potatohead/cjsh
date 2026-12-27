@@ -56,6 +56,7 @@ extern bool force_interactive;
 extern bool execute_command;
 // The commands come from standard input: no -c option and no script operand.
 extern bool commands_from_stdin;
+extern bool command_has_argv0;
 extern std::string cmd_to_execute;
 extern bool no_exec;
 extern bool no_config;

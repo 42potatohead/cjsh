@@ -3661,7 +3661,7 @@ size_t parameter_end(std::string_view expr, size_t subscript_end) {
     if (end == 0 || end == std::string_view::npos || !parameter_operation_at(expr, end)) {
         if (config::is_ksh_mode() || config::is_zsh_mode()) {
             throw InterpreterError("${" + std::string(expr) + "}: bad substitution",
-                                   InterpreterError::Kind::BadSubstitution);
+                                   InterpreterError::Kind::InputAbort);
         }
         // Bash also ends the shell for an unknown transformation.
         const bool transformation = end < expr.size() && end > 0 && expr[end] == '@';

@@ -956,7 +956,7 @@ int printf_command(const std::vector<std::string>& args) {
                 auto* interpreter = shell->get_interpreter();
                 if (!config::execute_command || interpreter->trace_indirection_depth()) {
                     throw InterpreterError("invalid variable name: " + variable,
-                                           InterpreterError::Kind::BadSubstitution);
+                                           InterpreterError::Kind::InputAbort);
                 }
                 interpreter->abandon_line();
                 print_error({ErrorType::INVALID_ARGUMENT,

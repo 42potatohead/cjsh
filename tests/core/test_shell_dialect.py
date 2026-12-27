@@ -37,7 +37,7 @@ import sys
 import tempfile
 
 
-def run(shell, prefix, script, source="command", extra=(), argv0=None):
+def run(shell, prefix, script, source="command", extra=(), argv0=None, arguments=()):
     with tempfile.TemporaryDirectory(prefix="cjsh-dialect-test-") as tmp:
         root = Path(tmp)
         (root / "nested").mkdir()
@@ -50,7 +50,7 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
         argv = [argv0 or shell, *prefix, *extra]
         data = None
         if source == "command":
-            argv += ["-c", script]
+            argv += ["-c", script, *arguments]
         elif source == "eval":
             argv += ["-c", "eval " + shlex.quote(script)]
         elif source == "stdin":
@@ -219,6 +219,10 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('set -- old one; set -; echo "$#:$*"; set + - -v x y; echo "$#:$*"', '2:old one\n4:- -v x y\n'),
+        ('set -o pipe_fail; false | true; echo "$?"; set +o pipefail; false | true; echo "$?"', '1\n0\n'),
+        ('command set -o errtrace 2>/dev/null; echo status=$?; set -o functrace; echo status=$?',
+         'status=2\nstatus=0\n'),
         ("trap 'echo ERR' ERR; ((0)) >/dev/null; echo result:$?; ((0)) | ((0)); echo result:$?",
          'result:1\nERR\nresult:1\n'),
         ("set -e; trap 'echo err' ERR; ((0)); echo status:$?; echo after", 'status:1\nafter\n'),
@@ -452,6 +456,25 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('set -B; [[ ! -o beep ]] && echo beep; set +B; [[ -o beep ]] && echo beep', 'beep\nbeep\n'),
+        ('set -E; [[ -o pushd_silent ]] && echo silent; set +E; [[ ! -o pushdsilent ]] && echo loud',
+         'silent\nloud\n'),
+        ('set +569X; [[ ! -o notify && ! -o bgnice && ! -o autolist && ! -o listtypes ]] && echo off; set -569X; [[ -o autolist && -o notify ]] && echo on',
+         'off\non\n'),
+        ("set -o no_clobber; set +o | grep -E '^set [-+]o (noclobber|norcs|shwordsplit)$'",
+         'set -o noclobber\nset -o norcs\nset +o shwordsplit\n'),
+        ('set +f; [[ -o RCS ]] && echo yes; set -f; [[ -o NORCS ]] && echo no', 'yes\nno\n'),
+        ('set -- old one; set -; echo "$#:$*"; set + - -v x y; echo "$#:$*"', '0:\n4:- -v x y\n'),
+        ('set -f; echo n*; set -F; echo n*; set +F; echo n*; set +f; [[ -o rcs ]] && echo rcs',
+         'nested\nn*\nnested\nrcs\n'),
+        ('set -o extended_glob; [[ -o extendedglob ]] && echo ext; set -o NO_GLOB; echo n*; set -o glob; echo n*',
+         'ext\nn*\nnested\n'),
+        ('setopt GLOB_DOTS NULL_GLOB; echo absent*; set -o pipe_fail; false | true; echo "$?"', '\n1\n'),
+        ('set -T; mydir="$PWD/nested"; cd mydir; echo "${PWD:t}"', 'nested\n'),
+        ('set -I; echo a{b,c}; set +I; echo a{b,c}', 'a{b,c}\nab ac\n'),
+        ("setopt noclobber nounset nullglob; setopt | grep -E '^(noclobber|nounset|nullglob|norcs)$'",
+         'noclobber\nnullglob\nnorcs\nnounset\n'),
+        ('set -y; s=\'one two\'; set -- $s; echo "$#"; set +y; set -- $s; echo "$#"', '2\n1\n'),
         ("trap 'echo ERR:$?:$LINENO' ERR\nf() {\nfalse\necho in\nfalse\n}\nf\necho after",
          'ERR:1:1\nin\nERR:1:3\nafter\n'),
         ('trap \'echo ERR:$?:$LINENO\' ERR\n(false; echo sub)\nx=$(false; echo yes)\necho "x=[$x]"\nfalse & wait\necho ok',
@@ -815,6 +838,36 @@ def main():
            "", 1, flags=("--dialect=ksh93",))
     native("ksh93 rejects a dollar quote in arithmetic", "echo $(( $'1'+2 )); echo bad",
            "", 1, flags=("--dialect=ksh93",))
+    option_script = 'echo "$-"; set -aCeu; echo "$-"'
+    for dialect, normal, standard_input, script in (
+        ("zsh", "569Xf\n569CXaefu\n", "569Xfs\n569CXaefsu\n", "569Xf\n569CXaefu\n"),
+        ("ksh93", "chsB\ncaehsuBC\n", "hsB\naehsuBC\n", "hB\naehuBC\n"),
+    ):
+        prefix = ["--no-config", "--dialect", dialect]
+        for source in ("command", "file", "stdin", "eval", "dot"):
+            output = standard_input if source == "stdin" else script if source == "file" else normal
+            check(f"{dialect} option flags in {source}",
+                  run(cjsh, prefix, option_script, source)[:2], (0, output))
+            code = 2 if dialect == "ksh93" else 126 if source == "dot" else 1
+            check(f"{dialect} invalid named option in {source}",
+                  run(cjsh, prefix, "set -o errtrace; echo bad", source)[:2], (code, ""))
+    check("ksh93 command name removes stdin flag",
+          run(cjsh, ["--no-config", "--dialect=ksh93"], 'echo "$-"', arguments=("name",))[:2],
+          (0, "chB\n"))
+    native("Zsh startup glob options", 'echo "$-"; echo n*', "569FXf\nn*\n",
+           flags=("--dialect=zsh", "-fF"))
+    native("Zsh startup named option", 'echo "$-"; echo n*', "569FXf\nn*\n",
+           flags=("--dialect=zsh", "-o", "NO_GLOB"))
+    native("ksh93 startup named option", 'echo "$-"; echo n*', "cfhsB\nn*\n",
+           flags=("--dialect=ksh93", "-o", "no_glob"))
+    for mode, status in (("zsh", 1), ("ksh93", 2)):
+        native(mode + " invalid startup option", "echo bad", "", status,
+               flags=("--dialect", mode, "-o", "errtrace"))
+        native(mode + " bad option before logical OR", "set -o invalid || echo bad", "", status,
+               flags=("--dialect", mode))
+    native("ksh93 rejects -T", "set -T; echo bad", "", 2, ("--dialect=ksh93",))
+    native("ksh93 lists exec in set -o", 'set -o | grep "^exec " | awk \'{print $2}\'',
+           "on\n", flags=("--dialect=ksh93",))
     for source, code in (("command", 0), ("file", 1), ("stdin", 1), ("eval", 1), ("dot", 126)):
         result = run(cjsh, ["--no-config", "--dialect=zsh"],
                      "printf -v 'a[' %s foo; echo bad", source=source)

@@ -150,7 +150,14 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::LocalvarUnset, 0, "localvar_unset", true, true},
          {ShellOption::ShWordSplit, 0, "shwordsplit", true, false, true},
          {ShellOption::GlobSubst, 0, "globsubst", true, false, true},
-         {ShellOption::KshArrays, 0, "ksharrays", true, false, true}}};
+         {ShellOption::KshArrays, 0, "ksharrays", true, false, true},
+         {ShellOption::Rcs, 0, "rcs", true, false, true},
+         {ShellOption::Beep, 0, "beep", true, false, true},
+         {ShellOption::AutoList, 0, "autolist", true, false, true},
+         {ShellOption::BgNice, 0, "bgnice", true, false, true},
+         {ShellOption::ListTypes, 0, "listtypes", true, false, true},
+         {ShellOption::HashDirs, 0, "hashdirs", true, false, true},
+         {ShellOption::PushdSilent, 0, "pushdsilent", true, false, true}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
@@ -200,6 +207,20 @@ std::optional<ShellOption> parse_shell_option(const std::string& name) {
         }
     }
     return std::nullopt;
+}
+
+std::optional<ShellOption> parse_ksh_option(std::string name, bool& enable) {
+    name.erase(
+        std::remove_if(name.begin(), name.end(), [](char ch) { return ch == '_' || ch == '-'; }),
+        name.end());
+    if (name == "errtrace") {
+        return std::nullopt;
+    }
+    if (name == "exec" || name == "glob" || name == "clobber" || name == "unset") {
+        name = "no" + name;
+        enable = !enable;
+    }
+    return parse_shell_option(name);
 }
 
 std::optional<ShellOption> parse_shopt_option(const std::string& name) {
@@ -1143,6 +1164,13 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
                 return config::uses_bash_variables() && shell_options[to_index(option)];
             case ShellOption::Lastpipe:
                 return config::is_ksh_mode() || config::is_zsh_mode();
+            case ShellOption::Rcs:
+                return config::is_zsh_mode() && !config::no_config;
+            case ShellOption::BgNice:
+            case ShellOption::AutoList:
+            case ShellOption::Beep:
+            case ShellOption::ListTypes:
+            case ShellOption::Notify:
             case ShellOption::Globstar:
             case ShellOption::Failglob:
                 return config::is_zsh_mode();

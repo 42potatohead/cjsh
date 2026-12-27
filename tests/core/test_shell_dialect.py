@@ -488,7 +488,11 @@ def main():
         native("dash rejects " + script, script + "; echo bad", "", 2, dash)
     native("dash local syntax", 'f() { local -; set -u; }', "", flags=(*dash, "-n"))
     native("dash rejects arrays", "a=(one two)", "", 2, dash)
+    native("dash rejects POSIX case fallthrough", "case x in x) echo x ;& y) echo y ;; esac",
+           "", 2, dash)
     native("dash local outside function", "local x; echo bad", "", 2, dash)
+    native("POSIX keeps case fallthrough", "case x in x) echo x ;& y) echo y ;; esac",
+           "x\ny\n", flags=("--posix",))
     native("dash and POSIX environment", 'export POSIXLY_CORRECT=old; cjshopt dialect posix\n'
            'cjshopt dialect dash\necho "$POSIXLY_CORRECT"; cjshopt dialect posix\n'
            'echo "$POSIXLY_CORRECT"; cjshopt dialect cjsh\necho "$POSIXLY_CORRECT"', "old\n1\nold\n")

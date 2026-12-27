@@ -609,6 +609,9 @@ std::string_view Parser::match_operator(size_t& end) {
                     return ";;";
                 }
                 if (data[p1] == '&') {
+                    if (!rules_.case_fallthrough) {
+                        not_available(";&", p0);
+                    }
                     end = p1 + 1;
                     return ";&";
                 }

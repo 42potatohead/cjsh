@@ -156,6 +156,19 @@ SCRIPT_CASES = {
         ('a=(); a+=(x y); typeset -p a; echo "${!a[@]}:<${a[1]}>:<${a[2]}>"',
          "typeset -a a=([1]=x [2]=y)\n1 2:<x>:<y>\n"),
         ('a=(); a+=z; typeset -p a; echo "<$a>:${!a[@]}"', "a=z\n<z>:0\n"),
+        ('typeset -A foo=([key]=value1); foo=([key]="${foo[key]} value2"); '
+         'echo "<${foo[key]}>"', "< value2>\n"),
+        ('typeset -a a=(old); a=([0]="${a[0]} new"); echo "<${a[0]}>"',
+         "< new>\n"),
+        ('typeset -a a=(old); a=(x "${a[0]}"); echo "<${a[0]}>:<${a[1]}>"',
+         "<x>:<old>\n"),
+        ('typeset -A foo=([key]=value1); foo+=([key]="${foo[key]} value2"); '
+         'echo "<${foo[key]}>"', "<value1 value2>\n"),
+        ('typeset -A foo=([key]=value1); typeset -A foo=([key]="${foo[key]} value2"); '
+         'echo "<${foo[key]}>"', "< value2>\n"),
+        ('typeset -A foo=([key]=value1); name=foo; '
+         'eval "$name=([key]=\\"\\${foo[key]} value2\\")"; echo "<${foo[key]}>"',
+         "< value2>\n"),
         ('a=(); b=$a; typeset -p a b; echo "<$b>"',
          "typeset -C a=()\nb=$'(\\n)'\n<(\n)>\n"),
         ('a=(); a[2]=z; typeset -p a; echo "${!a[@]}:<${a[2]}>"',

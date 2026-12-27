@@ -98,6 +98,49 @@
 
 namespace {
 
+// Hide an array's old values while Ksh expands a full keyed assignment.
+class KshArrayAssignmentScope {
+   public:
+    KshArrayAssignmentScope(VariableManager& variables, const std::string& name, bool enabled)
+        : variables_(variables) {
+        if (!enabled || !is_valid_identifier(name)) {
+            return;
+        }
+        const std::string resolved = variables_.resolve_nameref_reference(name);
+        if (resolved.find('[') != std::string::npos) {
+            return;
+        }
+        const std::string target = variables_.write_target_name(name);
+        if (!is_valid_identifier(target) || readonly_manager_is(target)) {
+            return;
+        }
+        const bool associative = variables_.is_associative_array(target);
+        const bool indexed = variables_.is_indexed_array(target);
+        variables_.push_scope();
+        active_ = true;
+        if (associative) {
+            (void)variables_.declare_array_attribute(target, true, true, false);
+        } else if (indexed) {
+            (void)variables_.declare_array_attribute(target, false, true, false);
+        } else {
+            variables_.declare_local_unset(target);
+        }
+    }
+
+    ~KshArrayAssignmentScope() {
+        if (active_) {
+            variables_.pop_scope();
+        }
+    }
+
+    KshArrayAssignmentScope(const KshArrayAssignmentScope&) = delete;
+    KshArrayAssignmentScope& operator=(const KshArrayAssignmentScope&) = delete;
+
+   private:
+    VariableManager& variables_;
+    bool active_ = false;
+};
+
 bool process_substitution(const syntax::Word& word);
 struct TildePrefix {
     std::string text;
@@ -7251,6 +7294,11 @@ bool part_runs_command(const syntax::WordPart& part, std::string_view source) {
 std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_elements(
     const syntax::WordPart& array, std::string_view source, const std::string& name, bool append) {
     const auto& words = std::get<syntax::WordPart::Elements>(array.payload);
+    const bool existing_associative = variable_manager.is_associative_array(name);
+    const bool keyed_assignment = !words.empty() && array_element_key(words.front(), source);
+    KshArrayAssignmentScope assignment_scope(
+        variable_manager, name,
+        config::is_ksh_mode() && !append && (existing_associative || keyed_assignment));
     const bool associative = variable_manager.is_associative_array(name);
     const bool appends_to_nonempty_indexed = append && variable_manager.is_indexed_array(name) &&
                                              !variable_manager.get_array_entries(name).empty();

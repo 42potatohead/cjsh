@@ -128,10 +128,12 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
     }
     bool unexport_mode = false;
     bool functions = false;
+    bool print_mode = false;
     size_t start_index = 1;
     const bool options_ok =
         builtin_parse_short_options(args, start_index, "export", [&](char option) {
             if (option == 'p') {
+                print_mode = true;
                 return true;
             }
             if (option == 'n' && !config::is_posix_mode()) {
@@ -157,7 +159,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
     if (start_index >= args.size() && config::is_bash_mode()) {
         return declare_command({"declare", "-x"}, shell);
     }
-    if (start_index >= args.size()) {
+    if (start_index >= args.size() || (config::is_dash_mode() && print_mode)) {
         for (const auto& name : cjsh_env::exported_variable_names()) {
             if (!cjsh_env::is_valid_env_name(name)) {
                 continue;

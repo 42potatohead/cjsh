@@ -221,7 +221,7 @@ int readonly_command(const std::vector<std::string>& args) {
         if (config::is_bash_mode()) {
             return list_as_declare("-r");
         }
-        print_readonly_variables(false);
+        print_readonly_variables(config::is_dash_mode());
         return 0;
     }
 
@@ -292,6 +292,12 @@ int readonly_command(const std::vector<std::string>& args) {
             }
             readonly_function_manager_set(func_name);
         }
+        return 0;
+    }
+
+    // dash ignores operands when -p requests a listing.
+    if (config::is_dash_mode() && print_mode) {
+        print_readonly_variables(true);
         return 0;
     }
 

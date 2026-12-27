@@ -30,6 +30,7 @@
 #include <string>
 #include <vector>
 
+#include "builtin.h"
 #include "builtin_help.h"
 #include "declare_command.h"
 
@@ -40,7 +41,15 @@
 #include "shell_env.h"
 
 int local_command(const std::vector<std::string>& args, Shell* shell) {
-    if (args.size() > 1 && config::rejects_local_option(config::shell_dialect(), args[1])) {
+    if (config::is_dash_mode()) {
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (config::rejects_local_option(config::shell_dialect(), args[i])) {
+                print_error(
+                    {ErrorType::INVALID_ARGUMENT, "local", args[i] + ": bad variable name", {}});
+                return cjsh_env::posix_line_error_exit(2);
+            }
+        }
+    } else if (args.size() > 1 && config::rejects_local_option(config::shell_dialect(), args[1])) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "local",
                      "'local' options are disabled in POSIX mode",
@@ -71,5 +80,13 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    return declare_command(args, shell);
+    const int status = declare_command(args, shell);
+    if (config::is_dash_mode() && status != 0) {
+        if (command_prefix_invokes_builtin()) {
+            return cjsh_env::posix_line_error_exit(2);
+        }
+        interpreter->defer_dash_local_failure();
+        return 0;
+    }
+    return status;
 }

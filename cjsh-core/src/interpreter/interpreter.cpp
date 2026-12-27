@@ -501,6 +501,11 @@ int ShellScriptInterpreter::execute_function_call(
         }
     }
 
+    if (config::is_dash_mode() && std::exchange(dash_local_failure_pending_, false) &&
+        !cjsh_env::exit_requested()) {
+        exit_code = cjsh_env::posix_line_error_exit(2);
+    }
+
     return set_last_status(exit_code);
 }
 

@@ -94,6 +94,7 @@ namespace {
 
 // Builtins run only on the main thread, so plain statics avoid thread_local overhead.
 std::string regular_builtin;
+bool executing_command_operand = false;
 bool executing_special_builtin = false;
 // The number of special builtins that the command builtin runs now.
 int command_prefix_depth = 0;
@@ -108,13 +109,16 @@ struct CommandPrefixScope {
     }
 };
 
-struct SpecialBuiltinScope {
-    bool previous;
-    explicit SpecialBuiltinScope(bool value) : previous(executing_special_builtin) {
-        executing_special_builtin = value;
+struct BuiltinScope {
+    bool previous_special;
+    bool previous_operand;
+    BuiltinScope(bool special, bool operand)
+        : previous_special(std::exchange(executing_special_builtin, special)),
+          previous_operand(std::exchange(executing_command_operand, operand)) {
     }
-    ~SpecialBuiltinScope() {
-        executing_special_builtin = previous;
+    ~BuiltinScope() {
+        executing_special_builtin = previous_special;
+        executing_command_operand = previous_operand;
     }
 };
 
@@ -587,6 +591,10 @@ bool special_builtin_error_is_fatal() {
     return executing_special_builtin;
 }
 
+bool command_prefix_invokes_builtin() {
+    return executing_command_operand;
+}
+
 int posix_eval_syntax_error(int status) {
     return command_prefix_depth == 0 ? posix_special_builtin_error(status) : status;
 }
@@ -720,13 +728,14 @@ std::optional<int> Built_ins::try_builtin_command(const std::vector<std::string>
                 return reject_posix_restricted_builtin(args[0]);
             }
         }
-        const bool special = (entry->flags & kFlagPosixSpecial) != 0 && regular_builtin != args[0];
+        const bool operand = regular_builtin == args[0];
+        const bool special = (entry->flags & kFlagPosixSpecial) != 0 && !operand;
         // Consume the override so eval and dot do not suppress nested errors.
         std::optional<RegularBuiltinScope> nested_scope;
         if (!regular_builtin.empty()) {
             nested_scope.emplace(std::string{});
         }
-        SpecialBuiltinScope special_scope(special);
+        const BuiltinScope builtin_scope(special, operand);
         const CommandPrefixScope prefix_scope((entry->flags & kFlagPosixSpecial) != 0 && !special);
         const int status = entry->handler(*this, args);
         // eval and dot return ordinary command statuses as well as their own

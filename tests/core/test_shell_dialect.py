@@ -1134,6 +1134,23 @@ def main():
            'f "x=y a=b"', "x=y a=b|a=\nx=y|a=b\n", flags=dash)
     native("dash local without operands prints nothing",
            'f() { local value=one; local; echo status:$?; }; f', "status:0\n", flags=dash)
+    native("dash defers invalid local names until function return",
+           'f() { local bad-name=x; echo inside:$?; }; f; echo caller', "inside:0\n", 2, dash)
+    native("dash completes local assignments before a bad name",
+           'f() { local value=one bad-name=x; echo inside:$? value=$value; }; f; echo caller',
+           "inside:0 value=one\n", 2, dash)
+    native("dash defers invalid local names through eval",
+           "f() { eval 'local bad-name=x'; echo inside:$?; }; f; echo caller", "inside:0\n", 2,
+           dash)
+    native("dash command local exits on an invalid name",
+           "f() { command local bad-name=x; echo inside:$?; }; f; echo caller", "", 2,
+           dash)
+    native("dash exits before a function continues after an invalid local option",
+           "f() { local -a value; echo inside; }; f; echo caller", "", 2, dash)
+    for source in ("file", "dot", "source", "stdin"):
+        result = run(cjsh, ["--no-config", *dash],
+                     'f() { local bad-name=x; echo inside:$?; }; f; echo caller', source=source)
+        check("dash invalid local in " + source, result[:2], (2, "inside:0\n"))
     native("dash rejects invalid unset names", "unset %", "", 2, dash)
     native("dash rejects subscript unset names", "unset 'value[0]'", "", 2, dash)
     native("dash readonly unset returns status 2", "readonly value=x; unset value; echo bad", "", 2, dash)

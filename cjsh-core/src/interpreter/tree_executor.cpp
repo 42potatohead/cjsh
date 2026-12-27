@@ -7520,41 +7520,6 @@ bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target
 
 namespace {
 
-struct ArrayElementKey {
-    size_t close;   // the offset of ]
-    size_t equals;  // the offset of =
-};
-
-// Find the unquoted [key]= or [key]+= that starts an array element.
-std::optional<ArrayElementKey> array_element_key(const syntax::Word& element,
-                                                 std::string_view source) {
-    if (element.parts.empty() || element.parts.front().kind != syntax::WordPartKind::Literal ||
-        source.substr(element.span.begin, 1) != "[") {
-        return std::nullopt;
-    }
-    size_t depth = 0;
-    for (const auto& part : element.parts) {
-        if (part.kind != syntax::WordPartKind::Literal) {
-            continue;
-        }
-        for (size_t pos = part.span.begin; pos < part.span.end; ++pos) {
-            if (source[pos] == '[') {
-                ++depth;
-            } else if (source[pos] == ']' && --depth == 0) {
-                const auto rest = source.substr(pos + 1, part.span.end - pos - 1);
-                if (rest.substr(0, 1) == "=") {
-                    return ArrayElementKey{pos, pos + 1};
-                }
-                if (rest.substr(0, 2) == "+=") {
-                    return ArrayElementKey{pos, pos + 2};
-                }
-                return std::nullopt;
-            }
-        }
-    }
-    return std::nullopt;
-}
-
 // Return the array literal when LIST is only name=( ... ) up to END.
 const syntax::WordPart* single_array_assignment(const syntax::List& list, size_t end) {
     if (list.items.size() != 1 || list.items.front().and_or.pipelines.size() != 1 ||
@@ -7599,7 +7564,7 @@ ShellScriptInterpreter::ArrayExpansionResult ShellScriptInterpreter::expand_arra
     bool force_global, bool associative_declaration) {
     const auto& words = std::get<syntax::WordPart::Elements>(array.payload);
     const bool ksh = config::is_ksh_mode();
-    const bool keyed = !words.empty() && array_element_key(words.front(), source);
+    const bool keyed = !words.empty() && syntax::array_element_key(words.front(), source);
     const bool associative = variable_manager.is_associative_array(name);
     const bool convert = ksh && associative && !keyed && !words.empty();
     if (convert && (append || associative_declaration)) {
@@ -7626,7 +7591,8 @@ ShellScriptInterpreter::ArrayExpansionResult ShellScriptInterpreter::expand_arra
     out.reserve(words.size());
     std::vector<std::string> fields;
     for (const auto& word : words) {
-        const auto key = pairs || plain_words ? std::nullopt : array_element_key(word, source);
+        const auto key =
+            pairs || plain_words ? std::nullopt : syntax::array_element_key(word, source);
         if (!key && (!associative || convert)) {
             fields.clear();
             expand_word_fields(word, source, fields);

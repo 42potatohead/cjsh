@@ -49,6 +49,13 @@
 
 namespace syntax {
 
+struct ArrayElementKey {
+    size_t close;   // the offset of ]
+    size_t equals;  // the offset of =
+};
+
+std::optional<ArrayElementKey> array_element_key(const Word& element, std::string_view source);
+
 // Copy the word parts before the source offset. Gaps between parts contain line continuations.
 std::string join_word_prefix(const Word& word, std::string_view source, size_t end);
 

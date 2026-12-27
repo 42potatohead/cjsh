@@ -51,6 +51,35 @@
 
 namespace syntax {
 
+// Find the unquoted [key]= or [key]+= that starts an array element.
+std::optional<ArrayElementKey> array_element_key(const Word& element, std::string_view source) {
+    if (element.parts.empty() || element.parts.front().kind != WordPartKind::Literal ||
+        source.substr(element.span.begin, 1) != "[") {
+        return std::nullopt;
+    }
+    size_t depth = 0;
+    for (const auto& part : element.parts) {
+        if (part.kind != WordPartKind::Literal) {
+            continue;
+        }
+        for (size_t pos = part.span.begin; pos < part.span.end; ++pos) {
+            if (source[pos] == '[') {
+                ++depth;
+            } else if (source[pos] == ']' && --depth == 0) {
+                const auto rest = source.substr(pos + 1, part.span.end - pos - 1);
+                if (rest.substr(0, 1) == "=") {
+                    return ArrayElementKey{pos, pos + 1};
+                }
+                if (rest.substr(0, 2) == "+=") {
+                    return ArrayElementKey{pos, pos + 2};
+                }
+                return std::nullopt;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 std::string join_word_prefix(const Word& word, std::string_view source, size_t end) {
     std::string prefix;
     for (const auto& part : word.parts) {
@@ -1900,6 +1929,8 @@ WordPart Parser::scan_array_literal(size_t begin) {
     auto& elements = part.payload.emplace<WordPart::Elements>();
     ++pos_;
     bool closed = true;
+    const bool ksh = rules_.dialect == config::ShellDialect::Ksh93;
+    bool keyed = false;
     for (;;) {
         skip_blanks();
         if (pos_ >= source_.size()) {
@@ -1922,7 +1953,7 @@ WordPart Parser::scan_array_literal(size_t begin) {
                 break;
             }
             fail(std::string("unexpected token '") + ch + "' in array assignment", pos_);
-        } else if (discard_ast_ && ch != '[') {
+        } else if (discard_ast_ && !ksh && ch != '[') {
             Token ignored;
             scan_word_discard_ast(ignored);
         } else {
@@ -1931,6 +1962,13 @@ WordPart Parser::scan_array_literal(size_t begin) {
             elements.push_back(scan_word());
             if (scan_ == nullptr) {
                 reject_array_literal(elements.back());
+                if (ksh) {
+                    if (elements.size() == 1) {
+                        keyed = array_element_key(elements.front(), source_).has_value();
+                    } else if (keyed && !array_element_key(elements.back(), source_)) {
+                        fail("expected a subscripted array assignment", elements.back().span.begin);
+                    }
+                }
             }
         }
     }

@@ -1431,6 +1431,10 @@ def main():
             native(dialect + " arithmetic in dot " + expr, "echo '" + expr +
                    "; echo after' > bad; . ./bad 2>/dev/null; echo \"$?\"",
                    "126\n" if dialect == "zsh" else "1\n", flags=flags)
+    for mixed in ("plain", "k=v", "[key]", "'words here'"):
+        script = f"echo bad; a=([x]=value {mixed}); echo bad"
+        native("ksh93 requires a subscript after a keyed element " + mixed, script, "", 3, ksh)
+        native("ksh93 checks keyed arrays with -n " + mixed, script, "", 3, (*ksh, "-n"))
     native("ksh93 arithmetic failure in a test", '((1/0)) || echo no; echo after', "", 1, ksh)
     native("ksh93 declaration alias on the next line",
            'alias def=typeset\ndef -a arr=(a b); echo "${arr[1]}"', "b\n", flags=ksh)

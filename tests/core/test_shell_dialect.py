@@ -118,6 +118,18 @@ SCRIPT_CASES = {
         ('i=5; a=([i]=ABC [X]=x); echo "${!a[@]}:${a[i]}:${a[X]}"', "X i:ABC:x\n"),
         ('i=5; typeset -a a; a=([i]=ABC [X]=x); echo "${!a[@]}:${a[i]}:${a[X]}"',
          "X i:ABC:x\n"),
+        ('typeset empty; typeset -p empty; typeset x=foo; '
+         'typeset -x exported="two words"; typeset -i n=1+2; '
+         'typeset -a a=(one "two words"); typeset -p x exported n a',
+         "x=foo\ntypeset -x exported='two words'\ntypeset -i n=3\n"
+         "typeset -a a=(one 'two words')\n"),
+        ('typeset -x -i n=1+2; typeset -u u=foo; typeset -p n u; '
+         'typeset -l -u x=foo; x=bar; typeset -u -l y=FOO; y=BAR; echo "$x:$y"',
+         "typeset -x -i n=3\ntypeset -u u=FOO\nBAR:bar\n"),
+        ('typeset -a sparse; sparse[0]=x; sparse[2]=z; typeset -p sparse; '
+         'typeset -A map; map[plain]=word; map["two words"]="two words"; typeset -p map',
+         "typeset -a sparse=([0]=x [2]=z)\n"
+         "typeset -A map=([plain]=word ['two words']='two words')\n"),
         ("alias say='print hi'; whence -v if say; whence say", "if is a keyword\nsay is an alias for 'print hi'\n'print hi'\n"),
         ('PATH=/bin; whence -v sh :; whence -vp sh', "sh is a tracked alias for /bin/sh\n: is a special shell builtin\n/bin/sh\n"),
         (r'print "line\cend" next; print stuff', "line stuff\n"),

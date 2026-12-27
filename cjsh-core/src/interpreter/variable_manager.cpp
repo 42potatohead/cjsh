@@ -111,6 +111,7 @@ void VariableManager::push_scope(bool isolated) {
     (void)local_associative_array_stack.emplace_back();
     (void)local_nameref_stack.emplace_back();
     (void)local_attribute_stack.emplace_back();
+    (void)local_float_precision_stack.emplace_back();
     (void)local_readonly_stack.emplace_back();
     (void)exported_locals_stack.emplace_back();
     (void)saved_env_stack.emplace_back();
@@ -167,6 +168,9 @@ void VariableManager::pop_scope() {
     }
     if (!local_attribute_stack.empty()) {
         local_attribute_stack.pop_back();
+    }
+    if (!local_float_precision_stack.empty()) {
+        local_float_precision_stack.pop_back();
     }
     if (!local_readonly_stack.empty()) {
         for (const auto& name : local_readonly_stack.back()) {
@@ -404,7 +408,47 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint8
         if (bits == AttrNone) {
             (void)attrs_map->erase(name);
         }
+        if ((mask & AttrFloat) != 0) {
+            if (local_scope && !force_global && !local_float_precision_stack.empty()) {
+                const size_t frame = find_local_frame(name);
+                if (frame < local_float_precision_stack.size()) {
+                    (void)local_float_precision_stack[frame].erase(name);
+                }
+            } else {
+                (void)global_float_precision.erase(name);
+            }
+        }
     }
+}
+
+void VariableManager::set_float_precision(const std::string& name, int precision,
+                                          bool local_scope, bool force_global) {
+    if (!is_valid_identifier(name)) {
+        return;
+    }
+    if (local_scope && !force_global && !local_float_precision_stack.empty()) {
+        const size_t frame = find_local_frame(name);
+        auto& values = frame < local_float_precision_stack.size()
+                           ? local_float_precision_stack[frame]
+                           : local_float_precision_stack.back();
+        values[name] = precision;
+    } else {
+        global_float_precision[name] = precision;
+    }
+}
+
+int VariableManager::get_float_precision(const std::string& name) const {
+    if (!local_float_precision_stack.empty()) {
+        const size_t frame = find_local_frame(name);
+        if (frame < local_float_precision_stack.size()) {
+            const auto it = local_float_precision_stack[frame].find(name);
+            if (it != local_float_precision_stack[frame].end()) {
+                return it->second;
+            }
+        }
+    }
+    const auto it = global_float_precision.find(name);
+    return it == global_float_precision.end() ? 10 : it->second;
 }
 
 std::uint8_t VariableManager::get_variable_attributes(const std::string& name) const {
@@ -453,7 +497,8 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
             return real.value_or(static_cast<double>(integer));
         };
         const double rhs = number(value);
-        out = ShellScriptInterpreter::format_decimal(append ? number(current) + rhs : rhs, true);
+        out = ShellScriptInterpreter::format_decimal(append ? number(current) + rhs : rhs, true,
+                                                     get_float_precision(name));
     } else if ((attrs & AttrInteger) != 0 && shell != nullptr &&
                shell->get_interpreter() != nullptr) {
         const auto evaluate = [](const std::string& text) -> long long {
@@ -1607,6 +1652,15 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
     if (attributes != AttrNone) {
         local_attribute_stack.back()[name] = attributes;
     }
+    if (local && (attributes & AttrFloat) != 0) {
+        const auto precision = local_float_precision_stack[frame].find(name);
+        if (precision != local_float_precision_stack[frame].end()) {
+            local_float_precision_stack.back()[name] = precision->second;
+        } else if (const auto global_precision = global_float_precision.find(name);
+                   global_precision != global_float_precision.end()) {
+            local_float_precision_stack.back()[name] = global_precision->second;
+        }
+    }
 }
 
 bool VariableManager::unset_local_variable(const std::string& name) {
@@ -1626,6 +1680,7 @@ bool VariableManager::unset_local_variable(const std::string& name) {
     (void)local_associative_array_stack[frame].erase(name);
     (void)local_nameref_stack[frame].erase(name);
     (void)local_attribute_stack[frame].erase(name);
+    (void)local_float_precision_stack[frame].erase(name);
     reset_getopts_pos_if_optind(name, std::string_view{});
     return true;
 }
@@ -1716,6 +1771,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         removed = true;
     }
     (void)global_variable_attributes.erase(parsed.name);
+    (void)global_float_precision.erase(parsed.name);
     if (global_array_variables.erase(parsed.name) > 0) {
         removed = true;
     }

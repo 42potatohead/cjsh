@@ -126,6 +126,9 @@ SCRIPT_CASES = {
         ('typeset -x -i n=1+2; typeset -u u=foo; typeset -p n u; '
          'typeset -l -u x=foo; x=bar; typeset -u -l y=FOO; y=BAR; echo "$x:$y"',
          "typeset -x -i n=3\ntypeset -u u=FOO\nBAR:bar\n"),
+        ('typeset -F 3 x=1.234567; echo "$x"; typeset -p x; '
+         'typeset -F0 whole=3.7; echo "$whole"; typeset -p whole',
+         "1.235\ntypeset -F 3 x=1.235\n4\ntypeset -F 0 whole=4\n"),
         ('typeset -a sparse; sparse[0]=x; sparse[2]=z; typeset -p sparse; '
          'typeset -A map; map[plain]=word; map["two words"]="two words"; typeset -p map',
          "typeset -a sparse=([0]=x [2]=z)\n"

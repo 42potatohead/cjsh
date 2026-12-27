@@ -32,6 +32,7 @@
 #include "builtin_help.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
@@ -74,6 +75,7 @@ struct DeclareOptions {
     bool function_name_only = false;
     bool global_scope = false;
     bool inherit = false;
+    std::optional<int> float_precision;
 };
 
 bool is_typeset_alias(const std::string& command_name) {
@@ -174,6 +176,15 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
     }
 }
 
+bool parse_float_precision(std::string_view text, int& precision) {
+    if (text.empty()) {
+        return false;
+    }
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), precision);
+    return error == std::errc{} && end == text.data() + text.size() && precision >= 0 &&
+           precision <= 999;
+}
+
 bool parse_declare_options(const std::vector<std::string>& args, const std::string& command_name,
                            DeclareOptions& opts, size_t& operand_start) {
     operand_start = 1;
@@ -196,6 +207,28 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
 
         const char prefix = token[0];
         for (size_t j = 1; j < token.size(); ++j) {
+            if (token[j] == 'F' && command_name == "typeset" && config::is_ksh_mode()) {
+                if (j + 1 < token.size()) {
+                    int precision = 0;
+                    if (!parse_float_precision(std::string_view(token).substr(j + 1), precision)) {
+                        return print_invalid_option(command_name, token);
+                    }
+                    opts.float_precision = precision;
+                    if (!apply_option_char(prefix, token[j], command_name, opts)) {
+                        return false;
+                    }
+                    break;
+                } else if (i + 1 < args.size() && !args[i + 1].empty() &&
+                           std::all_of(args[i + 1].begin(), args[i + 1].end(),
+                                       [](unsigned char ch) { return ch >= '0' && ch <= '9'; })) {
+                    int precision = 0;
+                    if (!parse_float_precision(args[i + 1], precision)) {
+                        return print_invalid_option(command_name, args[i + 1]);
+                    }
+                    opts.float_precision = precision;
+                    ++i;
+                }
+            }
             if (!apply_option_char(prefix, token[j], command_name, opts)) {
                 return false;
             }
@@ -521,6 +554,10 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         for (const char attr : ksh_attrs) {
             std::cout << " -" << attr;
         }
+        if ((var_attrs & VariableManager::AttrFloat) != 0 &&
+            variables.get_float_precision(name) != 10) {
+            std::cout << ' ' << variables.get_float_precision(name);
+        }
     }
 
     std::string value;
@@ -792,6 +829,11 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                                         action == AttributeAction::Set, local_scope,
                                                         force_global_scope);
             }
+        }
+
+        if (opts.float_precision) {
+            variable_manager.set_float_precision(base_name, *opts.float_precision, local_scope,
+                                                  force_global_scope);
         }
 
         if (!local_scope && (opts.export_action == AttributeAction::Set ||

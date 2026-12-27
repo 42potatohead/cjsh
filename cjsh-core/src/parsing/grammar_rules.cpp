@@ -69,6 +69,8 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     }
     rules.reject_in_loop_variable = (dialect == config::ShellDialect::Cjsh);
     rules.check_zsh_substitutions = dialect == config::ShellDialect::Zsh;
+    // ksh93 -n permits a command operand that execution checks after alias expansion.
+    rules.array_literal_operand = dialect == config::ShellDialect::Ksh93;
     rules.extended_glob = extended_glob;
     rules.condition_extended_glob = extended_glob && dialect == config::ShellDialect::Bash;
     rules.time_keyword = true;
@@ -102,9 +104,10 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
         rules.any_function_name = false;
         rules.coprocess = false;
     }
-    // Bash accepts the operand only after a declaration command or another assignment builtin.
+    // Bash and ksh93 require an assignment builtin before an array operand.
     rules.array_literal_operand =
-        rules.array_assignment && rules.dialect != config::ShellDialect::Bash;
+        rules.array_assignment && rules.dialect != config::ShellDialect::Bash &&
+        rules.dialect != config::ShellDialect::Ksh93;
     return rules;
 }
 

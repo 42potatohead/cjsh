@@ -229,7 +229,8 @@ CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect
 // These commands apply errexit and ERR while executing their bodies.
 bool body_checks_status(syntax::CommandKind kind) {
     return kind != syntax::CommandKind::Simple && kind != syntax::CommandKind::Subshell &&
-           kind != syntax::CommandKind::Test && kind != syntax::CommandKind::Arithmetic;
+           kind != syntax::CommandKind::Test && kind != syntax::CommandKind::Arithmetic &&
+           !(kind == syntax::CommandKind::Function && config::is_ksh_mode());
 }
 
 // Return the alias of an unquoted command name.
@@ -3174,6 +3175,11 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return status;
         }
         case syntax::CommandKind::Function: {
+            if (config::is_ksh_mode() && (!is_valid_identifier(command.name) ||
+                is_posix_special_builtin(command.name) || command.name == "typeset")) {
+                throw InterpreterError(command.name + ": invalid function name",
+                                       InterpreterError::Kind::Parameter);
+            }
             if (readonly_function_manager_is(command.name)) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "readonly",

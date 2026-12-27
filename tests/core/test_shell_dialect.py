@@ -152,6 +152,10 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('f() echo "$1"; f hello; function if { :; }; echo ok', "hello\nok\n"),
+        ('false && invalid-name() { :; }; echo ok', "ok\n"),
+        ('typeset -a a=(one two); readonly b=(a b); echo "${a[1]}:${b[1]}"', "two:b\n"),
+        ('command typeset -a a=(one two); echo "${a[1]}"', "two\n"),
         ("printf '%b|' '\\x41' '\\u0041' '\\e' '\\E' '\\141' '\\0141' '\\Z'; printf '\\x41|\\u0041|\\E|\\Z|\\cX\\n'",
          '\\x41|\\u0041|\\e|\x1b|\\141|a|\\Z|A|A|\x1b|Z|\x18\n'),
         ("echo -e '\\x41\\141\\0141\\u0061'; echo -E hi; echo -e 'a\\cb' next; echo fin",
@@ -610,6 +614,23 @@ def main():
                    "; echo after' > bad; . ./bad 2>/dev/null; echo \"$?\"",
                    "126\n" if dialect == "zsh" else "1\n", flags=flags)
     native("ksh93 arithmetic failure in a test", '((1/0)) || echo no; echo after', "", 1, ksh)
+    native("ksh93 declaration alias on the next line",
+           'alias def=typeset\ndef -a arr=(a b); echo "${arr[1]}"', "b\n", flags=ksh)
+    for bad_name in ("foo-bar", "eval", "typeset", "2abc", "pkg/f"):
+        for declaration in (bad_name + "()", "function " + bad_name):
+            script = "echo before; " + declaration + " { :; }; echo after"
+            native("ksh93 rejects the definition of " + declaration, script, "before\n", 1, ksh)
+            native("ksh93 skips function name checks with -n " + declaration, script, "", flags=(*ksh, "-n"))
+    for prefix in ("declare -a", "local", "echo", "command echo", "let", "eval"):
+        script = "echo before; " + prefix + " a=(one two); echo after"
+        native("ksh93 array operand of " + prefix, script, "", 3, ksh)
+        native("ksh93 skips array operand checks with -n " + prefix, script, "", flags=(*ksh, "-n"))
+    for script in ("function f () { :; }", "function f if :; then :; fi"):
+        native("ksh93 requires a brace group " + script, script, "", 3, ksh)
+    native("ksh93 invalid definition in eval",
+           "eval 'a-b() { :; }; echo no' 2>/dev/null; echo \"$?\"", "1\n", flags=ksh)
+    native("ksh93 invalid definition in dot",
+           "echo 'a-b() { :; }; echo no' > bad; . ./bad 2>/dev/null; echo \"$?\"", "1\n", flags=ksh)
     native("ksh93 arithmetic failure in a function", 'f() { ((1/0)); echo no; }; f; echo after', "", 1, ksh)
     native("ksh93 error in eval", "eval '((1/0))\necho no' 2>/dev/null; echo \"$?\"", "1\n", flags=ksh)
     native("ksh93 checks case operators before execution", 'false && echo "${x^^}"; echo after', "", 3, ksh)

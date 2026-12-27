@@ -266,12 +266,15 @@ bool is_special_builtin(std::string_view name) {
 }
 
 // The commands whose arguments can assign arrays: declare a=(1 2).
-bool is_declaration_command(const Word& word, std::string_view source) {
+bool is_declaration_command(const Word& word, std::string_view source, config::ShellDialect dialect) {
     if (word.parts.size() != 1 || word.parts.front().kind != WordPartKind::Literal) {
         return false;
     }
     const Span span = word.parts.front().span;
     const std::string_view name = source.substr(span.begin, span.end - span.begin);
+    if (dialect == config::ShellDialect::Ksh93) {
+        return is_one_of(name, {"typeset", "readonly", "export", "integer", "float", "nameref"});
+    }
     if (name.size() < 3 || name.size() > 8) {
         return false;
     }
@@ -2679,8 +2682,14 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         // A completeness check jumps over the elements before the last continuation.
         command = resume_->commands[key];
     }
-    bool declaration_command =
-        !command.words.empty() && is_declaration_command(command.words.front(), source_);
+    const auto command_prefix = [&] {
+        const Span span = command.words.front().span;
+        return rules_.dialect == config::ShellDialect::Ksh93 &&
+               source_.substr(span.begin, span.end - span.begin) == "command";
+    };
+    bool declaration_command = !command.words.empty() &&
+        is_declaration_command(command.words[command.words.size() > 1 && command_prefix() ? 1 : 0],
+                               source_, rules_.dialect);
     // One word can still start a function definition, so it gets no resume point.
     const auto save_command = [&] {
         if (resume_ != nullptr &&
@@ -2691,6 +2700,9 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             state.span = command.span;
             if (!command.words.empty()) {
                 state.words.push_back(command.words.front());
+                if (command.words.size() > 1 && command_prefix()) {
+                    state.words.push_back(command.words[1]);
+                }
             }
             if (!command.assignments.empty()) {
                 state.assignments.emplace_back();
@@ -2763,12 +2775,10 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             peek_operator("(")) {
             return parse_function(word.span.begin, word, false);
         }
-        if (command.words.empty()) {
-            if (!word.literal) {
-                reject_array_literal(word.word);
-            }
-            declaration_command = is_declaration_command(word.word, source_);
-        } else if (!declaration_command && !word.literal) {
+        if (command.words.empty() || (command.words.size() == 1 && command_prefix())) {
+            declaration_command = is_declaration_command(word.word, source_, rules_.dialect);
+        }
+        if (!declaration_command && !word.literal) {
             reject_array_literal(word.word);
         }
         if (command.words.size() == 1) {
@@ -2793,7 +2803,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
     return command;
 }
 
-// bash reads name=( words ) only where an assignment can be.
+// Only an assignment or a declaration command can introduce an array literal.
 void Parser::reject_array_literal(const Word& word) const {
     if (rules_.array_literal_operand) {
         return;
@@ -2853,12 +2863,13 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     if (name.kind != TokenKind::Word) {
         unexpected(name, "a function name");
     }
-    if (!keyword || peek_operator("(")) {
+    const bool ksh = rules_.dialect == config::ShellDialect::Ksh93;
+    if (!keyword || (!ksh && peek_operator("("))) {
         expect_operator("(");
         expect_operator(")");
     }
     const std::string text(source_.substr(name.span.begin, name.span.end - name.span.begin));
-    if (!name.literal || is_reserved_word(name.text, rules_) ||
+    if (!name.literal || (!(ksh && keyword) && is_reserved_word(name.text, rules_)) ||
         (!rules_.any_function_name && !is_valid_identifier(name.text)) ||
         (rules_.reject_special_builtin_function && is_special_builtin(name.text))) {
         // Native mode accepts any other name, also a special builtin.
@@ -2878,7 +2889,10 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
                            (is_one_of(body.text, {"{", "if", "while", "until", "for", "case"}) ||
                             (rules_.select_loop && body.text == "select") ||
                             (rules_.double_bracket_test && body.text == "[[")));
-    if (!compound) {
+    if (ksh && keyword && !peek_keyword("{")) {
+        unexpected(body, "a brace group for the function body");
+    }
+    if (!ksh && !compound) {
         unexpected(body, "a compound command for the function body");
     }
     const bool was_compact_brace = compact_function_brace_body_;

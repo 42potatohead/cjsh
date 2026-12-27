@@ -82,6 +82,10 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ("n=7; printf '%d|' 010 08 2#11 n n+3 1.9 1+2 0x10; printf '%.1f\\n' 2+3.5", '10|8|3|7|10|1|3|16|5.5\n'),
+    ('n=3; printf \'%d|\' \'n=7\' \'++n\' \'n++\'; echo "$?:$n"', '7|8|8|0:9\n'),
+    ("printf '%d:%u:%.2f\\n' +077 2#11 1.25+2; printf '%d\\n' undefined_cjsh", '77:3:3.25\n0\n'),
+    ('printf -v out \'%d:%s\' \'3+4\' test; echo "$out"', '7:test\n'),
     (r'''printf '\n' | read -A a; echo "$?:${#a[@]}"; read -A a </dev/null; echo "$?:${#a[@]}"''',
      "0:1\n1:1\n"),
     (r'''printf '  a b  \n' | read -r; printf '<%s>' "$REPLY"''', "<a b>"),
@@ -116,6 +120,11 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ('printf \'[%q]\' test 2>/dev/null; echo "$?"; printf \'%(\' 2>/dev/null; echo "$?"', '[2\n2\n'),
+        ("printf '%06s|%-06s|%06c|%06b\\n' a a c d", '00000a|a     |00000c|00000d\n'),
+        ("printf '%b|' '\\x41' '\\E' '\\141' '\\0141' '\\Z'; printf '\\\\|\\E|\\Z|\\cX\\n'",
+         'A|\\E|a|a|\\Z|\\|\\E|\\Z|\\cX\n'),
+        ("printf '%b' '\\xg'", '\x00g'),
         ('type -t pwd 2>/dev/null; echo "$?"; type -a pwd 2>/dev/null; echo "$?"', "2\n2\n"),
         ('alias hi="echo hello"; f() { :; }; type hi f if : no_cjsh_cmd; echo "$?"',
          "hi is an alias for echo hello\nf is a shell function\nif is a shell keyword\n"
@@ -136,6 +145,16 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ("printf '%b|' '\\x41' '\\u0041' '\\e' '\\E' '\\141' '\\0141' '\\Z'; printf '\\x41|\\u0041|\\E|\\Z|\\cX\\n'",
+         '\\x41|\\u0041|\\e|\x1b|\\141|a|\\Z|A|A|\x1b|Z|\x18\n'),
+        ("echo -e '\\x41\\141\\0141\\u0061'; echo -E hi; echo -e 'a\\cb' next; echo fin",
+         '\\x41\\141a\\u0061\n-E hi\na fin\n'),
+        ("print '\\141\\0141\\x41\\u0041\\e\\E\\Z'", '\\141a\\x41\\u0041\\e\x1b\\Z\n'),
+        ('printf \'%q\\n\' \'a b\' "hi\'yo" \'\' foo \'x=y\' \'=x\' \'#fn\' \'a,b\' \'*\'',
+         "'a b'\n$'hi\\'yo'\n''\nfoo\nx=y\n'=x'\n'#fn'\na,b\n'*'\n"),
+        ('printf \'[%d]\' \'3oops\' 2>/dev/null; echo "$?"; printf \'%d\\n\' 64#a', '[3]1\n10\n'),
+        ('printf -v 2bad \'%s\' hello 2>/dev/null; echo "$?"', '1\n'),
+        ('printf \'%\'; echo "$?"', '%0\n'),
         ("alias hi='echo hello'; f() { :; }; PATH=/bin; type if hi : f sh; type -a pwd; command -v hi",
          "if is a keyword\nhi is an alias for 'echo hello'\n: is a special shell builtin\n"
          "f is a function\nsh is a tracked alias for /bin/sh\npwd is a shell builtin\n"
@@ -179,6 +198,14 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ("printf '%b|' '\\x41' '\\u0041' '\\e' '\\E' '\\141' '\\0141' '\\Z'; printf '\\x41|\\u0041|\\E|\\Z|\\cX\\n'; echo fin",
+         'A|A|\x1b|\\E|\\141|a|\\Z|A|A|\\E|\\Z|fin\n'),
+        ("print '\\141\\0141\\x41\\u0041\\e\\E\\Z'", 'a\x0c1AA\x1b\x1bZ\n'),
+        ('printf \'%q\\n\' \'a b\' "hi\'yo" \'\' foo \'x=y\' \'=x\' \'#fn\' \'a,b\' \'*\' \'a\nb\'',
+         "a\\ b\nhi\\'yo\n''\nfoo\nx=y\n\\=x\n\\#fn\na,b\n\\*\na$'\\n'b\n"),
+        ('printf \'[%d]\' \'3oops\' 2>/dev/null; echo "$?"; printf \'[%d]\' 64#a 2>/dev/null; echo "$?"',
+         '[0]1\n[0]1\n'),
+        ('printf 2>/dev/null; echo "$?"; printf \'[%(%Y)T]\' 0 2>/dev/null; echo "$?"', '1\n[1\n'),
         ('PATH=/bin; type -p sh; type -P sh 2>/dev/null; echo "$?"; type -t if 2>/dev/null; echo "$?"',
          "sh is /bin/sh\n1\n1\n"),
         ('PATH=/bin; type -w if pwd sh no_cjsh_cmd; echo "$?"',
@@ -477,9 +504,7 @@ def main():
            "builtin:2\nexternal:2\n", flags=dash)
     native("dash treats subscript assignment as a command", "value[0]=x; echo status:$?",
            "status:127\n", flags=dash)
-    native("dash echo maps invalid hex escapes to NUL",
-           "echo '\\x' '\\xg' | od -A n -t x1 | awk '{ $1=$1; print }'",
-           "00 20 00 67 0a\n\n", flags=dash)
+    native("dash echo maps invalid hex escapes to NUL", r"echo '\x' '\xg'", "\0 \0g\n", flags=dash)
     native("dash unset reveals outer locals",
            "value=global; inner() { local value=inner; unset value; echo $value; }; "
            "outer() { local value=outer; inner; echo $value; unset value; echo $value; }; outer",

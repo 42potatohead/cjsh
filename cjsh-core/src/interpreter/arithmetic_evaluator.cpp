@@ -1036,7 +1036,7 @@ long long ArithmeticEvaluator::number_literal() {
         for (const char d : literal.substr(0, hash)) {
             base = (is_ascii_digit(d) && base <= 64) ? base * 10 + (d - '0') : 65;
         }
-        if (base < 2 || base > 64) {
+        if (base < 2 || base > ((floating_ && floating_->zsh) ? 36 : 64)) {
             pos_ = start;
             fail("invalid arithmetic base");
         }

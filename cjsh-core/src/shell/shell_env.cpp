@@ -847,15 +847,30 @@ std::string quote_backslash_value(std::string_view value) {
     if (value.empty()) {
         return "''";
     }
-    if (value_needs_ansi_quote(value)) {
+    const bool zsh = config::is_zsh_mode();
+    if (!zsh && value_needs_ansi_quote(value)) {
         return quote_ansi_value(value);
     }
     std::string result;
     for (size_t i = 0; i < value.size(); ++i) {
         const char c = value[i];
-        if (std::string_view(" \t\n!\"$&'()*,;<>?[\\]^`{|}").find(c) != std::string_view::npos ||
-            (c == '#' && i == 0) ||
-            (c == '~' && (i == 0 || value[i - 1] == ':' || value[i - 1] == '='))) {
+        if (zsh) {
+            const size_t length = printable_length(value, i);
+            if (length == 0) {
+                result += quote_ansi_value(value.substr(i, 1));
+                continue;
+            }
+            if (length > 1) {
+                result.append(value, i, length);
+                i += length - 1;
+                continue;
+            }
+        }
+        const bool extra = zsh ? (c == '#' || (c == '=' && i == 0))
+                               : (c == '!' || c == ',' || (c == '#' && i == 0));
+        if (extra ||
+            std::string_view(" \t\n\"$&'()*;<>?[\\]^`{|}").find(c) != std::string_view::npos ||
+            (c == '~' && (i == 0 || (!zsh && (value[i - 1] == ':' || value[i - 1] == '='))))) {
             result.push_back('\\');
         }
         result.push_back(c);

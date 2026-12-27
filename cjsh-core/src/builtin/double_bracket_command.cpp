@@ -67,7 +67,7 @@ bool evaluate_unary_condition(const std::string& op, const std::string& operand)
 int match_regular_expression(const std::string& text, const std::string& expression) {
     const bool nocasematch = shell != nullptr && shell->get_shell_option(ShellOption::Nocasematch);
     auto* interpreter = shell ? shell->get_interpreter() : nullptr;
-    if (interpreter && !config::is_zsh_mode()) {
+    if (interpreter && config::uses_bash_variables()) {
         (void)interpreter->get_variable_manager().unset_variable("BASH_REMATCH");
     }
     struct RegexGuard {
@@ -89,7 +89,7 @@ int match_regular_expression(const std::string& text, const std::string& express
     regex.compiled = true;
     std::vector<regmatch_t> matches(regex.value.re_nsub + 1);
     const int matched = regexec(&regex.value, text.c_str(), matches.size(), matches.data(), 0);
-    if (matched == 0 && interpreter) {
+    if (matched == 0 && interpreter && !config::is_ksh_mode()) {
         std::vector<std::string> captures;
         captures.reserve(matches.size());
         for (const auto& match : matches) {

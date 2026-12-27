@@ -3037,10 +3037,14 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         }
         auto* local_associative = find_array_binding(local_associative_array_stack[frame], name);
         if (local_associative != nullptr) {
-            auto& elem = (*local_associative)["0"];
-            elem = transform_assigned_value(name, frame, elem, value, append);
-            hide_exported_array(name, frame);
-            return true;
+            if (config::is_zsh_mode()) {
+                (void)local_associative_array_stack[frame].erase(name);
+            } else {
+                auto& elem = (*local_associative)["0"];
+                elem = transform_assigned_value(name, frame, elem, value, append);
+                hide_exported_array(name, frame);
+                return true;
+            }
         }
 
         auto* local_array = find_array_binding(local_array_stack[frame], name);
@@ -3079,9 +3083,13 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
 
     AssociativeArray* global_associative = get_global_associative_array(name);
     if (global_associative != nullptr) {
-        auto& elem = (*global_associative)["0"];
-        elem = transform_assigned_value(name, global_frame, elem, value, append);
-        return true;
+        if (config::is_zsh_mode()) {
+            (void)global_associative_array_variables.erase(name);
+        } else {
+            auto& elem = (*global_associative)["0"];
+            elem = transform_assigned_value(name, global_frame, elem, value, append);
+            return true;
+        }
     }
 
     IndexedArray* global_array = get_global_array(name);

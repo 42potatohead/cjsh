@@ -365,8 +365,14 @@ def main():
            "printf '#!/bin/sh\\necho external\\n' > declare; chmod +x declare; "
            "PATH=.:$PATH; declare -f missing",
            "external\n", flags=dash)
+    native("dash redirection errors return status 2",
+           "true < missing; echo builtin:$?; cat < missing; echo external:$?",
+           "builtin:2\nexternal:2\n", flags=dash)
     native("POSIX keeps rejecting [[ syntax", "[[ 1 == 1 ]]", "", 2, ("--posix", "-n"))
     native("POSIX keeps rejecting declare", "declare -f missing", "", 2, ("--posix",))
+    native("POSIX redirection errors keep status 1",
+           "true < missing; echo builtin:$?; cat < missing; echo external:$?",
+           "builtin:1\nexternal:1\n", flags=("--posix",))
     for script in ("set -h", "set -o hashall", 'echo "$((1,2))"', 'echo "$((2**3))"',
                    'echo "$((n++))"', 'echo "$((2#101))"'):
         native("dash rejects " + script, script + "; echo bad", "", 2, dash)

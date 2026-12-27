@@ -614,10 +614,11 @@ std::string create_process_substitution_directory() {
 }
 
 [[noreturn]] void child_exit_with_error(ErrorType type, const std::string& command,
-                                        const std::string& message) {
+                                        const std::string& message,
+                                        int status = EXIT_FAILURE) {
     ErrorInfo info{type, ErrorSeverity::ERROR, command, message, {}};
     print_error(info);
-    _exit(EXIT_FAILURE);
+    _exit(status);
 }
 
 std::array<int, 2> make_launch_barrier(bool foreground_job_control, int shell_terminal) {
@@ -1376,7 +1377,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
 
 void apply_child_redirections(const Command& command) {
     (void)apply_ordered_redirections(command, [](ErrorType type, const std::string& message) {
-        child_exit_with_error(type, "", message);
+        child_exit_with_error(type, "", message, config::is_dash_mode() ? 2 : EXIT_FAILURE);
     });
 }
 
@@ -3274,7 +3275,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             if (cmd.rollback_named_fds) {
                 cmd.rollback_named_fds();
             }
-            return EXIT_FAILURE;  // a failed redirection is status 1, as in bash
+            // dash returns status 2 for a failed redirection.
+            return config::is_dash_mode() ? 2 : EXIT_FAILURE;
         }
         proc_resources.close_descriptors(true);
         proc_resources.pass_argument_descriptors();

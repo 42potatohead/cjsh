@@ -120,6 +120,13 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ('printf \'x y\\n\' > input; REPLY=old; read < input 2>/dev/null; echo "$?:$REPLY"', '2:old\n'),
+        ('printf \'x y\\n\' > input; read -r <input 2>/dev/null; echo "$?"; read -rd : x <input 2>/dev/null; echo "$?:$x"',
+         '2\n2:\n'),
+        ('printf \'a b\\n\' > input; read -p foo a b <input; echo "$?:$a:$b"', '0:a:b\n'),
+        ('IFS=\'x \'; echo \'x\\  \\ \' | (read a b; printf \'<%s>\' "$a" "$b")', '<>< >'),
+        ('for v in \'a b \\x\' \'a b\\z\' \'a \\xy\' \'a \\x \\y c\'; do printf \'%s\\n\' "$v" | (read a; printf \'[%s]\' "$a"); done',
+         '[a b][a bz][a xy][a x y c]'),
         ('printf \'[%q]\' test 2>/dev/null; echo "$?"; printf \'%(\' 2>/dev/null; echo "$?"', '[2\n2\n'),
         ("printf '%06s|%-06s|%06c|%06b\\n' a a c d", '00000a|a     |00000c|00000d\n'),
         ("printf '%b|' '\\x41' '\\E' '\\141' '\\0141' '\\Z'; printf '\\\\|\\E|\\Z|\\cX\\n'",

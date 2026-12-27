@@ -212,7 +212,8 @@ int parse_read_options(const std::vector<std::string>& args, size_t& start_index
     }
 
     for (const auto& option : parsed_options) {
-        if (config::is_posix_mode() && option.option != 'r' && option.option != 'd') {
+        if (config::is_posix_mode() && option.option != 'r' &&
+            option.option != (config::is_dash_mode() ? 'p' : 'd')) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "read",
                          "option is disabled in POSIX mode: -" + std::string(1, option.option),
@@ -862,7 +863,20 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
         const std::string& var_name = args[var_begin + i];
         if (i < field_count) {
             const auto [begin, field_stop] = get_field(i);
-            const size_t slice_end = (i + 1 == var_count && i + 1 < field_count) ? end : field_stop;
+            const bool remainder = i + 1 == var_count && i + 1 < field_count;
+            size_t slice_end = remainder ? end : field_stop;
+            if (remainder && !raw_mode && config::is_dash_mode()) {
+                // In dash a quoted byte can extend a field but cannot start the remainder.
+                slice_end = field_stop;
+                for (size_t j = get_field(i + 1).first; j < end; ++j) {
+                    const char c = input_data[j];
+                    const bool space = (c == ' ' || c == '\t' || c == '\n') &&
+                                       ifs.find(c) != std::string_view::npos;
+                    if (quoted[j] ? j == slice_end : !space) {
+                        slice_end = j + 1;
+                    }
+                }
+            }
             field_value.assign(input_data + begin, slice_end - begin);
         } else {
             field_value.clear();
@@ -912,6 +926,10 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     }
     const bool zsh = config::is_zsh_mode();
     const bool ksh = config::is_ksh_mode();
+    if (config::is_dash_mode() && start_index == args.size()) {
+        print_error({ErrorType::INVALID_ARGUMENT, kReadCommandName, "expected a variable name", {}});
+        return 2;
+    }
     std::vector<std::string> operands;
     std::unique_ptr<FILE, decltype(&std::fclose)> terminal(nullptr, &std::fclose);
     if (ksh || zsh) {

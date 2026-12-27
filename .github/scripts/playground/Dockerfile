@@ -25,10 +25,11 @@ RUN apk add --no-cache build-base cmake cpio git gzip linux-headers ninja tar
 WORKDIR /assets
 ADD --checksum=sha256:34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2 \
     https://busybox.net/downloads/busybox-1.38.0.tar.bz2 ./
-# The guest has no external network. Omit tc, which requires obsolete CBQ headers.
+# Omit tc, which requires obsolete CBQ headers, and x86 assembly that cannot link into a static PIE.
 RUN mkdir /busybox && tar xf busybox-1.38.0.tar.bz2 -C /busybox --strip-components=1 && \
     cd /busybox && make defconfig >/dev/null && \
-    sed -i -e 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' -e 's/^CONFIG_TC=y/# CONFIG_TC is not set/' .config && \
+    sed -i -E -e 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' \
+        -e 's/^(CONFIG_(TC|SHA1_HWACCEL|SHA256_HWACCEL))=y$/# \1 is not set/' .config && \
     make -j2 busybox && cp .config /assets/busybox.config && cp LICENSE /assets/busybox-LICENSE
 
 ADD --checksum=sha256:5a917692a77f13b124fbad79099fa0f23537a005ac9ce2c91501ff7030c18f42 \

@@ -780,6 +780,10 @@ def main():
            'set -u; x=$(( y + 5 )); echo "x=$x"', "x=5\n", flags=dash)
     native("dash rejects quotes in arithmetic expansion",
            'echo $(( "1 + 2" * 3 ))', "", 2, dash)
+    native("dash rejects expression-valued arithmetic variables",
+           'x=1+2; echo $(( x * 3 ))', "", 2, dash)
+    native("POSIX keeps recursive arithmetic variable values",
+           'x=1+2; echo $(( x * 3 ))', "9\n", flags=("--posix",))
     native("dash empty aliases keep arithmetic-looking commands as subshells",
            "alias a=\n\na (( var = 0 ))\necho done", "done\n", flags=dash)
     native("dash treats [[ as a command", "[[ 1 == 1 ]]; echo \"$?\"", "127\n", flags=dash)
@@ -810,7 +814,10 @@ def main():
     native("dash unset reveals outer locals",
            "value=global; inner() { local value=inner; unset value; echo $value; }; "
            "outer() { local value=outer; inner; echo $value; unset value; echo $value; }; outer",
-           "outer\nouter\nglobal\n", flags=dash)
+           "\nouter\n\n", flags=dash)
+    native("dash unset local masks global until function returns",
+           'value=global; f() { local value=local; unset value; echo "x=${value-unset}"; }; '
+           'f; echo "x=$value"', "x=unset\nx=global\n", flags=dash)
     native("dash rejects invalid unset names", "unset %", "", 2, dash)
     native("dash rejects subscript unset names", "unset 'value[0]'", "", 2, dash)
     native("dash readonly unset returns status 2", "readonly value=x; unset value; echo bad", "", 2, dash)

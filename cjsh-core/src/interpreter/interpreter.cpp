@@ -948,6 +948,16 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         }
         var_value =
             var_value.substr(value_begin, var_value.find_last_not_of(spaces) + 1 - value_begin);
+        if (config::is_dash_mode()) {
+            const std::string value(var_value);
+            char* end = nullptr;
+            errno = 0;
+            const long long integer = std::strtoll(value.c_str(), &end, 0);
+            if (end != value.c_str() && end == value.c_str() + value.size() && errno != ERANGE) {
+                return integer;
+            }
+            throw ArithmeticError(name + ": Illegal number: " + value);
+        }
         if (self->arithmetic_recursion_depth_ >= 1024) {
             throw ArithmeticError(name + ": expression recursion level exceeded");
         }

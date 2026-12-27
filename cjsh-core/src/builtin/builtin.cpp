@@ -606,8 +606,13 @@ bool is_posix_special_builtin(const std::string& name) {
 
 bool builtin_retains_assignments(const std::vector<std::string>& args) {
     // With a command, dash exec exports the prefix to the new process.
-    return !args.empty() && !config::is_bash_mode() && is_posix_special_builtin(args[0]) &&
-           !(config::is_dash_mode() && args[0] == "exec" && args.size() > 1);
+    if (args.empty() || config::is_bash_mode()) {
+        return false;
+    }
+    if (config::is_dash_mode() && (args[0] == "local" || args[0] == "exec")) {
+        return args[0] == "local" || args.size() == 1;
+    }
+    return is_posix_special_builtin(args[0]);
 }
 
 Built_ins::Built_ins() : shell(nullptr) {

@@ -397,6 +397,8 @@ def main():
            'echo $(( "1 + 2" * 3 ))', "", 2, dash)
     native("dash rejects expression-valued arithmetic variables",
            'x=1+2; echo $(( x * 3 ))', "", 2, dash)
+    native("dash rejects array subscripts in arithmetic expansion",
+           'echo $(( unset_value[0] ))', "", 2, dash)
     native("POSIX keeps recursive arithmetic variable values",
            'x=1+2; echo $(( x * 3 ))', "9\n", flags=("--posix",))
     native("dash empty aliases keep arithmetic-looking commands as subshells",

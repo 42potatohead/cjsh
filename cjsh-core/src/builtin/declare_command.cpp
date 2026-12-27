@@ -768,7 +768,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     size_t operand_start = 1;
     if (!parse_declare_options(args, command_name, opts, operand_start)) {
         if (config::is_ksh_mode()) {
-            interpreter->drop_line();
+            interpreter->abandon_line();
         }
         return 2;
     }
@@ -811,7 +811,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             print_error({ErrorType::INVALID_ARGUMENT, command_name, message, {}});
             all_successful = false;
             if (config::is_ksh_mode()) {
-                interpreter->drop_line();
+                interpreter->abandon_line();
             }
         };
 

@@ -1839,7 +1839,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     if (!variable_manager.writable(name, "redirection")) {
                         throw InterpreterError(
                             redirect.fd_variable + ": cannot assign file descriptor",
-                            InterpreterError::Kind::Redirect);
+                            InterpreterError::Kind::Command);
                     }
                     const int allocated_fd = allocate_named_fd();
                     const auto prior = variable_manager.get_variable_if_set(redirect.fd_variable);
@@ -1849,7 +1849,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                                           std::to_string(allocated_fd), false)) {
                         throw InterpreterError(
                             redirect.fd_variable + ": cannot assign file descriptor",
-                            InterpreterError::Kind::Redirect);
+                            InterpreterError::Kind::Command);
                     }
                     fd = allocated_fd;
                     if (type == CommandRedirectionType::Input) {
@@ -1885,7 +1885,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         throw InterpreterError("invalid file descriptor: " + value);
                     } else {
                         throw InterpreterError(value + ": ambiguous redirect",
-                                               InterpreterError::Kind::Redirect);
+                                               InterpreterError::Kind::Command);
                     }
                 } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
                     fd = STDIN_FILENO;
@@ -6260,7 +6260,7 @@ std::string ShellScriptInterpreter::expand_redirection_target(const syntax::Word
         throw InterpreterError(
             std::string(source.substr(target.span.begin, target.span.end - target.span.begin)) +
                 ": ambiguous redirect",
-            InterpreterError::Kind::Redirect);
+            InterpreterError::Kind::Command);
     }
     return {};
 }
@@ -7974,6 +7974,18 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 ? part.generated_text()
                 : source.substr(part.span.begin, part.span.end - part.span.begin);
         switch (part.kind) {
+            case syntax::WordPartKind::ArrayLiteral:
+                // Outside a Zsh declaration, name=(...) is a filename with glob qualifiers.
+                if (config::is_zsh_mode()) {
+                    if (!syntax::is_zsh_glob_qualifier(text) &&
+                        !shell->get_shell_option(ShellOption::Noglob)) {
+                        throw InterpreterError("invalid glob qualifier: " + std::string(text),
+                                               InterpreterError::Kind::GlobNoMatch);
+                    }
+                    fields.literal(text);
+                    fields.mark_glob();
+                }
+                break;
             case syntax::WordPartKind::Literal:
                 if (quoted) {
                     fields.quoted(text);
@@ -8425,8 +8437,8 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
     bool alias_operands = false;
     // False until the words give the name of the utility that runs.
     bool utility_known = false;
-    // In the Bash dialect, only the unquoted name of the utility stops field splitting.
-    bool literal_utility = !config::is_bash_mode();
+    // Bash and Zsh distinguish a literal declaration command from a name after expansion.
+    bool literal_utility = !config::is_bash_mode() && !config::is_zsh_mode();
     for (const auto& word : command.words) {
         if (scalar_operands) {
             const size_t prefix =
@@ -8480,7 +8492,34 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 continue;
             }
         }
-        expand_command_word(word, source, prepared.args, &prepared.process_substitutions);
+        try {
+            expand_command_word(word, source, prepared.args, &prepared.process_substitutions);
+        } catch (InterpreterError& error) {
+            if (config::is_zsh_mode() && error.kind == InterpreterError::Kind::GlobNoMatch &&
+                !needs_name) {
+                // Zsh expands filenames in the child when it runs an external command.
+                const auto& name = prepared.args[first];
+                bool external = !has_function(name) &&
+                                !shell->get_builtins()->is_builtin_or_runtime_command(name);
+                if (name == "command" && !has_function(name)) {
+                    external = true;
+                    for (size_t i = first + 1; i < operand_index; ++i) {
+                        const auto& option = prepared.args[i];
+                        if (option.size() < 2 || option.front() != '-' || option == "--") {
+                            break;
+                        }
+                        if (option.find_first_of("vV") != std::string::npos) {
+                            external = false;
+                            break;
+                        }
+                    }
+                }
+                if (external) {
+                    error.kind = InterpreterError::Kind::Command;
+                }
+            }
+            throw;
+        }
         const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
         if (!needs_name && prepared.args[first] == "unset" &&
             text.find('[') != std::string_view::npos &&
@@ -8495,6 +8534,10 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                                                   (declaration_utility(text) || text == "alias"));
         }
         if (!utility_known) {
+            if (config::is_ksh_mode() &&
+                std::any_of(word.parts.begin(), word.parts.end(), word_part_has_expansion)) {
+                literal_utility = false;
+            }
             // command, builtin, and exec run the utility that follows their options. Only a
             // declaration utility or alias changes how the operands expand.
             size_t name = first;
@@ -8509,7 +8552,8 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             if (name < prepared.args.size()) {
                 utility_known = true;
                 alias_operands = prepared.args[name] == "alias";
-                scalar_operands = alias_operands || declaration_utility(prepared.args[name]);
+                scalar_operands = (alias_operands || declaration_utility(prepared.args[name])) &&
+                                  (!config::is_zsh_mode() || literal_utility);
             }
         }
     }

@@ -213,6 +213,9 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('x=\'a b\'; cmd=typeset; $cmd y=$x; command $cmd z=$x; echo "$y:$z"', 'a:a\n'),
+        ('x=\'a b\'; cmd=export; "$cmd" y=$x; command typeset z=$x; \'typeset\' w=$x; echo "$y:$z:$w"',
+         'a:a b:a b\n'),
         ('f() { return 3+4; }; f; echo $?; f() { return 17abc; }; f; echo $?; f() { return 9 8; }; f; echo $?',
          '3\n17\n9\n'),
         ('f() { return 271; }; f; echo $?; (f); echo $?; value=$(f); echo $?', '271\n15\n15\n'),
@@ -383,6 +386,16 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('setopt noglob; echo a=(x y); unsetopt noglob nomatch; echo a=(x); setopt nullglob; echo a=(x) ok',
+         'a=(x y)\na=(x)\nok\n'),
+        ('PATH=$PWD/nested; command echo hi 2>/dev/null; echo rc:$?; command -v echo; command -p echo OK',
+         'rc:127\necho\nOK\n'),
+        ('PATH=$PWD/nested; command eval \'a=foo\' 2>/dev/null; echo "<$a>:$?"; command export b=bar 2>/dev/null; echo "<$b>:$?"',
+         '<>:127\n<>:127\n'),
+        ('PATH=$PWD/nested; command builtin echo no 2>/dev/null; echo $?; command command -v echo 2>/dev/null; echo $?',
+         '127\n127\n'),
+        ('PATH=$PWD/nested; c=command; $c readonly x=hi 2>/dev/null; echo "$?:${x-unset}"; builtin export y=yes; echo "$y"',
+         '127:unset\nyes\n'),
         ("n=7; f() { return 'n*3'; }; f; echo $?; f() { return 0x10; }; f; echo $?; f() { return invalid; }; f; echo $?",
          '21\n16\n0\n'),
         ('f() { return 8 9 2>/dev/null; echo "continued:$?"; }; f; echo "$?"', 'continued:1\n0\n'),
@@ -603,6 +616,19 @@ def main():
     native("runtime switches", "cjshopt dialect posix; cjshopt dialect status; cjshopt dialect cjsh; cjshopt dialect status", "posix\ncjsh\n")
     native("invalid dialect preserves selection", "cjshopt dialect typo 2>/dev/null; cjshopt dialect status", "cjsh\n")
     native("native pipeline representation", 'false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"', "<1 0>\n")
+    native("Zsh builtin takes the first operand literally",
+           'builtin; echo $?; builtin -- echo no; echo $?; builtin echo yes; builtin -x; echo $?',
+           "0\n1\nyes\n1\n", flags=("--dialect=zsh",))
+    native("Zsh command cannot overwrite an array in the parent",
+           'a=(a b); PATH=$PWD/nested; command typeset a=(x y); echo "$?:${a[*]}"',
+           "1:a b\n", flags=("--dialect=zsh",))
+    native("Zsh builtin cannot declare an array literal", "builtin typeset a=(x y); echo bad",
+           "", 1, flags=("--dialect=zsh",))
+    native("Zsh external command handles its own glob failure",
+           "/bin/echo no-such-*; echo st:$?; command -p echo no-such-*; echo st:$?",
+           "st:1\nst:1\n", flags=("--dialect=zsh",))
+    native("Zsh command lookup runs in the parent", "command -v no-such-*; echo bad",
+           "", 1, flags=("--dialect=zsh",))
     for mode, result in (("dash", 2), ("ksh93", 3), ("zsh", 7)):
         for command in ("exit", "return"):
             native(f"{mode} {command} status operand", f"{command} 3+4; echo bad", "", result,

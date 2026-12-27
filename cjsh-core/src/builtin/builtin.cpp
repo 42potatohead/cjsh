@@ -208,9 +208,10 @@ struct BuiltinDispatch {
             return 0;
         }
         size_t cmd_index = 1;
-        if (cmd_index < args.size() && args[cmd_index] == "--") {
+        const bool zsh = config::is_zsh_mode();
+        if (!zsh && cmd_index < args.size() && args[cmd_index] == "--") {
             ++cmd_index;
-        } else if (cmd_index < args.size() && args[cmd_index].size() > 1 &&
+        } else if (!zsh && cmd_index < args.size() && args[cmd_index].size() > 1 &&
                    args[cmd_index][0] == '-') {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "builtin",
@@ -219,7 +220,7 @@ struct BuiltinDispatch {
             return 2;
         }
         if (cmd_index >= args.size()) {
-            if (config::is_bash_mode()) {
+            if (config::is_bash_mode() || zsh) {
                 return 0;
             }
             ErrorInfo error = {ErrorType::INVALID_ARGUMENT,

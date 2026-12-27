@@ -524,11 +524,13 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     // builtins retain those assignments; other direct commands restore them on return.
     const auto& env_assignments = command.assignments;
     const auto& command_args = command.args;
-    if (env_assignments.empty()) {
+    const bool allow_builtins = command.is_builtin.value_or(true);
+    if (allow_builtins && env_assignments.empty()) {
         if (auto status = builtins->try_builtin_or_runtime_command(command_args)) {
             return *status;
         }
-    } else if (!command_args.empty() && builtins->is_builtin_or_runtime_command(command_args[0])) {
+    } else if (allow_builtins && !command_args.empty() &&
+               builtins->is_builtin_or_runtime_command(command_args[0])) {
         const bool assignments_persist =
             !config::is_bash_mode() && is_posix_special_builtin(command_args[0]);
         const bool mirror_process_env = assignments_persist || command_args[0] != "read";
@@ -540,7 +542,7 @@ int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
 
     // implicit cd is only considered for a lone foreground interactive token
     // after builtin lookup; the lookup helper enforces autocd and dialect policy.
-    if (interactive_mode && command_args.size() == 1 && builtins) {
+    if (allow_builtins && interactive_mode && command_args.size() == 1 && builtins) {
         const std::string& candidate = command_args[0];
 
         if (command_lookup::should_auto_cd_token(candidate, this)) {

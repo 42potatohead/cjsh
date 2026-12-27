@@ -82,6 +82,9 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     cjsh_env::PreparedCommand prepared;
     prepared.args = std::move(exec_args);
     prepared.default_path = flags.count('p') != 0;
+    if (config::is_zsh_mode()) {
+        prepared.is_builtin = false;
+    }
     // The trace has the line of `command` itself, as in dash and Bash.
     prepared.traced = true;
     return shell->execute_prepared_command(std::move(prepared));

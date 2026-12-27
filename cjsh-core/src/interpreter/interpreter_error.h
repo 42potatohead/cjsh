@@ -42,7 +42,7 @@ class InterpreterError : public std::runtime_error {
         Parameter,
         BadSubstitution,
         Nesting,
-        Redirect,
+        Command,
         ListAbort,
         GlobNoMatch,
         Arithmetic,

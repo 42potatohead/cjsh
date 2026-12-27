@@ -259,7 +259,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             status = cjsh_env::parameter_error_exit();
             abandon_line();
             break;
-        case InterpreterError::Kind::Redirect:
+        case InterpreterError::Kind::Command:
             status = 1;
             break;
         case InterpreterError::Kind::Arithmetic:

@@ -448,8 +448,8 @@ def main():
     native("Zsh KSH_ARRAYS scalar length",
            'a=(hello world); setopt ksharrays; echo "${#a}:${#a[0]}:${#a[@]}"',
            "5:5:2\n", flags=zsh)
-    native("Zsh split parameter flag", 'value="a::b:"; print -l -- ${(s.:.)value}',
-           "a\nb\n", flags=zsh)
+    native("Zsh split parameter flag", 'value="a::b:"; print -l -- ${(s.:.)value}; '
+           'print -l -- "${(s.:.)value}"', "a\nb\na\nb\n", flags=zsh)
     native("Zsh unique array attribute",
            'typeset -U a; a=(x y x); print -l -- $a; a+=(z x); print -l -- $a; typeset -p a',
            "x\ny\nx\ny\nz\ntypeset -aU a=( x y z )\n", flags=zsh)

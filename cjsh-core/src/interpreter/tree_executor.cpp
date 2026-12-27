@@ -4790,7 +4790,8 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
             if ((modifier.empty() || is_zsh_modifier(modifier)) &&
                 (slice || (!length && (whole_array || transform)))) {
                 const bool keys = flag == "k" && associative;
-                const bool star = flag != "@" && subscript != "[@]";
+                const bool split = !flag.empty() && flag.front() == 's';
+                const bool star = flag != "@" && !split && subscript != "[@]";
                 ArrayFields array{name, keys, star, all ? modifier : operation, false};
                 if (!flag.empty() && flag.front() == 'j') {
                     array.join = flag.substr(2, flag.size() - 3);
@@ -7782,9 +7783,34 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                                                 std::vector<ProcessSubstitution>* substitutions,
                                                 Pathnames pathnames) {
     // The fast paths stay out of expand_complex_word, because its stack frame is large.
-    if (word.parts.size() == 1 && (word.parts.front().kind == syntax::WordPartKind::Literal
-                                       ? append_plain_literal(word, source, out)
-                                       : expand_single_part_word(word, source, out, pathnames))) {
+    bool zsh_split_parameter = false;
+    const auto has_zsh_split_parameter = [&](const auto& self,
+                                             const syntax::WordPart& part) -> bool {
+        if (part.kind == syntax::WordPartKind::Parameter) {
+            const auto text =
+                source.substr(part.span.begin, part.span.end - part.span.begin);
+            const auto joined = joined_parameter_source(text);
+            const auto logical_text = joined ? std::string_view(joined->text) : text;
+            std::optional<IndirectParameter> indirect;
+            if (const auto array = parameter_array(part, source, logical_text, indirect)) {
+                if (!array->split_separator.empty()) {
+                    return true;
+                }
+            }
+        }
+        return std::any_of(part.parts().begin(), part.parts().end(),
+                           [&](const syntax::WordPart& child) { return self(self, child); });
+    };
+    if (config::is_zsh_mode()) {
+        zsh_split_parameter = std::any_of(
+            word.parts.begin(), word.parts.end(), [&](const syntax::WordPart& part) {
+                return has_zsh_split_parameter(has_zsh_split_parameter, part);
+            });
+    }
+    if (!zsh_split_parameter && word.parts.size() == 1 &&
+        (word.parts.front().kind == syntax::WordPartKind::Literal
+             ? append_plain_literal(word, source, out)
+             : expand_single_part_word(word, source, out, pathnames))) {
         return;
     }
     expand_complex_word(word, source, out, substitutions, pathnames);

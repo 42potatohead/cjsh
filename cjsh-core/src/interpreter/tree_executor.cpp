@@ -4248,6 +4248,10 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             const std::string name(expr.substr(1));
             if (variable_manager.is_indexed_array(name) ||
                 variable_manager.is_associative_array(name)) {
+                if (shell->get_shell_option(ShellOption::KshArrays)) {
+                    const auto value = variable_manager.get_variable_value(name);
+                    return std::to_string(string_utils::character_offsets(value).size() - 1);
+                }
                 return std::to_string(variable_manager.get_array_length(name + "[@]").value_or(0));
             }
         }

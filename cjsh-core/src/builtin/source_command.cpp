@@ -126,7 +126,7 @@ int source_command(const std::vector<std::string>& args) {
     }
 
     int status = 0;
-    if (args.size() == file_index + 1) {
+    if (args.size() == file_index + 1 || config::is_dash_mode()) {
         status = shell->execute_script_file(target_path);
     } else {
         flags::ScopedPositionalParameters positional_params(

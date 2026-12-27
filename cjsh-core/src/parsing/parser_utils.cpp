@@ -59,7 +59,7 @@ void append_utf8(std::string& out, std::uint32_t code_point) {
     }
 }
 
-std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
+std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote, bool dash_compat) {
     std::string value;
     for (size_t i = 0; i < text.size(); ++i) {
         char c = text[i];
@@ -105,7 +105,14 @@ std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
                     if (dollar_quote && c == '\\' && i + 1 < text.size() && text[i + 1] == '\\') {
                         ++i;
                     }
-                    c = c == '?' ? '\x7f' : static_cast<char>(static_cast<unsigned char>(c) & 0x1f);
+                    if (c == '?') {
+                        c = '\x7f';
+                    } else if (dash_compat &&
+                               !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) {
+                        c = static_cast<char>(static_cast<unsigned char>(c) + 0x40U);
+                    } else {
+                        c = static_cast<char>(static_cast<unsigned char>(c) & 0x1fU);
+                    }
                     break;
                 case 'u':
                 case 'U': {
@@ -119,7 +126,7 @@ std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
                         ++digits;
                     }
                     if (digits == 0) {
-                        value += '\\';
+                        value += dash_compat ? '\0' : '\\';
                         break;
                     }
                     append_utf8(value, static_cast<std::uint32_t>(code_point));

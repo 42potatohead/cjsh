@@ -160,7 +160,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                 // The order of the letters is the order that Bash uses.
                 auto collect_attributes = [&](const std::string& var_name) {
                     std::string attrs;
-                    std::uint8_t flags = 0;
+                    std::uint16_t flags = 0;
                     auto* interpreter = shell != nullptr ? shell->get_interpreter() : nullptr;
                     if (interpreter != nullptr) {
                         const auto& manager = interpreter->get_variable_manager();

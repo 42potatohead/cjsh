@@ -66,6 +66,7 @@ struct DeclareOptions {
     AttributeAction array_action = AttributeAction::NoChange;
     AttributeAction associative_action = AttributeAction::NoChange;
     AttributeAction nameref_action = AttributeAction::NoChange;
+    AttributeAction compound_action = AttributeAction::NoChange;
     AttributeAction float_action = AttributeAction::NoChange;
     AttributeAction exponent_action = AttributeAction::NoChange;
     AttributeAction integer_action = AttributeAction::NoChange;
@@ -156,6 +157,12 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             }
             opts.nameref_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
             return true;
+        case 'C':
+            if (command_name == "typeset" && config::is_ksh_mode() && prefix == '-') {
+                opts.compound_action = AttributeAction::Set;
+                return true;
+            }
+            return print_invalid_option(command_name, prefix, option);
         case 'x':
             opts.export_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
             return true;
@@ -430,13 +437,17 @@ bool variable_matches_print_filter(const std::string& name, const DeclareOptions
     if (opts.nameref_action == AttributeAction::Set && !variables.is_nameref(name)) {
         return false;
     }
+    if (opts.compound_action == AttributeAction::Set &&
+        (variables.get_variable_attributes(name) & VariableManager::AttrCompound) == 0) {
+        return false;
+    }
     if (opts.array_action == AttributeAction::Set && !variables.is_indexed_array(name)) {
         return false;
     }
     if (opts.associative_action == AttributeAction::Set && !variables.is_associative_array(name)) {
         return false;
     }
-    const std::uint8_t var_attrs = variables.get_variable_attributes(name);
+    const std::uint16_t var_attrs = variables.get_variable_attributes(name);
     if (opts.float_action == AttributeAction::Set &&
         (var_attrs & VariableManager::AttrFloat) == 0) {
         return false;
@@ -481,7 +492,11 @@ std::string format_typeset_array(const std::vector<std::pair<std::string, std::s
         if (keys) {
             result += '[' + quote(entries[i].first) + "]=";
         }
-        result += quote(entries[i].second);
+        if (!zsh && associative && entries[i].first == "0" && entries[i].second == "(\n)") {
+            result += "()";
+        } else {
+            result += quote(entries[i].second);
+        }
     }
     if (zsh && (!entries.empty() || !associative)) {
         result += ' ';
@@ -497,9 +512,11 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     std::string attrs;
     const auto& variables = interpreter->get_variable_manager();
     const bool is_nameref = variables.is_nameref(name);
-    const bool is_associative = !is_nameref && variables.is_associative_array(name);
-    const bool is_indexed = !is_nameref && variables.is_indexed_array(name);
-    const std::uint8_t var_attrs = variables.get_variable_attributes(name);
+    const std::uint16_t var_attrs = variables.get_variable_attributes(name);
+    const bool is_compound =
+        config::is_ksh_mode() && !is_nameref && (var_attrs & VariableManager::AttrCompound) != 0;
+    const bool is_associative = !is_nameref && !is_compound && variables.is_associative_array(name);
+    const bool is_indexed = !is_nameref && !is_compound && variables.is_indexed_array(name);
     const bool ksh = config::is_ksh_mode();
     const bool exported = variables.is_exported(name);
     if (ksh && exported) {
@@ -507,6 +524,9 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     }
     if (ksh && readonly_manager_is(name)) {
         attrs.push_back('r');
+    }
+    if (is_compound) {
+        attrs.push_back('C');
     }
     if (is_associative) {
         attrs.push_back('A');
@@ -578,6 +598,9 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     if (is_nameref) {
         value = variables.get_nameref_target(name);
         has_value = !value.empty();
+    } else if (is_compound) {
+        std::cout << ' ' << name << "=()\n";
+        return;
     } else if (is_associative || is_indexed) {
         const auto entries = variables.get_array_entries(name);
         std::cout << ' ' << name;
@@ -974,10 +997,13 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             }
             if (!operand.has_assignment) {
                 const bool ksh_transform = config::is_ksh_mode() && (sets_numeric || sets_case);
-                if ((opts.float_action == AttributeAction::Set ||
-                     opts.exponent_action == AttributeAction::Set || ksh_transform) &&
-                    !is_array() &&
-                    (config::is_zsh_mode() || variable_manager.variable_is_set(base_name))) {
+                if (opts.compound_action == AttributeAction::Set) {
+                    assignment_ok = variable_manager.assign_array_literal(base_name, {}, false,
+                                                                          force_global_scope);
+                } else if ((opts.float_action == AttributeAction::Set ||
+                            opts.exponent_action == AttributeAction::Set || ksh_transform) &&
+                           !is_array() &&
+                           (config::is_zsh_mode() || variable_manager.variable_is_set(base_name))) {
                     assignment_ok = assign_value_for_scope(
                         variable_manager, force_global_scope, normalized_target,
                         variable_manager.get_variable_value(base_name), false);
@@ -985,7 +1011,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                     variable_manager.declare_global_unset(base_name);
                 }
             } else if (operand.value.size() > 1 && operand.value.front() == '(' &&
-                       operand.value.back() == ')' && is_array()) {
+                       operand.value.back() == ')' &&
+                       (is_array() || (config::is_ksh_mode() && operand.value == "()"))) {
                 assignment_ok = variable_manager.assign_array_literal(
                     base_name, interpreter->expand_array_text(operand.value, base_name, append),
                     append, force_global_scope);

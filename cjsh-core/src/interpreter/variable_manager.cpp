@@ -376,7 +376,7 @@ bool VariableManager::is_declared_unset(const std::string& name, bool force_glob
     return global_declared_unset.count(name) != 0;
 }
 
-void VariableManager::set_variable_attribute(const std::string& name, std::uint8_t mask,
+void VariableManager::set_variable_attribute(const std::string& name, std::uint16_t mask,
                                              bool enable, bool local_scope, bool force_global) {
     if (!is_valid_identifier(name) || mask == AttrNone) {
         return;
@@ -389,29 +389,29 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint8
     } else {
         attrs_map = &global_variable_attributes;
     }
-    std::uint8_t& bits = (*attrs_map)[name];
+    std::uint16_t& bits = (*attrs_map)[name];
     if (enable) {
         if ((mask & AttrInteger) != 0) {
-            bits = static_cast<std::uint8_t>(bits & ~(AttrFloat | AttrExponent));
+            bits = static_cast<std::uint16_t>(bits & ~(AttrFloat | AttrExponent));
         }
         if ((mask & (AttrFloat | AttrExponent)) != 0) {
-            bits = static_cast<std::uint8_t>(bits & ~(AttrInteger | AttrExponent));
+            bits = static_cast<std::uint16_t>(bits & ~(AttrInteger | AttrExponent));
         }
         if ((mask & AttrExponent) != 0) {
-            bits = static_cast<std::uint8_t>(bits & ~(AttrInteger | AttrFloat));
+            bits = static_cast<std::uint16_t>(bits & ~(AttrInteger | AttrFloat));
         }
         if ((mask & AttrLowercase) != 0) {
-            bits = static_cast<std::uint8_t>(bits & ~(AttrUppercase | AttrCapitalize));
+            bits = static_cast<std::uint16_t>(bits & ~(AttrUppercase | AttrCapitalize));
         }
         if ((mask & AttrUppercase) != 0) {
-            bits = static_cast<std::uint8_t>(bits & ~(AttrLowercase | AttrCapitalize));
+            bits = static_cast<std::uint16_t>(bits & ~(AttrLowercase | AttrCapitalize));
         }
         if ((mask & AttrCapitalize) != 0) {
-            bits = static_cast<std::uint8_t>(bits & ~(AttrLowercase | AttrUppercase));
+            bits = static_cast<std::uint16_t>(bits & ~(AttrLowercase | AttrUppercase));
         }
-        bits = static_cast<std::uint8_t>(bits | mask);
+        bits = static_cast<std::uint16_t>(bits | mask);
     } else {
-        bits = static_cast<std::uint8_t>(bits & ~mask);
+        bits = static_cast<std::uint16_t>(bits & ~mask);
         if (bits == AttrNone) {
             (void)attrs_map->erase(name);
         }
@@ -467,11 +467,11 @@ int VariableManager::get_float_precision(const std::string& name) const {
     return it == global_float_precision.end() ? 10 : it->second;
 }
 
-std::uint8_t VariableManager::get_variable_attributes(const std::string& name) const {
+std::uint16_t VariableManager::get_variable_attributes(const std::string& name) const {
     return attributes_for_frame(name, find_local_frame(name));
 }
 
-std::uint8_t VariableManager::attributes_for_frame(const std::string& name, size_t frame) const {
+std::uint16_t VariableManager::attributes_for_frame(const std::string& name, size_t frame) const {
     const auto& attributes = frame < local_attribute_stack.size() ? local_attribute_stack[frame]
                                                                   : global_variable_attributes;
     const auto it = attributes.find(name);
@@ -485,7 +485,7 @@ std::uint8_t VariableManager::attributes_for_frame(const std::string& name, size
 std::string VariableManager::transform_assigned_value(const std::string& name, size_t frame,
                                                       const std::string& current,
                                                       const std::string& value, bool append) const {
-    const std::uint8_t attrs = attributes_for_frame(name, frame);
+    const std::uint16_t attrs = attributes_for_frame(name, frame);
     if (attrs == AttrNone) {
         return append ? (current + value) : value;
     }
@@ -1076,7 +1076,7 @@ void VariableManager::set_unassigned_attribute(const std::string& name, size_t f
     if (enable) {
         attributes[name] |= AttrUnassigned;
     } else if (const auto it = attributes.find(name); it != attributes.end()) {
-        it->second = static_cast<std::uint8_t>(it->second & ~AttrUnassigned);
+        it->second = static_cast<std::uint16_t>(it->second & ~AttrUnassigned);
     }
 }
 
@@ -1108,24 +1108,52 @@ bool VariableManager::assign_array_literal(const std::string& name,
         return false;
     }
     const bool local_scope = !force_global && is_local_variable(name);
+    const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
     const bool keyed_assignment = !elements.empty() && elements.front().key.has_value();
+    const bool compound =
+        config::is_ksh_mode() && (attributes_for_frame(name, frame) & AttrCompound) != 0;
+    if (config::is_ksh_mode() && elements.empty() && !append && !is_indexed_array(name) &&
+        !is_associative_array(name)) {
+        if (!assign_scalar_in_frame(name, "(\n)", false, frame)) {
+            return false;
+        }
+        set_variable_attribute(name, AttrCompound, true, local_scope, force_global);
+        set_unassigned_attribute(name, frame, false);
+        return true;
+    }
+    if (compound && append && elements.empty()) {
+        return true;
+    }
+    if (compound && !append) {
+        set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
+        if (local_scope && frame < local_variable_stack.size()) {
+            (void)local_variable_stack[frame].erase(name);
+        } else {
+            remove_global_scalar_binding(name);
+        }
+    }
     if (config::is_ksh_mode() && keyed_assignment && (!append || !is_indexed_array(name)) &&
         !is_associative_array(name)) {
         if (local_scope) {
-            const size_t frame = find_local_frame(name);
             if (frame >= local_array_stack.size()) {
                 return false;
             }
             (void)local_array_stack[frame].erase(name);
             (void)local_variable_stack[frame].erase(name);
-            local_associative_array_stack[frame][name].clear();
+            auto& associative = local_associative_array_stack[frame][name];
+            associative.clear();
+            if (compound && append) {
+                associative["0"] = "(\n)";
+            }
         } else if (global_array_variables.erase(name) != 0) {
             global_associative_array_variables[name].clear();
         } else if (!declare_array_attribute(name, true, false, force_global)) {
             return false;
         }
+        if (compound) {
+            set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
+        }
     }
-    const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
     set_unassigned_attribute(name, frame, false);
     if (auto* array =
             local_scope ? get_local_associative_array(name) : get_global_associative_array(name)) {
@@ -1141,8 +1169,12 @@ bool VariableManager::assign_array_literal(const std::string& name,
         hide_exported_array(name, frame);
         return true;
     }
-    assign_indexed_elements(name, frame, prepare_indexed_array(name, local_scope, append),
-                            elements);
+    IndexedArray& indexed = prepare_indexed_array(name, local_scope, append);
+    assign_indexed_elements(name, frame, indexed, elements);
+    if (compound && append) {
+        (void)indexed.erase(0);
+        set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
+    }
     hide_exported_array(name, frame);
     return true;
 }
@@ -1505,6 +1537,9 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     std::string resolved = resolve_nameref_reference(name);
     const std::string& array_name = resolved.empty() ? name : resolved;
 
+    if (config::is_ksh_mode() && (get_variable_attributes(array_name) & AttrCompound) != 0) {
+        return {{"0", "(\n)"}};
+    }
     if (is_dynamic_array(array_name)) {
         const auto dyn = read_dynamic_array(array_name);
         std::vector<std::pair<std::string, std::string>> entries;
@@ -1728,7 +1763,7 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
         declare_local_unset(name);
         return;
     }
-    const std::uint8_t attributes = get_variable_attributes(name);
+    const std::uint16_t attributes = get_variable_attributes(name);
     const size_t frame = find_local_frame(name);
     const bool local = frame < local_variable_stack.size();
     const auto* associative =
@@ -2835,6 +2870,11 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
     if (!writable(name)) {
         return false;
     }
+    if (config::is_ksh_mode() && (attributes_for_frame(name, frame) & AttrCompound) != 0) {
+        set_variable_attribute(name, AttrCompound, false, frame < local_variable_stack.size(),
+                               frame >= local_variable_stack.size());
+        append = false;
+    }
     if (frame >= local_variable_stack.size() && is_assignable_dynamic_scalar(name)) {
         const std::string current = append ? *read_dynamic_bash_scalar(name) : std::string{};
         const std::string final_val = transform_assigned_value(name, frame, current, value, append);
@@ -2990,6 +3030,14 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         return true;
     }
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
+    if (config::is_ksh_mode() && (get_variable_attributes(name) & AttrCompound) != 0) {
+        set_variable_attribute(name, AttrCompound, false, local_scope, !local_scope);
+        if (local_scope && frame < local_variable_stack.size()) {
+            (void)local_variable_stack[frame].erase(name);
+        } else {
+            remove_global_scalar_binding(name);
+        }
+    }
     AssociativeArray* associative =
         local_scope ? get_local_associative_array(name) : get_global_associative_array(name);
     if (associative != nullptr) {

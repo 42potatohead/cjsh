@@ -140,6 +140,9 @@ SCRIPT_CASES = {
         (r'''read -n invalid </dev/null 2>/dev/null; echo "$?"''', "2\n"),
         ('PATH=$PWD/nested; for b in declare local dirs popd pushd enable history logout which; '
          'do command -v "$b" || :; done; command -v typeset', "typeset\n"),
+        ('a=foo; foo=bar; echo "${!a}"', "a\n"),
+        ('foo=bar; typeset -n ref=foo; echo "${!ref}"', "foo\n"),
+        ('unset a; echo "${!a:-fallback}"', "a\n"),
         ("alias say='print hi'; whence -v if say; whence say", "if is a keyword\nsay is an alias for 'print hi'\n'print hi'\n"),
         ('PATH=/bin; whence -v sh :; whence -vp sh', "sh is a tracked alias for /bin/sh\n: is a special shell builtin\n/bin/sh\n"),
         (r'print "line\cend" next; print stuff', "line stuff\n"),
@@ -479,6 +482,8 @@ def main():
                "", flags=("--dialect", dialect))
     ksh = ("--dialect", "ksh93")
     zsh = ("--dialect", "zsh")
+    native("Bash indirect expansion remains value based",
+           'a=foo; foo=bar; echo "${!a}"', "bar\n", flags=bash)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

@@ -492,7 +492,7 @@ int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args
 
 int ShellScriptInterpreter::assign_array_values(
     const std::string& name, const std::vector<VariableManager::ArrayElement>& elements,
-    bool append) {
+    bool append, bool force_global) {
     const int status = pending_assignment_exit_status.value_or(0);
     pending_assignment_exit_status.reset();
     const bool subscript = config::is_zsh_mode() && name.find('[') != std::string::npos;
@@ -506,7 +506,7 @@ int ShellScriptInterpreter::assign_array_values(
         throw InterpreterError(name + ": cannot assign list to array member",
                                InterpreterError::Kind::ListAbort);
     }
-    if (!variable_manager.assign_array_literal(name, elements, append)) {
+    if (!variable_manager.assign_array_literal(name, elements, append, force_global)) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      "assignment",
                      "invalid array assignment for '" + name + "'",

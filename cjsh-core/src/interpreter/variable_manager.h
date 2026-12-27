@@ -145,6 +145,7 @@ class VariableManager {
     // Assign the elements of name=( ... ). An associative array keeps its type.
     bool assign_array_literal(const std::string& name, const std::vector<ArrayElement>& elements,
                               bool append, bool force_global = false);
+    bool clear_for_array_assignment(const std::string& name, bool force_global = false);
     // Assign elements 0..N-1 as an indexed array.
     bool set_indexed_array_elements(const std::string& name,
                                     const std::vector<std::string>& elements,

@@ -166,6 +166,17 @@ SCRIPT_CASES = {
          'echo "<${foo[key]}>"', "<value1 value2>\n"),
         ('typeset -A foo=([key]=value1); typeset -A foo=([key]="${foo[key]} value2"); '
          'echo "<${foo[key]}>"', "< value2>\n"),
+        ('typeset -A m=([old]=v); m=(one foo); typeset -p m',
+         "typeset -a m=(one foo)\n"),
+        ('typeset -A m=([old]=v); '
+         'm=([one]=foo [two]=${m[one]-no} [old]=${m[old]-none}); typeset -p m',
+         "typeset -A m=([old]=none [one]=foo [two]=foo)\n"),
+        ('a=old; a=([x]="${a-unset}"); typeset -p a',
+         "typeset -A a=([x]=unset)\n"),
+        ('a=(); a=([x]="${a-unset}"); typeset -p a',
+         "typeset -A a=([x]=unset)\n"),
+        ('typeset -A m=([old]=old); m+=([one]=foo [two]=${m[one]-no}); typeset -p m',
+         "typeset -A m=([old]=old [one]=foo [two]=foo)\n"),
         ('typeset -A foo=([key]=value1); name=foo; '
          'eval "$name=([key]=\\"\\${foo[key]} value2\\")"; echo "<${foo[key]}>"',
          "< value2>\n"),
@@ -402,6 +413,24 @@ def main():
     ksh = ("--dialect", "ksh93")
     native("Ksh read of unbound nameref stops script",
            'typeset -n ref; echo before; echo "ref=$ref"; echo after', "before\n", 1, ksh)
+    empty_nameref_array = 'typeset -n ref; echo hi; ref=(x y); echo ref=$ref'
+    native("Ksh array assignment replaces an unbound nameref", empty_nameref_array,
+           "hi\nref=x\n", flags=ksh)
+    reference = os.environ.get("CJSH_KSH93_REFERENCE")
+    if reference:
+        reference_cases = (
+            ("unbound nameref read", 'typeset -n ref; echo before; echo "ref=$ref"; echo after',
+             (1, "before\n")),
+            ("array assignment clears unbound nameref", empty_nameref_array,
+             (0, "hi\nref=x\n")),
+            ("associative declaration rejects indexed values",
+             'typeset -A m=(one foo); echo after', (1, "")),
+            ("associative append rejects indexed values",
+             'typeset -A m=([old]=v); m+=(one foo); echo after', (1, "")),
+        )
+        for label, script, expected in reference_cases:
+            result = run(reference, [], script)
+            check("Ksh reference " + label, result[:2], expected)
     native("Ksh accepts maximum indexed array subscript", "a[4194303]=x; echo ${a[4194303]}",
            "x\n", flags=ksh)
     native("Ksh rejects indexed array subscript above maximum", "a[4194304]=x", "", 1, ksh)
@@ -461,6 +490,20 @@ def main():
                 check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
     ksh = ("--dialect", "ksh93")
+    sequential_failure = (
+        "typeset -A a=([k]=old); trap 'typeset -p a' EXIT; "
+        "a=([x]=hello [k]=${notfound:?missing}); echo next")
+    native("ksh keeps earlier keyed values after a later expansion error",
+           sequential_failure, "typeset -A a=([x]=hello)\n", 1, ksh)
+    reference = os.environ.get("CJSH_KSH93_REFERENCE")
+    if reference:
+        result = run(reference, [], sequential_failure)
+        check("ksh reference keyed assignment failure", result[:2],
+              (1, "typeset -A a=([x]=hello)\n"))
+    native("ksh rejects indexed values appended to an associative array",
+           'typeset -A m=([old]=v); m+=(one foo); echo after', "", 1, ksh)
+    native("ksh declaration rejects indexed values for an associative array",
+           'typeset -A m=(one foo); echo after', "", 1, ksh)
     native("ksh stops after invalid nameref target", "ref='#'; typeset -n ref; echo after", "", 1, ksh)
     native("ksh stops after circular nameref", "typeset -n a=b; typeset -n b=a; echo after", "", 1, ksh)
     native("ksh stops after invalid declaration name", "typeset bad-name; echo after", "", 1, ksh)

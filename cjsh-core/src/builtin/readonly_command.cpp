@@ -351,9 +351,14 @@ int readonly_command(const std::vector<std::string>& args) {
                     variables.declare_array_attribute(target_name, associative_array_mode, false,
                                                       !variables.is_local_variable(target_name));
                 if (ok && value.size() > 1 && value.front() == '(' && value.back() == ')') {
-                    ok = variables.assign_array_literal(
-                        target_name,
-                        shell->get_interpreter()->expand_array_text(value, target_name), append);
+                    bool assignment_applied = false;
+                    int assignment_status = 0;
+                    auto elements = shell->get_interpreter()->expand_array_text(
+                        value, target_name, append, !variables.is_local_variable(target_name),
+                        associative_array_mode, &assignment_applied, &assignment_status);
+                    ok = assignment_applied
+                             ? assignment_status == 0
+                             : variables.assign_array_literal(target_name, elements, append);
                 } else if (ok) {
                     ok = variables.assign_variable(target_name, value);
                 }

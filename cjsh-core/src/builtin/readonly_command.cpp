@@ -44,6 +44,7 @@
 #include <vector>
 #include "error_out.h"
 #include "interpreter.h"
+#include "interpreter_error.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
 #include "shell.h"
@@ -306,6 +307,12 @@ int readonly_command(const std::vector<std::string>& args) {
     for (std::size_t i = start_index; i < args.size(); ++i) {
         AssignmentOperand operand;
         (void)parse_assignment_operand(args[i], operand, false);
+
+        if (config::is_zsh_mode() && operand.has_assignment && !operand.name.empty() &&
+            operand.name.back() == '+') {
+            throw InterpreterError("readonly: not valid in this context: " + operand.name,
+                                   InterpreterError::Kind::Parameter);
+        }
 
         bool append = false;
         std::string target_name = operand.name;

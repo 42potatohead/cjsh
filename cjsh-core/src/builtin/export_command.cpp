@@ -180,6 +180,12 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         AssignmentOperand operand;
         (void)parse_assignment_operand(args[i], operand);
 
+        if (config::is_zsh_mode() && operand.has_assignment && !operand.name.empty() &&
+            operand.name.back() == '+') {
+            throw InterpreterError("export: not valid in this context: " + operand.name,
+                                   InterpreterError::Kind::Parameter);
+        }
+
         bool append = false;
         std::string name = operand.name;
         if (!config::is_posix_mode() && operand.has_assignment && !name.empty() &&

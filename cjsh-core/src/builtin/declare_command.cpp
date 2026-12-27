@@ -263,6 +263,16 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
                          Shell* shell) {
     auto* interpreter = shell->get_interpreter();
 
+    if (config::is_zsh_mode() && opts.function_name_only) {
+        for (size_t i = operand_start; i < args.size(); ++i) {
+            if (args[i].find('/') != std::string::npos) {
+                throw InterpreterError(command_name + ": not valid in this context: " + args[i],
+                                       InterpreterError::Kind::Parameter);
+            }
+        }
+        return 0;
+    }
+
     bool success = true;
     std::vector<std::string> function_names;
     if (operand_start >= args.size()) {
@@ -699,6 +709,12 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         }
         AssignmentOperand operand;
         (void)parse_assignment_operand(args[i], operand, false);
+
+        if (config::is_zsh_mode() && operand.has_assignment && !operand.name.empty() &&
+            operand.name.back() == '+') {
+            throw InterpreterError(command_name + ": not valid in this context: " + operand.name,
+                                   InterpreterError::Kind::Parameter);
+        }
 
         bool append = false;
         std::string normalized_target = normalize_assignment_target(operand.name, append);

@@ -1417,6 +1417,9 @@ std::string VariableManager::quote_associative_subscript(std::string reference) 
     ParsedArrayReference parsed;
     if (parse_array_reference(reference, parsed) && parsed.has_index &&
         is_associative_array(parsed.name)) {
+        if (config::is_zsh_mode()) {
+            return reference;
+        }
         return parsed.name + '[' + cjsh_env::quote_shell_value(parsed.index) + ']';
     }
     return reference;
@@ -2937,6 +2940,9 @@ void VariableManager::replace_global_scalar_with_array(const std::string& name) 
 }
 
 std::string VariableManager::normalize_associative_key(std::string_view key) const {
+    if (config::is_zsh_mode() && key.size() >= 2 && key.front() == '"' && key.back() == '"') {
+        return std::string(key);
+    }
     // The executor quotes a key after it expands the key.
     if (key.size() >= 2 && key.front() == '\'' && key.back() == '\'') {
         std::string literal;
@@ -2955,11 +2961,6 @@ std::string VariableManager::normalize_associative_key(std::string_view key) con
         if (i + 1 == key.size()) {
             return literal;
         }
-    }
-    if (config::is_zsh_mode() && key.size() >= 2 &&
-        ((key.front() == '\'' && key.back() == '\'') ||
-         (key.front() == '"' && key.back() == '"'))) {
-        return std::string(key);
     }
     auto* interpreter = shell ? shell->get_interpreter() : nullptr;
     return interpreter == nullptr || key.find_first_of("$`\\\"'~") == std::string_view::npos

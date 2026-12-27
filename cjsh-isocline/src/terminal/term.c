@@ -406,7 +406,7 @@ static void term_check_flush(term_t* term, bool contains_nl) {
     }
 }
 
-static void term_init_raw(term_t* term);
+static void term_update_ansi16(term_t* term);
 
 ic_private term_t* term_new(alloc_t* mem, tty_t* tty, bool nocolor, bool silent, int fd_out) {
     term_t* term = mem_zalloc_tp(mem, term_t);
@@ -496,8 +496,9 @@ ic_private term_t* term_new(alloc_t* mem, tty_t* tty, bool nocolor, bool silent,
         (void)ic_atoz(env_lines, &term->height);
     }
 
-    if (term_is_interactive(term)) {
-        term_init_raw(term);
+    // RGB matching in 256-color mode uses only entries 16 through 255.
+    if (term->palette == ANSI8 || term->palette == ANSI16) {
+        term_update_ansi16(term);
     }
     (void)term_update_dim(term);
     if (term_is_interactive(term)) {
@@ -875,10 +876,4 @@ static void term_update_ansi16(term_t* term) {
         tty_end_raw(term->tty);
     }
 #endif
-}
-
-static void term_init_raw(term_t* term) {
-    if (term->palette < ANSIRGB) {
-        term_update_ansi16(term);
-    }
 }

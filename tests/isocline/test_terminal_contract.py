@@ -85,7 +85,9 @@ class TerminalContractTests(unittest.TestCase):
             with self.subTest(palette=palette):
                 session = self.start("styles", palette)
                 self.assertEqual(session.wait_for_exit(), 0)
-                output = bytes(session.output).split(b"STYLES:", 1)[1]
+                startup, output = bytes(session.output).split(b"STYLES:", 1)
+                if sys.platform == "darwin":
+                    self.assertEqual(b"\x1b]4;" in startup, palette in ("8color", "16color"))
                 self.assertEqual(
                     output.splitlines(),
                     [

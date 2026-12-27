@@ -230,7 +230,7 @@ CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect
 bool body_checks_status(syntax::CommandKind kind) {
     return kind != syntax::CommandKind::Simple && kind != syntax::CommandKind::Subshell &&
            kind != syntax::CommandKind::Test && kind != syntax::CommandKind::Arithmetic &&
-           !(kind == syntax::CommandKind::Function && config::is_ksh_mode());
+           (kind != syntax::CommandKind::Function || !config::is_ksh_mode());
 }
 
 // Return the alias of an unquoted command name.

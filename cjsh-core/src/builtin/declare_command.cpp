@@ -28,6 +28,8 @@
 
 #include "declare_command.h"
 #include <cstdint>
+#include <string_view>
+#include <system_error>
 
 #include "builtin_help.h"
 
@@ -42,6 +44,7 @@
 #include <utility>
 #include <vector>
 
+#include "associative_array.h"
 #include "error_out.h"
 #include "interpreter.h"
 #include "interpreter_error.h"

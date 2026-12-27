@@ -29,6 +29,7 @@
 #include "cd_command.h"
 
 #include <unistd.h>
+#include <cstddef>
 
 #include <cstdlib>
 #include <exception>

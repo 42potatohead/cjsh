@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_DIRECTORY_STACK_COMMANDS_H
 #define CJSH_CORE_SRC_BUILTIN_DIRECTORY_STACK_COMMANDS_H
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>

@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_BUILTIN_TRAP_COMMAND_H
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -49,7 +50,7 @@ std::optional<int> trap_manager_active_return_status(size_t current_func_depth,
                                                      size_t current_source_depth);
 
 void trap_manager_initialize();
-enum class TrapSubshell {
+enum class TrapSubshell : std::uint8_t {
     Group,
     Pipeline,
     Substitution

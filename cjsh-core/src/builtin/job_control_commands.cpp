@@ -1145,8 +1145,8 @@ int kill_command(const std::vector<std::string>& args) {
                         std::cout << (operand == "EXIT" ? 0 : operand == "ERR" ? 128 : 130) << '\n';
                         continue;
                     } else if (!dash && !operand.empty() &&
-                               !(zsh && operand.compare(0, 3, "SIG") != 0 &&
-                                 string_utils::to_lower_copy(operand).rfind("sig", 0) == 0) &&
+                               (!zsh || operand.compare(0, 3, "SIG") == 0 ||
+                                string_utils::to_lower_copy(operand).rfind("sig", 0) != 0) &&
                                (number = job_control_helpers::parse_signal(operand)) > 0) {
                         std::cout << number << '\n';
                         continue;

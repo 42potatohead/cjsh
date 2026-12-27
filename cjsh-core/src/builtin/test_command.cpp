@@ -29,7 +29,6 @@
 #include "test_command.h"
 #include "double_bracket_command.h"
 #include "error_out.h"
-#include "interpreter.h"
 #include "interpreter_error.h"
 #include "shell.h"
 #include "shell_dialect.h"

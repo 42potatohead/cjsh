@@ -36,6 +36,7 @@
 #include <cwchar>
 #include <limits>
 #include <locale>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -43,6 +44,7 @@
 #include <utility>
 
 #include "error_out.h"
+#include "interpreter_error.h"
 #include "parser_utils.h"
 
 namespace {

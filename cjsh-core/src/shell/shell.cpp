@@ -110,7 +110,7 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::Vi, 0, "vi"},
          {ShellOption::Emacs, 0, "emacs"},
          {ShellOption::Extglob, 0, "extglob", true},
-         {ShellOption::KshGlob, 0, "kshglob", false, false, true},
+         {ShellOption::KshGlob, 0, "kshglob", true, false, true},
          {ShellOption::ExpandAliases, 0, "expand_aliases", true},
          {ShellOption::BraceExpand, 'B', "braceexpand"},
          {ShellOption::HistExpand, 'H', "histexpand"},

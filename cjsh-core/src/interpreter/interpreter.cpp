@@ -83,6 +83,7 @@
 #include "signal_handler.h"
 #include "string_utils.h"
 #include "syntax_printer.h"
+#include "syntax_tree.h"
 #include "trap_command.h"
 #include "variable_manager.h"
 #include "wait_status_utils.h"

@@ -204,8 +204,8 @@ bool handle_named_option(const std::string& raw_option, bool enable, Shell* shel
     }
     const auto option = config::is_ksh_mode() ? parse_ksh_option(normalized_key, enable)
                                               : parse_shell_option(normalized_key);
-    if (option && !(config::is_dash_mode() &&
-                    (*option == ShellOption::Hashall || *option == ShellOption::Functrace))) {
+    if (option && (!config::is_dash_mode() ||
+                   (*option != ShellOption::Hashall && *option != ShellOption::Functrace))) {
         changes.emplace_back([shell, option, enable] { shell->set_shell_option(*option, enable); });
         return true;
     }

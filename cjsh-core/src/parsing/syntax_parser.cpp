@@ -3442,7 +3442,7 @@ Parser::Token Parser::parse_condition_term(Command& command) {
         }
         const bool regular_expression = second.text == "=~";
         expect_test_pattern_ = second.text.find('=') != std::string_view::npos &&
-                               !(regular_expression && rules_.dialect == config::ShellDialect::Zsh);
+                               (!regular_expression || rules_.dialect != config::ShellDialect::Zsh);
         add_condition_word(command, std::move(second));
         second = regular_expression ? next_regular_expression() : next();
         expect_test_pattern_ = false;

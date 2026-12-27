@@ -31,6 +31,7 @@
 import os
 from pathlib import Path
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -877,7 +878,7 @@ f""",
         ("alias hi='echo hello'; command -v hi; type hi; whence -c hi; command -V hi",
          "alias hi='echo hello'\nhi is an alias for echo hello\nhi: aliased to echo hello\n"
          "hi is an alias for echo hello\n"),
-        ('type foo_no_cjsh; echo "$?"; type -a print foo_no_cjsh; echo "$?"',
+        ('PATH=.; type foo_no_cjsh; echo "$?"; type -a print foo_no_cjsh; echo "$?"',
          "foo_no_cjsh not found\n1\nprint is a shell builtin\n0\n"),
         ('type; echo "$?"; command -V; echo "$?"', "1\n1\n"),
         ('coproc { print -r -- ready; }; read -p x; echo "$?:$x"', "0:ready\n"),
@@ -1493,8 +1494,9 @@ c_c
 
     dash = ("--dialect", "dash")
     dash_reference = os.environ.get("CJSH_DASH_REFERENCE")
-    if "en_us.utf-8" in subprocess.run(["locale", "-a"], capture_output=True,
-                                     text=True, check=False).stdout.lower():
+    if shutil.which("locale") and "en_us.utf-8" in subprocess.run(
+        ["locale", "-a"], capture_output=True, text=True, check=False
+    ).stdout.lower():
         native("dash keeps startup locale after LC_ALL is unset",
                'env LC_ALL=en_US.UTF-8 "$0" --no-config --dialect dash -c '
                '"unset LC_ALL; touch hello hello.py hello_preamble.sh hello-test.sh; echo h*"',
@@ -2027,6 +2029,11 @@ c_c
            "status=1\n", flags=zsh)
     native("Zsh disables Ksh glob patterns in [[ ]] by default",
            '[[ --verbose == --@(help|verbose) ]]; echo "status=$?"', "status=1\n", flags=zsh)
+    native("Zsh accepts kshglob at startup", '[[ foo == @(foo|bar) ]]', "",
+           flags=(*zsh, "-O", "kshglob"))
+    for dialect in ("cjsh", "bash", "posix", "dash", "ksh93"):
+        result = run(cjsh, ["--no-config", "--dialect", dialect], "set -o kshglob")
+        check(dialect + " rejects the Zsh option kshglob", result[0] != 0, True)
     native("Zsh setopt kshglob enables Ksh patterns in [[ ]]",
            'setopt kshglob; [[ --verbose == --@(help|verbose) ]]; echo "status=$?"',
            "status=0\n", flags=zsh)

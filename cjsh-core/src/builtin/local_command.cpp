@@ -27,6 +27,7 @@
 */
 
 #include "local_command.h"
+#include <cstddef>
 #include <string>
 #include <vector>
 

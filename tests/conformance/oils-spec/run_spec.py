@@ -193,7 +193,8 @@ def run_case(sh_label, argv, case, idx, spec, tmp_root, home, path_env, full_out
     if os.environ.get('MODE') == 'file':
         # Some cases list the files of their directory. Keep the script in another one.
         script = d + '.sh'
-        open(script, 'wb').write(stdin_data)
+        with open(script, 'wb') as f:
+            f.write(stdin_data)
         run_argv, stdin_data = argv + [script], b''
     try:
         p = subprocess.run(run_argv, input=stdin_data,

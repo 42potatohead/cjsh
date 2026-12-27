@@ -29,6 +29,7 @@
 #include "grammar_rules.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <string_view>
 

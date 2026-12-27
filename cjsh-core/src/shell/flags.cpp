@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -335,7 +336,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                             config::login_mode = true;
                         }
                     } else if (auto option = parse_shell_option_short(flag);
-                               option && !(ksh && flag == 'T')) {
+                               option && (!ksh || flag != 'T')) {
                         add_option(*option, enable);
                     } else if (flag == 'L') {
                         config::show_title_line = !enable;
@@ -607,7 +608,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
         if ((config::is_posix_mode() &&
              (option || name == "braceexpand" || name == "histexpand" || name == "errtrace")) ||
             (!config::is_bash_mode() && option &&
-             !(config::is_zsh_mode() && *option == ShellOption::CdableVars) &&
+             (!config::is_zsh_mode() || *option != ShellOption::CdableVars) &&
              get_shell_option_descriptors()[static_cast<size_t>(*option)].bash_only) ||
             (!config::is_zsh_mode() && option &&
              get_shell_option_descriptors()[static_cast<size_t>(*option)].zsh_only)) {

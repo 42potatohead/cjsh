@@ -62,6 +62,10 @@ int set_loop_control_level(const std::vector<std::string>& args, const std::stri
     const bool outside_loop = !interpreter || interpreter->enclosing_loop_count() == 0;
     const bool ksh = config::is_ksh_mode();
     const bool zsh = config::is_zsh_mode();
+    if (zsh && !interpreter) {
+        print_error({ErrorType::FATAL_ERROR, command, "shell not initialized properly", {}});
+        return 1;
+    }
     if (outside_loop && !config::is_posix_mode() && !ksh && !zsh) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      command,

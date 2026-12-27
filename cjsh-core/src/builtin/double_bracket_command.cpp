@@ -40,6 +40,7 @@
 #include <regex.h>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 bool evaluate_unary_condition(const std::string& op, const std::string& operand) {

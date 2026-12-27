@@ -52,12 +52,14 @@ class RunCaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="cjsh-oils-pair-") as work, mock.patch.dict(
             os.environ, {"OILS_ROOT": work, "MODE": "file"}
         ):
-            reference = Path(work) / "reference"
+            # BusyBox selects the shell from the executable name.
+            reference = Path(work) / "reference" / "sh"
+            reference.parent.mkdir()
             reference.symlink_to("/bin/sh")
             for code, match in (
                 ('test ! -e file && touch file && echo "$PWD"; echo "$SH" >&2', True),
                 ('echo "$SH"; printf "%0600d\\n" 1', False),
-                ('case $SH in */reference) exit 7;; esac; exit 3', False),
+                ('case $SH in */reference/sh) exit 7;; esac; exit 3', False),
             ):
                 case = {"code": code, "line": 1, "expect": {"stdout": "other\n"}, "variants": {}}
                 result = run_spec.run_pair(

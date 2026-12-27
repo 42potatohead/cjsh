@@ -108,7 +108,7 @@ std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote, bool
                     }
                     if (c == '?') {
                         c = '\x7f';
-                    } else if (dash_compat && !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) {
+                    } else if (dash_compat && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z')) {
                         c = static_cast<char>(static_cast<unsigned char>(c) + 0x40U);
                     } else {
                         c = static_cast<char>(static_cast<unsigned char>(c) & 0x1fU);

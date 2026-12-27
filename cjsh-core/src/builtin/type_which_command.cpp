@@ -197,7 +197,10 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                 } else if (terse && command && !ksh) {
                     std::cout << "alias ";
                     if (dash) {
-                        std::cout << cjsh_env::quote_shell_value(name + "=" + value);
+                        std::string assignment = name;
+                        assignment += '=';
+                        assignment += value;
+                        std::cout << cjsh_env::quote_shell_value(assignment);
                     } else {
                         std::cout << name << "="
                                   << (zsh ? cjsh_env::quote_reusable_value(value)

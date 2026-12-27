@@ -40,6 +40,7 @@
 #include <unistd.h>
 #include <algorithm>
 #include <array>
+#include <cstddef>
 
 #include <cerrno>
 #include <chrono>
@@ -548,7 +549,7 @@ ReadInputStatus collect_input(const ReadOptions& options, std::string& input) {
                 break;
             }
             if (c == '\0' && !config::is_zsh_mode() &&
-                !(config::is_ksh_mode() && options.nchars >= 0)) {
+                (!config::is_ksh_mode() || options.nchars < 0)) {
                 continue;
             }
             input += c;

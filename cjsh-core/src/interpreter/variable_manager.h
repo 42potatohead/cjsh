@@ -323,7 +323,7 @@ class VariableManager {
     std::string transform_assigned_value(const std::string& name, size_t frame,
                                          const std::string& current, const std::string& value,
                                          bool append,
-                                         std::optional<double>* number = nullptr) const;
+                                         std::optional<double>* scalar = nullptr) const;
     void store_global_scalar(const std::string& name, const std::string& stored);
     bool is_dynamic_bash_scalar(std::string_view name) const;
     // True for a dynamic scalar that an assignment changes and that unset removes.

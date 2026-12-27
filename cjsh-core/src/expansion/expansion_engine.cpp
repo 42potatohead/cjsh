@@ -681,8 +681,9 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
     if (range) {
         const auto& [first, last, step, width, characters] = *range;
         if (step == 0) {
+            const auto literal = prefix + content;
             for (const auto& tail : expanded_suffixes) {
-                result.push_back(prefix + content + tail);
+                result.push_back(literal + tail);
             }
             return result;
         }

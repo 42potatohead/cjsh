@@ -335,6 +335,10 @@ def main():
            "unset unset 5\n", flags=bash)
     native("Ksh declaration builtins stay gated in Bash",
            'builtin integer x=1; echo "$?:${x-unset}"', "1:unset\n", flags=bash)
+    ksh = ("--dialect", "ksh93")
+    result = run(cjsh, ["--no-config", *ksh], "a=(one); a[-2]=bad; echo after")
+    check("Ksh negative array index reports range failure",
+          (result[0], "subscript out of range" in result[2]), (1, True))
     native("Bash defaults", "shopt -p autocd extglob expand_aliases huponexit inherit_errexit",
            "shopt -u autocd\nshopt -u extglob\nshopt -u expand_aliases\nshopt -u huponexit\nshopt -u inherit_errexit\n", 1, bash)
     native("Bash cd and dispatch", "cjshopt smart-cd status; cjshopt script-extension-interpreter status",

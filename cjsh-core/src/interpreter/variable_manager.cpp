@@ -1576,6 +1576,7 @@ void VariableManager::assign_indexed_elements(const std::string& name, size_t fr
     }
     for (const ArrayElement& element : elements) {
         std::optional<long long> index = next;
+        bool out_of_bounds = false;
         if (element.key) {
             if (is_array_join_index(*element.key)) {
                 throw InterpreterError(
@@ -1584,11 +1585,13 @@ void VariableManager::assign_indexed_elements(const std::string& name, size_t fr
             }
             index = trim_ascii_view(*element.key).empty()
                         ? std::nullopt
-                        : evaluate_array_index_expression(*element.key, &array);
+                        : evaluate_array_index_expression(*element.key, &array, &out_of_bounds);
         }
         if (!index) {
-            throw InterpreterError(array_element_text(element) + ": bad array subscript",
-                                   InterpreterError::Kind::ListAbort);
+            const std::string message = config::is_ksh_mode() && out_of_bounds
+                                            ? name + ": subscript out of range"
+                                            : array_element_text(element) + ": bad array subscript";
+            throw InterpreterError(message, InterpreterError::Kind::ListAbort);
         }
         std::string& slot = array[*index];
         slot = transform_assigned_value(name, frame, slot, element.value, element.append);
@@ -1744,9 +1747,12 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         bool out_of_bounds = false;
         const auto index = evaluate_array_index_expression(parsed.index, array, &out_of_bounds);
         if (out_of_bounds && !config::is_posix_mode()) {
+            const std::string message =
+                config::is_ksh_mode() ? parsed.name + ": subscript out of range"
+                                      : "[" + parsed.index + "]: bad array subscript";
             print_error({ErrorType::INVALID_ARGUMENT,
                          "unset",
-                         "[" + parsed.index + "]: bad array subscript",
+                         message,
                          {}});
             if (invalid_subscript != nullptr) {
                 *invalid_subscript = true;
@@ -2122,7 +2128,10 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (!index) {
             if (out_of_bounds && include_value && !config::is_posix_mode() &&
                 !config::is_zsh_mode()) {
-                print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
+                print_error({ErrorType::RUNTIME_ERROR, key,
+                             config::is_ksh_mode() ? "subscript out of range"
+                                                   : "bad array subscript",
+                             {}});
             }
             return {};
         }
@@ -2864,8 +2873,13 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         return assign_zsh_range(name, index_expr, {{value, std::nullopt, append}}, false,
                                 local_scope);
     }
-    auto index = evaluate_array_index_expression(index_expr, array);
+    bool out_of_bounds = false;
+    auto index = evaluate_array_index_expression(index_expr, array, &out_of_bounds);
     if (!index.has_value()) {
+        if (config::is_ksh_mode() && out_of_bounds) {
+            throw InterpreterError(name + ": subscript out of range",
+                                   InterpreterError::Kind::ListAbort);
+        }
         throw bad_subscript();
     }
 

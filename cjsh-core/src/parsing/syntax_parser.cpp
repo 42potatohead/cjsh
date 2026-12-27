@@ -1552,6 +1552,13 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         } else if (ch == ']' && subscript_depth != 0 && --subscript_depth == 0) {
             op = skip_continuations(pos_ + 1);
         } else if (pos_ == op) {
+            if (scan_ == nullptr && source_[body] != '(' &&
+                ((rules_.dialect == config::ShellDialect::Ksh93 &&
+                  std::string_view("^,~").find(ch) != std::string_view::npos) ||
+                 (rules_.check_zsh_substitutions &&
+                  std::string_view("^,~@").find(ch) != std::string_view::npos))) {
+                fail("bad substitution", begin);
+            }
             pattern = ch == '#' || ch == '%' ||
                       (rules_.bash_parameter_operators &&
                        std::string_view("/^,~").find(ch) != std::string_view::npos);

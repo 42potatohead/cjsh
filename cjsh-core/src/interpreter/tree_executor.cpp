@@ -2211,7 +2211,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                          "",
                          parse_error_message(error, base + error.offset()),
                          {}});
-            return 2;
+            return config::syntax_error_status(sourced_file);
         } catch (const syntax::SyntaxError& error) {
             const size_t failed = base + error.offset();
             echo_error(failed);
@@ -2289,6 +2289,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 print_error({ErrorType::SYNTAX_ERROR, "", parse_error_message(error, failed), {}});
             }
             const bool eval_or_dot = eval_execution_depth != 0 || sourced_file_depth != 0;
+            const int syntax_status = config::syntax_error_status(sourced_file);
             if (eval_or_dot && config::is_posix_mode()) {
                 // The error belongs to eval or dot. The command prefix removes the exit.
                 const int result = posix_eval_syntax_error(2);
@@ -2297,16 +2298,16 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             const bool missing_redirection_target =
                 error.expected().rfind("a word after '", 0) == 0;
             if (missing_redirection_target && eval_or_dot) {
-                return 2;
+                return syntax_status;
             }
             // A trap action with a syntax error does not end a shell outside POSIX mode.
             if (block_depth() == 0 && (config::is_posix_mode() || !trap_manager_action_running())) {
-                return stop_input(cjsh_env::script_error_exit(2));
+                return stop_input(cjsh_env::script_error_exit(syntax_status));
             }
             if (config::is_posix_mode()) {
                 return stop_input(cjsh_env::posix_error_exit(2));
             }
-            return 2;
+            return syntax_status;
         }
         if (!command) {
             echo_input(source.size());
@@ -2506,6 +2507,9 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                                    : test_expression_utils::evaluate_numeric_comparison(x, op, y);
             return match ? 0 : 1;
         } catch (const ArithmeticError& error) {
+            if (config::is_ksh_mode() || config::is_zsh_mode()) {
+                throw;
+            }
             print_error({ErrorType::RUNTIME_ERROR, "[[", error.what(), {}});
             return 1;
         }
@@ -3212,6 +3216,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     return 1;
                 }
             } catch (const ArithmeticError& error) {
+                if (config::is_ksh_mode()) {
+                    throw;
+                }
                 print_error({ErrorType::RUNTIME_ERROR, "((", error.what(), {}});
                 return 1;
             }
@@ -3527,11 +3534,14 @@ bool parameter_operation_at(std::string_view expr, size_t pos) {
         return true;
     }
     if (expr[pos] == '@') {
-        return pos + 2 == expr.size() &&
+        return config::uses_bash_variables() && pos + 2 == expr.size() &&
                std::string_view("UuLQEPAKak").find(expr[pos + 1]) != std::string_view::npos;
     }
     if (expr[pos] == ':') {
         return pos + 1 < expr.size();
+    }
+    if (config::is_zsh_mode() && std::string_view("^,~").find(expr[pos]) != std::string_view::npos) {
+        return false;
     }
     return std::string_view("#%/^,~-=?+").find(expr[pos]) != std::string_view::npos;
 }
@@ -3576,6 +3586,10 @@ size_t parameter_end(std::string_view expr, size_t subscript_end) {
         end = name_end(0, "@*#?$!-");
     }
     if (end == 0 || end == std::string_view::npos || !parameter_operation_at(expr, end)) {
+        if (config::is_ksh_mode() || config::is_zsh_mode()) {
+            throw InterpreterError("${" + std::string(expr) + "}: bad substitution",
+                                   InterpreterError::Kind::BadSubstitution);
+        }
         // Bash also ends the shell for an unknown transformation.
         const bool transformation = end < expr.size() && end > 0 && expr[end] == '@';
         throw InterpreterError(

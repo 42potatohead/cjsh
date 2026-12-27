@@ -68,6 +68,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
         return rules;
     }
     rules.reject_in_loop_variable = (dialect == config::ShellDialect::Cjsh);
+    rules.check_zsh_substitutions = dialect == config::ShellDialect::Zsh;
     rules.extended_glob = extended_glob;
     rules.condition_extended_glob = extended_glob && dialect == config::ShellDialect::Bash;
     rules.time_keyword = true;
@@ -79,6 +80,8 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
 }
 
 GrammarRules with_runtime_extensions(GrammarRules rules) {
+    // Zsh defers bad substitutions until the command actually expands the word.
+    rules.check_zsh_substitutions = false;
     rules.arithmetic_subshell_with_separator = true;
     if (rules.dialect == config::ShellDialect::Cjsh) {
         rules.background_separator = true;

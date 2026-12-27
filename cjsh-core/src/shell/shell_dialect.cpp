@@ -79,6 +79,13 @@ bool is_zsh_mode() {
     return shell_dialect() == ShellDialect::Zsh;
 }
 
+int syntax_error_status(bool sourced_file) {
+    if (is_zsh_mode()) {
+        return sourced_file ? 126 : 1;
+    }
+    return is_ksh_mode() ? 3 : 2;
+}
+
 bool uses_bash_variables() {
     const auto dialect = shell_dialect();
     return dialect == ShellDialect::Cjsh || dialect == ShellDialect::Bash;

@@ -566,6 +566,31 @@ def main():
                "", flags=("--dialect", dialect))
     ksh = ("--dialect", "ksh93")
     zsh = ("--dialect", "zsh")
+    for dialect, flags, syntax, sourced in (("ksh93", ksh, 3, 3), ("zsh", zsh, 1, 126)):
+        for invalid in ("if", "echo >", "echo '", "[[ x == ]]", 'echo "${v^^}"', 'echo "${a[0],}"'):
+            native(dialect + " invalid syntax " + invalid, invalid, "", syntax, flags)
+            native(dialect + " invalid syntax with -n " + invalid, invalid, "", syntax, (*flags, "-n"))
+        native(dialect + " eval syntax status", 'eval "if" 2>/dev/null; echo "$?"', f"{syntax}\n", flags=flags)
+        native(dialect + " sourced syntax status", 'echo if > bad; . ./bad 2>/dev/null; echo "$?"',
+               f"{sourced}\n", flags=flags)
+        for expr in ('${x@Q}', '${a[@]@a}'):
+            native(dialect + " rejects Bash conversion " + expr, 'echo before; echo "' + expr +
+                   '"; echo after\necho next', "before\n", 1, flags)
+            native(dialect + " skips unused conversion " + expr,
+                   'false && echo "' + expr + '"; echo ok', "ok\n", flags=flags)
+        for expr in ('echo $((1/0))', '[[ 2 -gt 1/0 ]]'):
+            native(dialect + " fatal arithmetic " + expr, expr + '; echo after\necho next', "", 1, flags)
+            native(dialect + " arithmetic in eval " + expr, "eval '" + expr +
+                   "; echo after' 2>/dev/null; echo \"$?\"", "1\n", flags=flags)
+            native(dialect + " arithmetic in dot " + expr, "echo '" + expr +
+                   "; echo after' > bad; . ./bad 2>/dev/null; echo \"$?\"",
+                   "126\n" if dialect == "zsh" else "1\n", flags=flags)
+    native("ksh93 arithmetic failure in a test", '((1/0)) || echo no; echo after', "", 1, ksh)
+    native("ksh93 arithmetic failure in a function", 'f() { ((1/0)); echo no; }; f; echo after', "", 1, ksh)
+    native("ksh93 error in eval", "eval '((1/0))\necho no' 2>/dev/null; echo \"$?\"", "1\n", flags=ksh)
+    native("ksh93 checks case operators before execution", 'false && echo "${x^^}"; echo after', "", 3, ksh)
+    native("zsh checks case operators at expansion", 'false && echo "${x^^}"; echo after', "after\n", flags=zsh)
+    native("zsh arithmetic command returns to the caller", '((1/0)) || echo yes', "yes\n", flags=zsh)
     native("Bash indirect expansion remains value based",
            'a=foo; foo=bar; echo "${!a}"', "bar\n", flags=bash)
     native("Zsh rejects Bash indirect expansion", 'target=hello; value=target; echo "${!value}"',

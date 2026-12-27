@@ -232,11 +232,28 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
     const auto kind = failure != nullptr ? failure->kind : InterpreterError::Kind::Runtime;
     int status = 2;
     bool is_arithmetic = false;
+    const auto stop_expansion = [&] {
+        if (eval_execution_depth || sourced_file_depth) {
+            list_abort_ = true;
+            return stop_input(config::is_zsh_mode() && sourced_file_depth ? 126 : 1);
+        }
+        abandon_line();
+        return cjsh_env::script_error_exit(1);
+    };
     switch (kind) {
         case InterpreterError::Kind::SignalExit:
             return failure->signal_status;
+        case InterpreterError::Kind::BadSubstitution:
+            status = stop_expansion();
+            break;
         case InterpreterError::Kind::Nounset:
         case InterpreterError::Kind::Parameter:
+            if (config::is_ksh_mode() ||
+                (config::is_zsh_mode() && kind == InterpreterError::Kind::Nounset)) {
+                status = stop_expansion();
+                break;
+            }
+            [[fallthrough]];
         case InterpreterError::Kind::Nesting:
             status = cjsh_env::parameter_error_exit();
             abandon_line();
@@ -246,6 +263,10 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             break;
         case InterpreterError::Kind::Arithmetic:
             is_arithmetic = true;
+            if (config::is_ksh_mode() || config::is_zsh_mode()) {
+                status = stop_expansion();
+                break;
+            }
             [[fallthrough]];
         case InterpreterError::Kind::ListAbort:
             if (!config::is_posix_mode()) {

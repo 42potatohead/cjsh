@@ -40,6 +40,7 @@ class InterpreterError : public std::runtime_error {
         Runtime,
         Nounset,
         Parameter,
+        BadSubstitution,
         Nesting,
         Redirect,
         ListAbort,

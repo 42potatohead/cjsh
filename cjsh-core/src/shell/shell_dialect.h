@@ -63,6 +63,7 @@ bool is_posix_mode();
 bool is_dash_mode();
 bool is_ksh_mode();
 bool is_zsh_mode();
+int syntax_error_status(bool sourced_file = false);
 bool is_bash_mode();
 bool uses_bash_variables();
 inline bool is_readonly_bash_variable(std::string_view name) {

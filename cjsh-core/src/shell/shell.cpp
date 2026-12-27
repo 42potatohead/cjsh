@@ -451,7 +451,7 @@ int Shell::check_syntax(const std::string& script) {
                      "",
                      "line " + std::to_string(parser.line_of(error.offset())) + ": " + error.what(),
                      {}});
-        return cjsh_env::script_error_exit(2);
+        return cjsh_env::script_error_exit(config::syntax_error_status());
     } catch (const syntax::ParseInterrupted&) {
         return std::max(signal_status, 0);
     }

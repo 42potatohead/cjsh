@@ -2214,7 +2214,9 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             return {include_value ? join_associative_values(array) : std::string{}, !array.empty()};
         }
         const std::string* value =
-            array.find(indexed ? normalize_associative_key(parsed_index) : "0");
+            array.find(indexed ? normalize_associative_key(
+                                parsed_index, include_value || !config::is_ksh_mode())
+                          : "0");
         if (value == nullptr && include_value && indexed && parsed_index == "''") {
             print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
         }
@@ -2531,6 +2533,16 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         }
         return value;
     };
+    const auto checked_index = [&](long long value) -> std::optional<long long> {
+        constexpr long long kKshMaximumArrayIndex = (1LL << 22) - 1;
+        if (config::is_ksh_mode() && value > kKshMaximumArrayIndex) {
+            if (out_of_bounds != nullptr) {
+                *out_of_bounds = true;
+            }
+            return std::nullopt;
+        }
+        return positive_index(value);
+    };
     if (trimmed.empty()) {
         return 0;
     }
@@ -2544,7 +2556,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         const char* end = begin + trimmed.size();
         const auto parsed = std::from_chars(begin, end, value);
         if (parsed.ec == std::errc{} && parsed.ptr == end && value >= 0) {
-            return positive_index(value);
+            return checked_index(value);
         }
     }
 
@@ -2564,7 +2576,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
             if (parsed.ec == std::errc{} && parsed.ptr == end &&
                 (raw[0] != '0' || raw.size() == 1)) {
                 if (value >= 0) {
-                    return positive_index(value);
+                    return checked_index(value);
                 }
                 if (array != nullptr && !array->empty()) {
                     value = array->rbegin()->first + (value + 1);
@@ -2595,7 +2607,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         result = interpreter->evaluate_value_subscript(trimmed);
     }
     if (result >= 0) {
-        return positive_index(result);
+        return checked_index(result);
     }
     if (array != nullptr && !array->empty()) {
         result = array->rbegin()->first + (result + 1);
@@ -3007,7 +3019,7 @@ void VariableManager::replace_global_scalar_with_array(const std::string& name) 
     }
 }
 
-std::string VariableManager::normalize_associative_key(std::string_view key) const {
+std::string VariableManager::normalize_associative_key(std::string_view key, bool expand) const {
     // The executor quotes a key after it expands the key.
     if (key.size() >= 2 && key.front() == '\'' && key.back() == '\'') {
         std::string literal;
@@ -3028,7 +3040,8 @@ std::string VariableManager::normalize_associative_key(std::string_view key) con
         }
     }
     auto* interpreter = shell ? shell->get_interpreter() : nullptr;
-    return interpreter == nullptr || key.find_first_of("$`\\\"'~") == std::string_view::npos
+    return !expand || interpreter == nullptr ||
+                   key.find_first_of("$`\\\"'~") == std::string_view::npos
                ? std::string(key)
                : interpreter->expand_subscript(key, false);
 }

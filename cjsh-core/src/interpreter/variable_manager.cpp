@@ -1059,6 +1059,11 @@ bool VariableManager::assign_array_literal(const std::string& name,
     set_unassigned_attribute(name, frame, false);
     if (auto* array =
             local_scope ? get_local_associative_array(name) : get_global_associative_array(name)) {
+        if (config::is_zsh_mode() && !elements.empty() && !elements.front().key &&
+            elements.size() % 2 != 0) {
+            throw InterpreterError("bad set of key/value pairs for associative array",
+                                   InterpreterError::Kind::ListAbort);
+        }
         if (!append) {
             array->clear();
         }

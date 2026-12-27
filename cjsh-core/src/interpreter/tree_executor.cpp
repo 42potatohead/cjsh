@@ -3614,7 +3614,7 @@ std::string_view zsh_array_flag(std::string_view& expr) {
             return {};
         }
         end = close + 1;
-    } else if (expr[1] != '@' && expr[1] != 'k' && expr[1] != 'v') {
+    } else if (expr[1] != '@' && expr[1] != 'k' && expr[1] != 'v' && expr[1] != 'P') {
         return {};
     }
     if (expr[end] != ')') {
@@ -3703,6 +3703,9 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
         return std::nullopt;
     }
     std::string_view expr = parameter_name(text);
+    if (config::is_zsh_mode() && !expr.empty() && expr.front() == '!') {
+        return std::nullopt;
+    }
     // POSIX mode has no arrays. It applies only a pattern removal to each positional
     // parameter, as Bash, ksh, and yash do.
     const bool posix = config::is_posix_mode();
@@ -4194,6 +4197,12 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
     };
     const auto expr = parameter_name(logical_text);
     if (config::is_zsh_mode() && !expr.empty()) {
+        auto indirect = expr;
+        if (zsh_array_flag(indirect) == "P" && is_valid_identifier(indirect)) {
+            check_parameter_set(indirect);
+            const auto name = variable_manager.get_variable_value(std::string(indirect));
+            return name.empty() ? std::string{} : variable_manager.get_variable_value(name);
+        }
         if (expr.front() == '#' && is_valid_identifier(expr.substr(1))) {
             const std::string name(expr.substr(1));
             if (variable_manager.is_indexed_array(name) ||
@@ -4592,6 +4601,9 @@ std::optional<ShellScriptInterpreter::IndirectParameter> ShellScriptInterpreter:
         expr.front() != '!') {
         return std::nullopt;
     }
+    if (config::is_zsh_mode()) {
+        throw InterpreterError("bad substitution", InterpreterError::Kind::Parameter);
+    }
     std::string reference(expr.substr(1, op - 1));
     IndirectParameter result{{}, '!' + reference, false};
     if (const auto index = parameter_subscript(part, source)) {
@@ -4676,6 +4688,16 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
             target.remove_prefix(1);
         }
         const auto flag = zsh_array_flag(target);
+        if (flag == "P") {
+            if (is_valid_identifier(target)) {
+                const auto indirect_name = variable_manager.get_variable_value(std::string(target));
+                if (variable_manager.is_indexed_array(indirect_name) ||
+                    variable_manager.is_associative_array(indirect_name)) {
+                    return ArrayFields{indirect_name, false, true, {}, false};
+                }
+            }
+            return std::nullopt;
+        }
         const auto base = target.substr(0, target.find_first_of("[:"));
         if (is_valid_identifier(base) &&
             (!ksh || parameter_open_brace(text) != std::string_view::npos)) {

@@ -3606,6 +3606,7 @@ struct ShellScriptInterpreter::ArrayFields {
     bool unique = false;
     char case_transform = '\0';
     std::string_view split_separator;
+    bool split_enabled = false;
     bool sort = false;
     bool reverse_sort = false;
 };
@@ -3885,9 +3886,16 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
 }
 
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values) {
-    if (!array.split_separator.empty()) {
+    if (array.split_enabled) {
         std::vector<std::string> split;
         for (const auto& value : values) {
+            if (array.split_separator.empty()) {
+                const auto offsets = string_utils::character_offsets(value);
+                for (size_t i = 0; i + 1 < offsets.size(); ++i) {
+                    split.push_back(value.substr(offsets[i], offsets[i + 1] - offsets[i]));
+                }
+                continue;
+            }
             size_t begin = 0;
             while (begin <= value.size()) {
                 const size_t end = value.find(array.split_separator, begin);
@@ -4797,6 +4805,7 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
                     array.join = flag.substr(2, flag.size() - 3);
                 }
                 if (!flag.empty() && flag.front() == 's') {
+                    array.split_enabled = true;
                     array.split_separator = flag.substr(2, flag.size() - 3);
                 }
                 array.unique = flag == "u";
@@ -7793,7 +7802,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
             const auto logical_text = joined ? std::string_view(joined->text) : text;
             std::optional<IndirectParameter> indirect;
             if (const auto array = parameter_array(part, source, logical_text, indirect)) {
-                if (!array->split_separator.empty()) {
+                if (array->split_enabled) {
                     return true;
                 }
             }

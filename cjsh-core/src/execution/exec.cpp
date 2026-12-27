@@ -3219,7 +3219,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             close_backups();
             set_error(ErrorType::RUNTIME_ERROR, command_name,
                       "failed to save original file descriptors", {});
-            return EXIT_FAILURE;
+            return config::is_dash_mode() ? 2 : EXIT_FAILURE;
         }
         saved_descriptors.push_back({fd, backup, flags});
     }

@@ -1486,6 +1486,35 @@ def main():
     native("dash rejects POSIX case fallthrough", "case x in x) echo x ;& y) echo y ;; esac",
            "", 2, dash)
     native("dash local outside function", "local x; echo bad", "", 2, dash)
+    dash_ulimit_all = "ulimit --all >/dev/null; echo status:$?"
+    if dash_reference:
+        check("reference dash rejects ulimit long options",
+              run(dash_reference, [], dash_ulimit_all, source="command")[:2],
+              (0, "status:2\n"))
+    native("dash rejects ulimit long options", dash_ulimit_all, "status:2\n", flags=dash)
+    dash_ulimit_fd = "ulimit -n 0; echo hi >out; echo status:$?"
+    if dash_reference:
+        check("reference dash ulimit redirection status",
+              run(dash_reference, [], dash_ulimit_fd, source="command")[:2],
+              (0, "status:2\n"))
+    native("dash ulimit redirection status", dash_ulimit_fd, "status:2\n", flags=dash)
+    dash_ulimit_wrap = (
+        "echo -n 'before '; ulimit -f; lim=$(( (1 << 62) + 1 )); "
+        "ulimit -f $lim; echo status:$?; ulimit -f"
+    )
+    if dash_reference:
+        check("reference dash ulimit file limit overflow",
+              run(dash_reference, [], dash_ulimit_wrap, source="command")[:2],
+              (0, "before unlimited\nstatus:0\n1\n"))
+    native("dash ulimit file limit overflow", dash_ulimit_wrap,
+           "before unlimited\nstatus:0\n1\n", flags=dash)
+    for option in ("-n", "-f", "-p result", "--help"):
+        script = f"wait {option}; echo status:$?"
+        if dash_reference:
+            check("reference dash rejects wait option " + option,
+                  run(dash_reference, [], script, source="command")[:2],
+                  (0, "status:2\n"))
+        native("dash rejects wait option " + option, script, "status:2\n", flags=dash)
     native("POSIX keeps case fallthrough", "case x in x) echo x ;& y) echo y ;; esac",
            "x\ny\n", flags=("--posix",))
     native("dash and POSIX environment", 'export POSIXLY_CORRECT=old; cjshopt dialect posix\n'

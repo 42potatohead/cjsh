@@ -1055,6 +1055,24 @@ bool VariableManager::assign_array_literal(const std::string& name,
         return false;
     }
     const bool local_scope = !force_global && is_local_variable(name);
+    const bool keyed_assignment =
+        std::any_of(elements.begin(), elements.end(),
+                    [](const ArrayElement& element) { return element.key.has_value(); });
+    if (config::is_ksh_mode() && !append && keyed_assignment && !is_associative_array(name)) {
+        if (local_scope) {
+            const size_t frame = find_local_frame(name);
+            if (frame >= local_array_stack.size()) {
+                return false;
+            }
+            (void)local_array_stack[frame].erase(name);
+            (void)local_variable_stack[frame].erase(name);
+            local_associative_array_stack[frame][name].clear();
+        } else if (global_array_variables.erase(name) != 0) {
+            global_associative_array_variables[name].clear();
+        } else if (!declare_array_attribute(name, true, false, force_global)) {
+            return false;
+        }
+    }
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
     set_unassigned_attribute(name, frame, false);
     if (auto* array =

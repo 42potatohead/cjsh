@@ -71,6 +71,7 @@ struct DeclareOptions {
     AttributeAction lowercase_action = AttributeAction::NoChange;
     AttributeAction uppercase_action = AttributeAction::NoChange;
     AttributeAction capitalize_action = AttributeAction::NoChange;
+    AttributeAction unique_action = AttributeAction::NoChange;
     bool print_mode = false;
     bool function_mode = false;
     bool function_name_only = false;
@@ -174,6 +175,12 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
                 opts.lowercase_action = AttributeAction::Clear;
                 opts.capitalize_action = AttributeAction::Clear;
             }
+            return true;
+        case 'U':
+            if (!config::is_zsh_mode()) {
+                return print_invalid_option(command_name, prefix, option);
+            }
+            opts.unique_action = (prefix == '-') ? AttributeAction::Set : AttributeAction::Clear;
             return true;
         case 'c':
             opts.capitalize_action =
@@ -530,6 +537,9 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     if ((var_attrs & VariableManager::AttrUppercase) != 0) {
         attrs.push_back('u');
     }
+    if (zsh && (var_attrs & VariableManager::AttrUnique) != 0) {
+        attrs.push_back('U');
+    }
 
     if (zsh) {
         std::cout << (exported ? "export" : "typeset");
@@ -824,7 +834,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
               std::pair{opts.exponent_action, VariableManager::AttrExponent},
               std::pair{opts.lowercase_action, VariableManager::AttrLowercase},
               std::pair{opts.uppercase_action, VariableManager::AttrUppercase},
-              std::pair{opts.capitalize_action, VariableManager::AttrCapitalize}}) {
+              std::pair{opts.capitalize_action, VariableManager::AttrCapitalize},
+              std::pair{opts.unique_action, VariableManager::AttrUnique}}) {
             if (action != AttributeAction::NoChange) {
                 variable_manager.set_variable_attribute(base_name, attribute,
                                                         action == AttributeAction::Set, local_scope,

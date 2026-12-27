@@ -842,8 +842,12 @@ def main():
     native("Zsh extendedglob does not enable Ksh patterns in [[ ]]",
            'setopt extendedglob; [[ --verbose == --@(help|verbose) ]]; echo "status=$?"',
            "status=1\n", flags=zsh)
+    native("Zsh KSH_GLOB stays enabled when extendedglob is unset",
+           'setopt kshglob; unsetopt extendedglob; [[ --verbose == --@(help|verbose) ]]; '
+           'echo "status=$?"', "status=0\n", flags=zsh)
     native("Zsh kshglob expands filename patterns",
-           ': > kshglob-foo; : > kshglob-bar; setopt kshglob; print -l -- kshglob-@(foo|bar)',
+           ': > kshglob-foo; : > kshglob-bar; setopt kshglob; unsetopt extendedglob; '
+           'print -l -- kshglob-@(foo|bar)',
            "kshglob-bar\nkshglob-foo\n", flags=zsh)
     native("Zsh kshglob survives option and dialect changes",
            'setopt kshglob; setopt extendedglob; cjshopt dialect cjsh; shopt -q extglob; echo "$?"\n'
@@ -866,6 +870,9 @@ def main():
            "5:5:2\n", flags=zsh)
     native("Zsh split parameter flag", 'value="a::b:"; print -l -- ${(s.:.)value}',
            "a\nb\n", flags=zsh)
+    native("Zsh unique array attribute",
+           'typeset -U a; a=(x y x); print -l -- $a; a+=(z x); print -l -- $a; typeset -p a',
+           "x\ny\nx\ny\nz\ntypeset -aU a=( x y z )\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

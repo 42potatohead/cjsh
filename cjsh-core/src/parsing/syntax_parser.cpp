@@ -3422,7 +3422,8 @@ Parser::Token Parser::parse_condition_term(Command& command) {
             unexpected(second, "a binary operator");
         }
         const bool regular_expression = second.text == "=~";
-        expect_test_pattern_ = second.text.find('=') != std::string_view::npos;
+        expect_test_pattern_ = second.text.find('=') != std::string_view::npos &&
+                               !(regular_expression && rules_.dialect == config::ShellDialect::Zsh);
         add_condition_word(command, std::move(second));
         second = regular_expression ? next_regular_expression() : next();
         expect_test_pattern_ = false;
@@ -3438,19 +3439,13 @@ Parser::Token Parser::parse_condition_term(Command& command) {
 // blank or an operator inside the parentheses. The text between its parts is literal.
 Parser::Token Parser::next_regular_expression() {
     Token result = next();
-    const auto starts_part = [](const Token& token) {
-        if (token.kind == TokenKind::Word) {
-            return true;
-        }
-        if (token.kind != TokenKind::Operator) {
-            return false;
-        }
-        if (token.text == "(" || token.text == "|" || token.text == "||") {
-            return true;
-        }
-        return config::is_ksh_mode() &&
-               (token.text == ";" || token.text == "&" || token.text == "<" || token.text == ">" ||
-                token.text == "<>");
+    const bool zsh_regex = rules_.dialect == config::ShellDialect::Zsh;
+    const auto starts_part = [this, zsh_regex](const Token& token) {
+        return token.kind == TokenKind::Word ||
+               (token.kind == TokenKind::Operator &&
+                (token.text == "(" || (!zsh_regex && is_one_of(token.text, {"|", "||"})) ||
+                 (rules_.dialect == config::ShellDialect::Ksh93 &&
+                  is_one_of(token.text, {";", "&", "<", ">", "<>"}))));
     };
     if (!starts_part(result) || is_condition_end(result)) {
         return result;
@@ -3488,6 +3483,10 @@ Parser::Token Parser::next_regular_expression() {
         in_regex_group_ = false;
         if (part.kind == TokenKind::End) {
             unexpected(part, "')'");
+        }
+        if (zsh_regex && depth != 0 && part.kind == TokenKind::Operator &&
+            !is_one_of(part.text, {"(", ")", "|", "||"})) {
+            unexpected(part, "a regular expression");
         }
         if (part.kind == TokenKind::Operator && part.text == "(") {
             ++depth;

@@ -1779,6 +1779,20 @@ c_c
     native("Zsh rejects Bash indirect expansion", 'target=hello; value=target; echo "${!value}"',
            "", 1, zsh)
     native("Zsh rejects Bash array key expansion", 'a=(one two); echo "${!a[@]}"', "", 1, zsh)
+    native("Zsh rejects semicolon in unquoted regex group",
+           'echo before; [[ ";" =~ (;) ]]; echo after', "", 1, zsh)
+    native("Zsh rejects ampersand in unquoted regex group",
+           'echo before; [[ "&" =~ (&) ]]; echo after', "", 1, zsh)
+    native("Zsh rejects angle operators in unquoted regex group",
+           'echo before; [[ "<>" =~ (<>) ]]; echo after', "", 1, zsh)
+    native("Zsh rejects ungrouped regex alternation",
+           'echo before; [[ b =~ a|b ]]; echo after', "", 1, zsh)
+    native("Zsh regex groups match the actual pattern",
+           '[[ c =~ (a|b) ]] && echo bad; [[ b =~ (a|b) ]] && echo yes', "yes\n", flags=zsh)
+    native("Zsh quoted regex operators stay literal", '[[ ";" =~ ";" ]] && echo yes',
+           "yes\n", flags=zsh)
+    native("Zsh escaped regex operators stay literal", '[[ ";" =~ \\; ]] && echo yes',
+           "yes\n", flags=zsh)
     native("Zsh rejects odd associative array literals",
            'typeset -A a; a=(key value dangling); echo after', "", 1, zsh)
     native("Zsh indirect parameter flag", 'target=hello; name=target; echo "${(P)name}"; '

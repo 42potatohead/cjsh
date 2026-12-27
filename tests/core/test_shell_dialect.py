@@ -219,6 +219,17 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ("printf '<%#x><%#04X><%#8x><%#-8x><%#.4x><%#.0x><%#08.3x>' 0 42 0 12 42 0 1",
+         '<0x0><0X002A><     0x0><0xc     ><0x002a><><0x00000001>'),
+        ("printf '%z' 42; echo :$?; printf '%-z' 42; echo :$?; printf '%zx' 12", '%:0\n%:0\nc'),
+        ('printf \'%d\' "\'ab" 2>/dev/null; echo :$?; printf \'%d\' "\'a\'"; echo :$?', '97:1\n97:0\n'),
+        ("printf '%d|%u' ' -42x' '-123z' 2>/dev/null; echo :$?", '42|123:1\n'),
+        ("printf '%d|%u|%x' 9007199254740993 9223372036854775807 9223372036854775807; echo :$?",
+         '9007199254740992|9223372036854775807|7fffffffffffffff:0\n'),
+        ("printf '%u' 18446744073709551616; echo :$?; printf '%d' 18446744073709551616 2>/dev/null; echo :$?",
+         '9223372036854775807:0\n9223372036854775807:1\n'),
+        ("printf '%u|%d' -18446744073709551615 -18446744073709551616 2>/dev/null; echo :$?",
+         '9223372036854775808|-9223372036854775808:1\n'),
         ("typeset -A a; a[0]=$'(\\n)'; typeset -p a; a[0]=hi; typeset -p a",
          "typeset -A a=([0]=$'(\\n)')\ntypeset -A a=([0]=hi)\n"),
         ("a=(); a+=([foo]=one); typeset -p a; a[0]=$'(\\n)'; typeset -p a",
@@ -434,6 +445,13 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('echo $((0b101 + 0B11)); printf "%d,%u" 0b110 0B111', '8\n6,7'),
+        ("printf '%d|%u|%x' 18446744073709551615 18446744073709551615 0xffffffffffffffff 2>/dev/null; echo :$?",
+         '1844674407370955161|18446744073709551615|ffffffffffffffff:0\n'),
+        ("printf '%d|%u|%u' -18446744073709551615 -18446744073709551615 18446744073709551616 2>/dev/null; echo :$?",
+         '-1844674407370955161|16602069666338596455|1844674407370955161:0\n'),
+        ('{ echo $((9223372036854775808)) $((0xffffffffffffffff)); } 2>/dev/null',
+         '922337203685477580 1152921504606846975\n'),
         ('typeset -aU paths; paths=(one two one); typeset -p paths; paths+=(two three); typeset -p paths',
          'typeset -aU paths=( one two )\ntypeset -aU paths=( one two three )\n'),
         ('f() { typeset -aU names; names=(a a b); typeset -p names; }; f', 'typeset -aU names=( a b )\n'),
@@ -770,6 +788,10 @@ def main():
            "", 1, flags=("--dialect=ksh93",))
     native("ksh93 rejects a dollar quote in arithmetic", "echo $(( $'1'+2 )); echo bad",
            "", 1, flags=("--dialect=ksh93",))
+    for source, code in (("command", 0), ("file", 1), ("stdin", 1), ("eval", 1), ("dot", 126)):
+        result = run(cjsh, ["--no-config", "--dialect=zsh"],
+                     "printf -v 'a[' %s foo; echo bad", source=source)
+        check("Zsh invalid printf target in " + source, result[:2], (code, ""))
     for operand in ("-n -1", "-t -0.5", "bad-name", "-A bad-name"):
         native("Zsh read rejects " + operand, "read " + operand + " </dev/null\necho bad",
                "", 1, flags=("--dialect=zsh",))

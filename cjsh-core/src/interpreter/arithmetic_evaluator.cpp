@@ -34,6 +34,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cwchar>
+#include <limits>
 #include <locale>
 #include <sstream>
 #include <string>
@@ -41,6 +42,7 @@
 #include <system_error>
 #include <utility>
 
+#include "error_out.h"
 #include "parser_utils.h"
 
 namespace {
@@ -1042,6 +1044,44 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(Op prefix) {
     return {value, name};
 }
 
+std::optional<unsigned long long> ArithmeticEvaluator::zsh_literal(std::string_view digits,
+                                                                   int base, bool unsigned_value) {
+    if (digits.empty()) {
+        return std::nullopt;
+    }
+    unsigned long long value = 0;
+    const auto radix = static_cast<unsigned long long>(base);
+    size_t used = 0;
+    bool overflow = false;
+    for (const char ch : digits) {
+        const int digit = digit_value(ch, base);
+        if (digit < 0) {
+            return std::nullopt;
+        }
+        const auto n = static_cast<unsigned long long>(digit);
+        if (overflow || value > (std::numeric_limits<unsigned long long>::max() - n) / radix) {
+            overflow = true;
+            continue;
+        }
+        value = value * radix + n;
+        ++used;
+    }
+    if (!unsigned_value && !overflow &&
+        value > static_cast<unsigned long long>(std::numeric_limits<long long>::max())) {
+        value /= radix;
+        --used;
+    }
+    if (used < digits.size()) {
+        print_error(
+            {ErrorType::INVALID_ARGUMENT,
+             ErrorSeverity::WARNING,
+             "",
+             "number truncated after " + std::to_string(used) + " digits: " + std::string(digits),
+             {}});
+    }
+    return value;
+}
+
 long long ArithmeticEvaluator::number_literal() {
     const size_t start = pos_;
     const char* const data = text_.data();
@@ -1064,7 +1104,8 @@ long long ArithmeticEvaluator::number_literal() {
         }
         break;
     }
-    if (plain_decimal) {
+    const bool zsh = floating_ && floating_->zsh;
+    if (plain_decimal && (!zsh || pos_ - start < 19)) {
         return static_cast<long long>(decimal_value);
     }
     const std::string_view literal = text_.substr(start, pos_ - start);
@@ -1091,13 +1132,24 @@ long long ArithmeticEvaluator::number_literal() {
                (literal[1] == 'x' || literal[1] == 'X')) {
         base = 16;
         digits = literal.substr(2);
-    } else if (literal.size() > 1 && literal[0] == '0') {
+    } else if (zsh && literal.size() > 1 && literal[0] == '0' &&
+               (literal[1] == 'b' || literal[1] == 'B')) {
+        base = 2;
+        digits = literal.substr(2);
+    } else if (!floating_ && literal.size() > 1 && literal[0] == '0') {
         base = 8;
         digits = literal.substr(1);
     }
     if (literal.back() == '#') {
         pos_ = start;
         fail("invalid integer constant");
+    }
+    if (zsh) {
+        if (const auto number = zsh_literal(digits, base, false)) {
+            return static_cast<long long>(*number);
+        }
+        pos_ = start;
+        fail("value too great for base");
     }
     unsigned long long value = 0;
     for (const char d : digits) {

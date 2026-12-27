@@ -79,6 +79,8 @@ class ArithmeticEvaluator {
         std::optional<double> result;
     };
     static long long integer(double value);
+    static std::optional<unsigned long long> zsh_literal(std::string_view digits, int base,
+                                                         bool unsigned_value);
     long long evaluate(std::string_view expr, FloatingPoint* floating = nullptr, bool dash = false);
 
    private:

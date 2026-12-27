@@ -7777,6 +7777,9 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     fields.quoted(text);
                 } else {
                     fields.literal(text);
+                    if (config::is_zsh_mode() && syntax::has_zsh_ksh_glob_operator(text)) {
+                        fields.mark_glob();
+                    }
                 }
                 break;
             case syntax::WordPartKind::ExtendedGlob:

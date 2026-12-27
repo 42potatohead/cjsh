@@ -397,6 +397,9 @@ def main():
     native("Zsh indirect parameter flag", 'target=hello; name=target; echo "${(P)name}"; '
            'a=(one "two words"); name=a; echo "${(P)name}"; name="a[2]"; echo "${(P)name}"',
            "hello\none two words\ntwo words\n", flags=zsh)
+    native("Zsh rejects unmatched Ksh @ glob", "echo @(cjsh_no_match)", "", 1, zsh)
+    native("Zsh rejects unmatched Ksh + glob", "echo +(cjsh_no_match)", "", 1, zsh)
+    native("Zsh keeps quoted Ksh glob text", 'echo "@(cjsh_no_match)"', "@(cjsh_no_match)\n", flags=zsh)
     for expr in ("x++", "++x", "x--", "--x"):
         native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
     for dialect in ("ksh93", "zsh"):

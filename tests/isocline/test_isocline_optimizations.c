@@ -30,6 +30,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -87,6 +89,7 @@ static struct {
     bool write_at_rename;
     bool write_at_append;
     bool short_append;
+    bool fail_short_cleanup;
     const char* replace_at_open;  // Rename this file to `written_file` before an open to change it.
 } allocation;
 
@@ -127,6 +130,19 @@ ssize_t write(int fd, const void* data, size_t size) {
     }
     const struct iovec part = {.iov_base = (void*)data, .iov_len = size};
     return writev(fd, &part, 1);
+}
+
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name)
+ssize_t pwrite(int fd, const void* data, size_t size, off_t offset) {
+    if (allocation.fail_short_cleanup) {
+        allocation.fail_short_cleanup = false;
+        errno = EIO;
+        return -1;
+    }
+    void* symbol = dlsym((void*)-1, "pwrite");
+    ssize_t (*next)(int, const void*, size_t, off_t) = NULL;
+    memcpy(&next, &symbol, sizeof(next));
+    return next(fd, data, size, offset);
 }
 
 // Replace the library function to replace the file immediately before it is opened to change it.
@@ -1948,6 +1964,31 @@ static bool test_history_short_append_keeps_other_writes(void) {
     return true;
 }
 
+static bool test_history_failed_short_cleanup_stops_the_write(void) {
+    const char* filename = "./isocline_optimization_failed_cleanup.log";
+    const char* lockname = "./isocline_optimization_failed_cleanup.log.lock";
+    char* original = write_shared_history(filename, lockname, 2);
+    history_t* history = history_new(&allocator);
+    CHECK(history != NULL);
+    history_set_file_limit(history, -1);
+    history_load_from(history, filename, 16);
+    allocation.written_file = filename;
+    allocation.written_text = "#1700000002\necho late\n";
+    allocation.short_append = true;
+    allocation.fail_short_cleanup = true;
+    CHECK(!history_push(history, "new command"));
+    CHECK(!allocation.short_append && !allocation.fail_short_cleanup);
+    char* text = read_text(filename);
+    CHECK(strncmp(text, original, strlen(original)) == 0);
+    CHECK(strstr(text, "#1700000002\necho late\n") != NULL);
+    CHECK(strstr(text, "\nnew command\n") == NULL);
+    free(text);
+    history_free(history);
+    free(original);
+    CHECK(remove(filename) == 0 && remove(lockname) == 0);
+    return true;
+}
+
 // A program that writes all the time must not stop the history of the session.
 static bool test_history_busy_file(void) {
     const char* filename = "./isocline_optimization_busy.log";
@@ -2084,6 +2125,8 @@ int main(void) {
         {"history_write_from_another_program", test_history_write_from_another_program},
         {"history_write_during_append", test_history_write_during_append},
         {"history_short_append_keeps_other_writes", test_history_short_append_keeps_other_writes},
+        {"history_failed_short_cleanup_stops_the_write",
+         test_history_failed_short_cleanup_stops_the_write},
         {"history_busy_file", test_history_busy_file},
         {"history_replaced_during_removal", test_history_replaced_during_removal},
         {"history_shared_file_is_not_replaced", test_history_shared_file_is_not_replaced},

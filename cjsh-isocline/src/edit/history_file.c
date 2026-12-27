@@ -1128,7 +1128,7 @@ static bool history_append_single_entry(history_t* h, history_store_t* store,
     // Write the small formatted record in one syscall under the file lock.
     if (!history_append_bytes(h, fd, record_buf, record_len)) {
         (void)close(fd);
-        return !h->file_changed;
+        return false;
     }
     if (fsync(fd) != 0) {
         (void)close(fd);

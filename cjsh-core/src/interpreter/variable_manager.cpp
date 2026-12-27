@@ -1597,7 +1597,7 @@ bool VariableManager::unset_local_variable(const std::string& name) {
         return false;
     }
 
-    if ((frame == local_variable_stack.size() - 1 && !config::is_dash_mode()) ||
+    if (config::is_dash_mode() || frame == local_variable_stack.size() - 1 ||
         (config::is_bash_mode() && shell && shell->get_shell_option(ShellOption::LocalvarUnset))) {
         local_variable_stack[frame][name] = std::nullopt;
     } else {

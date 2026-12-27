@@ -2284,7 +2284,7 @@ bool Parser::at_redirection() {
     }
     const std::string_view text = token.text;
     if (is_digits(text)) {
-        return true;
+        return rules_.dialect == config::ShellDialect::Ksh93 ? text.size() == 1 : true;
     }
     if (!rules_.named_descriptor || text.size() <= 2 || text.front() != '{' || text.back() != '}') {
         return false;
@@ -2854,6 +2854,9 @@ Redirection Parser::parse_redirection() {
     }
     const Token op = next();
     redirection.op = std::string(op.text);
+    if (rules_.dialect == config::ShellDialect::Ksh93 && redirection.op == "&>>") {
+        fail("unsupported redirection '&>>'", op.span.begin);
+    }
     Token target = next();
     if (target.kind != TokenKind::Word) {
         unexpected(target, "a word after '" + redirection.op + "'");

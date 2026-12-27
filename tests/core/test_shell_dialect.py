@@ -427,12 +427,45 @@ def main():
              'typeset -A m=(one foo); echo after', (1, "")),
             ("associative append rejects indexed values",
              'typeset -A m=([old]=v); m+=(one foo); echo after', (1, "")),
+            ("redirect descriptors accept one digit only",
+             "echo hi 9>&1; echo hi 99>&1; echo hi 100>&1",
+             (0, "hi\nhi 99\nhi 100\n")),
+            ("reject nonnumeric descriptor duplication",
+             "target=not-a-file-unit; echo one 1>&$target; echo status=$?",
+             (0, "status=1\n")),
+            ("closed self-duplication fails",
+             ": 3>&3; echo after", (1, "")),
+            ("closed descriptor move fails",
+             ": 3>&3-; echo after", (1, "")),
+            ("special builtin redirection failure stops the script",
+             ": >/dev/null 2> /; echo after", (1, "")),
+            ("append to both streams is unsupported",
+             "echo hi &>> /dev/null", (3, "")),
+            ("named descriptor closes after each command",
+             "echo {myvar}>/dev/stdout; starting_fd=$myvar; "
+             "echo x= {myvar}>/dev/stdout; echo $((myvar-starting_fd))",
+             (0, "\nx=\n0\n")),
         )
         for label, script, expected in reference_cases:
             result = run(reference, [], script)
             check("Ksh reference " + label, result[:2], expected)
     native("Ksh accepts maximum indexed array subscript", "a[4194303]=x; echo ${a[4194303]}",
            "x\n", flags=ksh)
+    native("Ksh redirect descriptors accept one digit only",
+           "echo hi 9>&1; echo hi 99>&1; echo hi 100>&1",
+           "hi\nhi 99\nhi 100\n", flags=ksh)
+    native("Ksh rejects nonnumeric descriptor duplication",
+           "target=not-a-file-unit; echo one 1>&$target; echo status=$?",
+           "status=1\n", flags=ksh)
+    native("Ksh rejects closed self-duplication", ": 3>&3; echo after", "", 1, ksh)
+    native("Ksh rejects moving a closed descriptor", ": 3>&3-; echo after", "", 1, ksh)
+    native("Ksh stops after special builtin redirection failure",
+           ": >/dev/null 2> /; echo after", "", 1, ksh)
+    native("Ksh rejects append to both streams", "echo hi &>> /dev/null", "", 3, ksh)
+    native("Ksh closes named descriptors after each command",
+           "echo {myvar}>/dev/stdout; starting_fd=$myvar; "
+           "echo x= {myvar}>/dev/stdout; echo $((myvar-starting_fd))",
+           "\nx=\n0\n", flags=ksh)
     native("Ksh regex keeps quoted ERE metacharacters active",
            '[[ + =~ "+" ]]; echo plus=$?; [[ z =~ "." ]]; echo dot=$?',
            "plus=1\ndot=0\n", flags=ksh)

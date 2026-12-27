@@ -1673,6 +1673,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     const auto prepare_stage = [&](Command& prepared, size_t i, size_t stage_line) -> int {
         const auto& stage = pipeline.commands[i];
         ActiveLineScope line_scope(stage_line + 1, source, stage.span.begin);
+        const bool ksh_special_builtin =
+            config::is_ksh_mode() && stage.kind == syntax::CommandKind::Simple &&
+            !stage.words.empty() && stage.words.front().parts.size() == 1 &&
+            stage.words.front().parts.front().kind == syntax::WordPartKind::Literal &&
+            is_posix_special_builtin(std::string(
+                source.substr(stage.words.front().span.begin,
+                              stage.words.front().span.end - stage.words.front().span.begin)));
         if (tracks_bash_command_ && stage_count > 1 && stage.kind == syntax::CommandKind::Simple &&
             !trap_manager_action_running()) {
             variable_manager.set_bash_command(syntax::print_command(stage, source));
@@ -1834,6 +1841,17 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     if (value == "-") {
                         type = CommandRedirectionType::Close;
                     } else if (digits && numeric_utils::parse_int_strict(number, target)) {
+                        const int target_flags = fcntl(target, F_GETFD);
+                        const bool target_unavailable =
+                            (target_flags == -1 && errno == EBADF) ||
+                            (target_flags >= 0 && (target_flags & FD_CLOEXEC) != 0);
+                        if (config::is_ksh_mode() && target_unavailable &&
+                            !prepared.redirects_fd(target)) {
+                            list_abort_ = list_abort_ || ksh_special_builtin;
+                            throw InterpreterError(std::to_string(target) +
+                                                       ": cannot open [Bad file descriptor]",
+                                                   InterpreterError::Kind::Redirect);
+                        }
                         if (move) {
                             if (target != fd) {
                                 prepared.add_redirection(type, "", fd, target);
@@ -1842,8 +1860,12 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                             continue;
                         }
                     } else if (!digits && redirect.op == ">&" && fd == STDOUT_FILENO &&
-                               redirect.fd_variable.empty() && !config::is_posix_mode()) {
+                               redirect.fd_variable.empty() && !config::is_posix_mode() &&
+                               !config::is_ksh_mode()) {
                         type = CommandRedirectionType::BothOutput;
+                    } else if (config::is_ksh_mode()) {
+                        throw InterpreterError("bad file unit number",
+                                               InterpreterError::Kind::Redirect);
                     } else if (config::is_posix_mode()) {
                         throw InterpreterError("invalid file descriptor: " + value);
                     } else {
@@ -1885,6 +1907,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 if (!invoked || readonly_name) {
                     // A redirection or an assignment failed. The stage starts no command and
                     // gives the status, so the pipeline applies its negation to it.
+                    if (status != 0 && ksh_special_builtin) {
+                        list_abort_ = true;
+                    }
                     prepared.redirection_order.clear();
                     prepared.tree_action = [status] { return status; };
                 } else if (status != 0) {
@@ -2210,7 +2235,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                          "",
                          parse_error_message(error, base + error.offset()),
                          {}});
-            return 2;
+            return config::is_ksh_mode() ? 3 : 2;
         } catch (const syntax::SyntaxError& error) {
             const size_t failed = base + error.offset();
             echo_error(failed);
@@ -2296,16 +2321,16 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             const bool missing_redirection_target =
                 error.expected().rfind("a word after '", 0) == 0;
             if (missing_redirection_target && eval_or_dot) {
-                return 2;
+                return config::is_ksh_mode() ? 3 : 2;
             }
             // A trap action with a syntax error does not end a shell outside POSIX mode.
             if (block_depth() == 0 && (config::is_posix_mode() || !trap_manager_action_running())) {
-                return stop_input(cjsh_env::script_error_exit(2));
+                return stop_input(cjsh_env::script_error_exit(config::is_ksh_mode() ? 3 : 2));
             }
             if (config::is_posix_mode()) {
                 return stop_input(cjsh_env::posix_error_exit(2));
             }
-            return 2;
+            return config::is_ksh_mode() ? 3 : 2;
         }
         if (!command) {
             echo_input(source.size());

@@ -1868,7 +1868,11 @@ int Exec::execute_builtin_with_redirections(Command cmd) {
     if (!action_invoked) {
         last_exit_code = exit_code;
         if (is_posix_special_builtin(command_name)) {
-            (void)cjsh_env::posix_error_exit(exit_code);
+            if (config::is_ksh_mode()) {
+                (void)cjsh_env::script_error_exit(exit_code);
+            } else {
+                (void)cjsh_env::posix_error_exit(exit_code);
+            }
         }
         return exit_code;
     }
@@ -1919,7 +1923,11 @@ int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& act
     if (!invoked) {
         last_exit_code = status;
         if (is_posix_special_builtin(command_name)) {
-            (void)cjsh_env::posix_error_exit(status);
+            if (config::is_ksh_mode()) {
+                (void)cjsh_env::script_error_exit(status);
+            } else {
+                (void)cjsh_env::posix_error_exit(status);
+            }
         }
         return status;
     }
@@ -3144,7 +3152,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     };
     // Bash leaves the descriptor of {name}>file open unless varredir_close is set.
     const bool close_named =
-        shell != nullptr && shell->get_shell_option(ShellOption::VarredirClose);
+        config::is_ksh_mode() ||
+        (shell != nullptr && shell->get_shell_option(ShellOption::VarredirClose));
     for (const auto& redirection : cmd.redirection_order) {
         const int fd = redirection.destination_fd();
         const bool keep = !close_named && std::find(cmd.named_fds.begin(), cmd.named_fds.end(),

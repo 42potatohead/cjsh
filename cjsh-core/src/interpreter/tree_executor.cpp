@@ -4587,7 +4587,8 @@ std::string ShellScriptInterpreter::expand_subscript(std::string_view text, bool
 // reference that Bash does not accept.
 std::optional<ShellScriptInterpreter::IndirectParameter> ShellScriptInterpreter::indirect_parameter(
     const syntax::WordPart& part, std::string_view source, std::string_view expr, size_t op) {
-    if (config::is_posix_mode() || op < 2 || op > expr.size() || expr.front() != '!') {
+    if (config::is_posix_mode() || config::is_ksh_mode() || op < 2 || op > expr.size() ||
+        expr.front() != '!') {
         return std::nullopt;
     }
     std::string reference(expr.substr(1, op - 1));

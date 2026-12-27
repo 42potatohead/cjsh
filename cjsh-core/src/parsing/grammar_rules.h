@@ -52,6 +52,7 @@ struct GrammarRules {
     // POSIX reads "a &> b" as "a &" and "> b". A syntax check reports the operator.
     bool ampersand_ends_command = false;
     bool process_substitution = false;                // <( list ) and >( list )
+    bool case_fallthrough = false;                    // ;& (POSIX.1-2024)
     bool case_continue_matching = false;              // ;;& (;& is in POSIX.1-2024)
     bool arithmetic_subshell_with_separator = false;  // $(( list; )) runs a subshell
     bool background_separator = false;  // an optional semicolon after a background operator

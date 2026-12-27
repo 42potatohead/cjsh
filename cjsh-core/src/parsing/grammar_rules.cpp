@@ -64,6 +64,7 @@ static GrammarRules enable_native_extensions(GrammarRules rules) {
 GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     GrammarRules rules{dialect};
     rules.arithmetic_subshell_with_separator = true;
+    rules.case_fallthrough = dialect != config::ShellDialect::Dash;
     if (config::uses_posix_grammar(dialect)) {
         return rules;
     }

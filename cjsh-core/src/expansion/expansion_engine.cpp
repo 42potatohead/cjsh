@@ -492,6 +492,100 @@ std::vector<std::string> expand_path_pattern(const ParsedGlobPattern& pattern,
     return matches;
 }
 
+struct BraceRange {
+    long long first = 0;
+    long long last = 0;
+    long long step = 1;
+    size_t width = 0;
+    bool characters = false;
+};
+
+// Interpret each range once, while selecting the outermost expandable group.
+std::optional<BraceRange> parse_brace_range(const std::string& text) {
+    const size_t dots = text.find("..");
+    if (dots == std::string::npos) {
+        return std::nullopt;
+    }
+    const size_t next = text.find("..", dots + 2);
+    const auto first = text.substr(0, dots);
+    const auto last = text.substr(dots + 2, next - (dots + 2));
+    const auto step = next == std::string::npos ? std::string{} : text.substr(next + 2);
+    const bool zsh = config::is_zsh_mode();
+    const bool ksh = config::is_ksh_mode();
+    const auto number = [ksh, zsh](const std::string& value, long long& result) {
+        if (value.empty() || std::isspace(static_cast<unsigned char>(value.front())) != 0 ||
+            (zsh && value.front() == '+')) {
+            return false;
+        }
+        size_t used = 0;
+        try {
+            result = std::stoll(value, &used, ksh ? 0 : 10);
+        } catch (const std::exception&) {
+            return false;
+        }
+        return used == value.size();
+    };
+    BraceRange range;
+    if (next != std::string::npos && !number(step, range.step)) {
+        return std::nullopt;
+    }
+    if (number(first, range.first) && ((ksh && last.empty()) || number(last, range.last))) {
+        const auto padded = [](const std::string& value) {
+            const size_t sign = value.front() == '-' ? 1U : 0U;
+            return value.size() > sign + 1 && value[sign] == '0';
+        };
+        if (zsh) {
+            for (const auto* field : {&first, &last, &step}) {
+                if (!field->empty() && (*field)[field->front() == '-' ? 1U : 0U] == '0') {
+                    range.width = field->size();
+                    break;
+                }
+            }
+        } else if (!ksh && (padded(first) || padded(last))) {
+            range.width = std::max(first.size(), last.size());
+        }
+    } else if (first.size() == 1 && last.size() == 1) {
+        const auto a = static_cast<unsigned char>(first.front());
+        const auto b = static_cast<unsigned char>(last.front());
+        if (zsh ? next != std::string::npos
+                : !((std::islower(a) && std::islower(b)) || (std::isupper(a) && std::isupper(b)))) {
+            return std::nullopt;
+        }
+        range.first = a;
+        range.last = b;
+        range.characters = true;
+    } else {
+        return std::nullopt;
+    }
+
+    // Check the signed distance before taking a magnitude or reversing the range.
+    long long distance = 0;
+    if (range.step == std::numeric_limits<long long>::min() ||
+        __builtin_sub_overflow(range.last, range.first, &distance) ||
+        distance < std::numeric_limits<long long>::min() + 3 ||
+        distance > std::numeric_limits<long long>::max() - 2) {
+        return std::nullopt;
+    }
+    if (range.step == 0) {
+        if (ksh) {
+            return std::nullopt;
+        }
+        if (zsh) {
+            return range;  // Zsh removes just the braces around a zero-step range.
+        }
+        range.step = 1;
+    }
+    if (ksh && !step.empty() && ((distance < 0) != (range.step < 0))) {
+        range.last = range.first;
+    } else if (zsh && range.step < 0) {
+        // Reverse the generated values. The final value can precede the endpoint.
+        std::swap(range.first, range.last);
+        range.first -= distance % range.step;
+    }
+    range.step = std::llabs(range.step);
+    return range;
+}
+
 }  // namespace
 
 ExpansionEngine::ExpansionEngine(Shell* shell) : shell(shell) {
@@ -507,78 +601,35 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         return result;
     }
 
-    // The tokenizer writes \x1F before an escaped brace. Such a brace is literal.
-    const auto brace_at = [&pattern](size_t i, char brace) {
-        return pattern[i] == brace && (i == 0 || pattern[i - 1] != '\x1F');
-    };
-    const auto is_numeric = [](std::string_view str) {
-        if (str.empty()) {
-            return false;
-        }
-        size_t start = 0;
-        if (str[0] == '-' || str[0] == '+') {
-            start = 1;
-        }
-        if (start >= str.length()) {
-            return false;
-        }
-        for (size_t i = start; i < str.size(); ++i) {
-            if (std::isdigit(static_cast<unsigned char>(str[i])) == 0) {
-                return false;
-            }
-        }
-        return true;
-    };
-    const auto is_valid_range_expr = [&is_numeric](std::string_view content, size_t range_pos) {
-        const std::string_view start_str = content.substr(0, range_pos);
-        const std::string_view range_tail = content.substr(range_pos + 2);
-        const size_t stride_pos = range_tail.find("..");
-        const std::string_view end_str =
-            stride_pos == std::string_view::npos ? range_tail : range_tail.substr(0, stride_pos);
-        const std::string_view stride_str = stride_pos == std::string_view::npos
-                                                ? std::string_view{}
-                                                : range_tail.substr(stride_pos + 2);
-        if (stride_pos != std::string_view::npos &&
-            (stride_str.empty() || !is_numeric(stride_str) ||
-             range_tail.find("..", stride_pos + 2) != std::string_view::npos)) {
-            return false;
-        }
-        if (is_numeric(start_str) && is_numeric(end_str)) {
-            return true;
-        }
-        if (start_str.size() == 1 && end_str.size() == 1 &&
-            std::isalpha(static_cast<unsigned char>(start_str[0])) != 0 &&
-            std::isalpha(static_cast<unsigned char>(end_str[0])) != 0) {
-            const bool both_lower = std::islower(static_cast<unsigned char>(start_str[0])) != 0 &&
-                                    std::islower(static_cast<unsigned char>(end_str[0])) != 0;
-            const bool both_upper = std::isupper(static_cast<unsigned char>(start_str[0])) != 0 &&
-                                    std::isupper(static_cast<unsigned char>(end_str[0])) != 0;
-            return both_lower || both_upper;
-        }
-        return false;
-    };
+    const bool ksh = config::is_ksh_mode();
     struct BraceGroup {
         size_t open;
-        size_t dots = std::string::npos;
         bool comma = false;
+        bool dot = false;
     };
     std::vector<BraceGroup> groups;
     std::optional<BraceGroup> selected;
+    std::optional<BraceRange> range;
     size_t close_pos = 0;
     for (size_t pos = 0; pos < pattern.size(); ++pos) {
-        if (brace_at(pos, '{')) {
+        if (pattern[pos] == '\x1F') {
+            ++pos;
+        } else if (pattern[pos] == '{') {
             groups.push_back({pos});
         } else if (!groups.empty()) {
             auto& group = groups.back();
-            if (brace_at(pos, '}')) {
-                const bool expandable =
-                    group.comma || (group.dots != std::string::npos &&
-                                    is_valid_range_expr(std::string_view(pattern).substr(
-                                                            group.open + 1, pos - group.open - 1),
-                                                        group.dots - group.open - 1));
-                if (expandable && (!selected || group.open < selected->open)) {
-                    selected = group;
-                    close_pos = pos;
+            if (pattern[pos] == '}') {
+                if ((!ksh || groups.size() == 1) && (!selected || group.open < selected->open)) {
+                    std::optional<BraceRange> candidate;
+                    if (!group.comma && group.dot) {
+                        candidate = parse_brace_range(remove_escape_markers(
+                            pattern.substr(group.open + 1, pos - group.open - 1)));
+                    }
+                    if (group.comma || candidate) {
+                        selected = group;
+                        range = candidate;
+                        close_pos = pos;
+                    }
                 }
                 groups.pop_back();
                 if (groups.empty() && selected) {
@@ -586,9 +637,8 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
                 }
             } else if (pattern[pos] == ',') {
                 group.comma = true;
-            } else if (pattern[pos] == '.' && group.dots == std::string::npos &&
-                       pos + 1 < pattern.size() && pattern[pos + 1] == '.') {
-                group.dots = pos;
+            } else if (pattern[pos] == '.') {
+                group.dot = true;
             }
         }
     }
@@ -604,112 +654,25 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
     std::vector<std::string> expanded_suffixes =
         suffix.empty() ? std::vector<std::string>{std::string{}} : expand_braces(suffix);
 
-    const size_t range_pos = selected->comma ? std::string::npos : selected->dots - open_pos - 1;
-    if (range_pos != std::string::npos) {
-        std::string start_str = content.substr(0, range_pos);
-        std::string range_tail = content.substr(range_pos + 2);
-        size_t stride_pos = range_tail.find("..");
-        std::string end_str = range_tail.substr(0, stride_pos);
-        std::string stride_str =
-            stride_pos == std::string::npos ? std::string{} : range_tail.substr(stride_pos + 2);
-
-        if (stride_pos != std::string::npos &&
-            (stride_str.empty() || !is_numeric(stride_str) ||
-             range_tail.find("..", stride_pos + 2) != std::string::npos)) {
-            result.push_back(pattern);
+    if (range) {
+        const auto& [first, last, step, width, characters] = *range;
+        if (step == 0) {
+            for (const auto& tail : expanded_suffixes) {
+                result.push_back(prefix + content + tail);
+            }
             return result;
         }
-
-        bool is_numeric_range = is_numeric(start_str) && is_numeric(end_str);
-
-        if (is_numeric_range) {
-            long long start_value = 0;
-            long long end_value = 0;
-            long long stride = 1;
-            try {
-                start_value = std::stoll(start_str);
-                end_value = std::stoll(end_str);
-                if (!stride_str.empty()) {
-                    stride = std::stoll(stride_str);
-                }
-            } catch (const std::exception&) {
-                result.push_back(pattern);
-                return result;
-            }
-            // bash leaves the word unchanged when the step or the distance overflows.
-            long long distance = 0;
-            if (stride == std::numeric_limits<long long>::min() ||
-                __builtin_sub_overflow(end_value, start_value, &distance) ||
-                distance < std::numeric_limits<long long>::min() + 3 ||
-                distance > std::numeric_limits<long long>::max() - 2) {
-                result.push_back(pattern);
-                return result;
-            }
-            if (stride == 0) {
-                stride = 1;
-            }
-            stride = std::llabs(stride);
-            size_t range_size = static_cast<size_t>(std::llabs(distance) / stride) + 1U;
-            if (range_size > MAX_EXPANSION_SIZE) {
-                result.push_back(pattern);
-                return result;
-            }
-            // as in bash, a leading zero pads every value to the longer endpoint, sign included.
-            auto zero_padded = [](const std::string& value) {
-                const size_t sign = value.front() == '-' ? 1U : 0U;
-                return value.size() > sign + 1 && value[sign] == '0';
-            };
-            const size_t numeric_width = zero_padded(start_str) || zero_padded(end_str)
-                                             ? std::max(start_str.size(), end_str.size())
-                                             : 0;
-            if (!expanded_suffixes.empty() &&
-                range_size <= std::numeric_limits<size_t>::max() / expanded_suffixes.size()) {
-                result.reserve(range_size * expanded_suffixes.size());
-            }
-            expand_range(start_value, end_value, prefix, expanded_suffixes, result, stride,
-                         numeric_width);
-            return result;
+        const auto size = static_cast<size_t>(std::llabs(last - first) / step) + 1U;
+        if (size > MAX_EXPANSION_SIZE / expanded_suffixes.size()) {
+            return {pattern};
         }
-
-        if (start_str.length() == 1 && end_str.length() == 1 && (std::isalpha(start_str[0]) != 0) &&
-            (std::isalpha(end_str[0]) != 0)) {
-            char start_char = start_str[0];
-            char end_char = end_str[0];
-
-            bool both_lower = std::islower(start_char) && std::islower(end_char);
-            bool both_upper = std::isupper(start_char) && std::isupper(end_char);
-
-            if (both_lower || both_upper) {
-                long long stride = 1;
-                if (!stride_str.empty()) {
-                    try {
-                        stride = std::stoll(stride_str);
-                    } catch (const std::exception&) {
-                        result.push_back(pattern);
-                        return result;
-                    }
-                }
-                if (stride == std::numeric_limits<long long>::min()) {
-                    result.push_back(pattern);
-                    return result;
-                }
-                if (stride == 0) {
-                    stride = 1;
-                }
-                stride = std::llabs(stride);
-                int char_diff = end_char - start_char;
-                size_t char_range_size = static_cast<size_t>(std::abs(char_diff) / stride) + 1U;
-                if (!expanded_suffixes.empty() &&
-                    char_range_size <=
-                        std::numeric_limits<size_t>::max() / expanded_suffixes.size()) {
-                    result.reserve(char_range_size * expanded_suffixes.size());
-                }
-                expand_range(start_char, end_char, prefix, expanded_suffixes, result, stride);
-                return result;
-            }
+        result.reserve(size * expanded_suffixes.size());
+        if (characters) {
+            expand_range(static_cast<char>(first), static_cast<char>(last), prefix,
+                         expanded_suffixes, result, step);
+        } else {
+            expand_range(first, last, prefix, expanded_suffixes, result, step, width);
         }
-
-        result.push_back(pattern);
         return result;
     }
 
@@ -721,9 +684,11 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         if (i == content.size() || (content[i] == ',' && depth == 0)) {
             (void)options.emplace_back(content.substr(start, i - start));
             start = i + 1;
-        } else if (brace_at(open_pos + 1 + i, '{')) {
+        } else if (content[i] == '\x1F') {
+            ++i;
+        } else if (content[i] == '{') {
             depth++;
-        } else if (brace_at(open_pos + 1 + i, '}')) {
+        } else if (content[i] == '}') {
             depth--;
         }
     }

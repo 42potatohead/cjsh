@@ -80,6 +80,7 @@
 #include "pipeline_status_utils.h"
 #include "pipeline_timer.h"
 #include "prompt.h"
+#include "quote_info.h"
 #include "read_command.h"
 #include "readonly_command.h"
 #include "script_dispatch.h"
@@ -1947,7 +1948,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         if (lookup.value == nullptr) {
             return allow_unset && !nounset;
         }
-        if (!quoted && lookup.value->find_first_of("*?[\\(") != std::string::npos) {
+        if (!quoted && lookup.value->find_first_of("*?[\\({") != std::string::npos) {
             return false;
         }
         return true;
@@ -5340,7 +5341,7 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
                 if (!ifs->empty() && value.find_first_of(*ifs) != std::string::npos) {
                     return false;
                 }
-                if (value.find_first_of("*?[\\(") != std::string::npos) {
+                if (value.find_first_of("*?[\\({") != std::string::npos) {
                     return false;
                 }
                 text += value;
@@ -5563,7 +5564,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
                         if (!ifs->empty() && value.find_first_of(*ifs) != std::string::npos) {
                             return false;
                         }
-                        if (value.find_first_of("*?[\\(") != std::string::npos) {
+                        if (value.find_first_of("*?[\\({") != std::string::npos) {
                             return false;
                         }
                     }
@@ -6719,11 +6720,13 @@ constexpr char kQuoteMarker = '\x1F';  // the pattern quotes the next character
 // before each quoted character, for pathname expansion.
 class FieldBuilder {
    public:
+    enum class Braces : std::uint8_t { None, Expand, Escaped };
     struct Field {
         std::string text;
         std::string pattern;
         std::vector<ProcessSubstitution> substitutions;
         bool glob = false;  // an unquoted character can match file names
+        Braces braces = Braces::None;
     };
 
     explicit FieldBuilder(std::string_view ifs) {
@@ -6742,14 +6745,23 @@ class FieldBuilder {
         }
     }
 
-    void quoted(std::string_view text) {
+    // Append a literal to a pattern without enabling any of its metacharacters.
+    static void quote(std::string& pattern, std::string_view text) {
+        for (const char ch : text) {
+            pattern += kQuoteMarker;
+            pattern += ch;
+        }
+    }
+
+    void quoted(std::string_view text, bool escaped_open = false) {
+        // In ksh93 an escaped first opening brace protects the rest of this field.
+        if (escaped_open && field_.braces == Braces::None) {
+            field_.braces = Braces::Escaped;
+        }
         started_ = true;
         pending_ = false;
         field_.text.append(text);
-        for (const char ch : text) {
-            field_.pattern += kQuoteMarker;
-            field_.pattern += ch;
-        }
+        quote(field_.pattern, text);
     }
 
     // Append unquoted text that belongs to one field.
@@ -6760,6 +6772,9 @@ class FieldBuilder {
         started_ = true;
         pending_ = false;
         field_.text.append(text);
+        if (field_.braces == Braces::None && text.find('{') != std::string_view::npos) {
+            field_.braces = Braces::Expand;
+        }
         field_.glob = field_.glob || std::any_of(text.begin(), text.end(), [](char ch) {
                           return ch == '*' || ch == '?' || ch == '[';
                       });
@@ -6790,7 +6805,8 @@ class FieldBuilder {
                 }
             }
         };
-        if (!split_fields) {
+        if (!split_fields || (config::is_ksh_mode() && field_.braces == Braces::Expand &&
+                              shell->get_shell_option(ShellOption::BraceExpand))) {
             append(text);
             return;
         }
@@ -7657,6 +7673,9 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
             if (value_view.empty()) {
                 return true;
             }
+            if (config::is_ksh_mode() && value_view.find('{') != std::string_view::npos) {
+                return false;
+            }
             std::string ifs_storage;
             const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
             const std::uint8_t glob_mask =
@@ -7737,8 +7756,11 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                                                  std::vector<std::string>& out,
                                                  std::vector<ProcessSubstitution>* substitutions,
                                                  Pathnames pathnames) {
-    const auto choices = mixed_brace_choices(word, source);
-    const auto range = mixed_brace_range(word, source);
+    // ksh93 and Zsh expand substitutions once before they generate brace alternatives.
+    const bool late_braces = (config::is_ksh_mode() || config::is_zsh_mode()) &&
+                             !word_has_process_substitution(word);
+    const auto choices = late_braces ? std::nullopt : mixed_brace_choices(word, source);
+    const auto range = late_braces ? std::nullopt : mixed_brace_range(word, source);
     if (range && (!choices || range->open < choices->open)) {
         for (const auto& value : range->values) {
             syntax::Word selected;
@@ -7844,7 +7866,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 break;
             case syntax::WordPartKind::Escape:
                 if (const auto value = escape_value(text); !value.empty()) {
-                    fields.quoted(value);
+                    fields.quoted(value, config::is_ksh_mode() && value == "{");
                 }
                 break;
             case syntax::WordPartKind::SingleQuoted:
@@ -8041,7 +8063,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
 
     const auto tilde = tilde_prefix(word, source);
     ExpansionEngine engine(shell.get());
-    const bool brace_word = literal_brace_word(word, source);
+    const bool brace_word = !late_braces && literal_brace_word(word, source);
     for (size_t i = 0; i < word.parts.size(); ++i) {
         const syntax::WordPart& part = word.parts[i];
         if (brace_word && i == 0) {
@@ -8083,18 +8105,35 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
 
     for (auto& field : fields.done()) {
         const size_t start = out.size();
-        if (field.glob && pathnames != Pathnames::Off &&
-            !shell->get_shell_option(ShellOption::Noglob)) {
-            auto matches = engine.expand_wildcards(field.pattern);
-            if (pathnames == Pathnames::OneMatch && matches.size() > 1) {
-                out.push_back(std::move(field.text));
-            } else {
-                for (auto& match : matches) {
-                    out.push_back(std::move(match));
+        const bool glob = field.glob && pathnames != Pathnames::Off &&
+                          !shell->get_shell_option(ShellOption::Noglob);
+        const auto emit = [&](const std::string& pattern, std::string text) {
+            if (glob) {
+                auto matches = engine.expand_wildcards(pattern);
+                if (pathnames != Pathnames::OneMatch || matches.size() <= 1) {
+                    for (auto& match : matches) {
+                        out.push_back(std::move(match));
+                    }
+                    return;
                 }
             }
+            out.push_back(std::move(text));
+        };
+        if (late_braces && field.braces == FieldBuilder::Braces::Expand &&
+            shell->get_shell_option(ShellOption::BraceExpand)) {
+            for (auto& pattern : engine.expand_braces(field.pattern)) {
+                if (config::is_zsh_mode() && !pattern.empty() && pattern.front() == '~') {
+                    const size_t slash = pattern.find('/');
+                    if (const auto home = tilde_home(pattern.substr(0, slash), slash != std::string::npos)) {
+                        std::string prefix;
+                        FieldBuilder::quote(prefix, *home);
+                        pattern.replace(0, slash, prefix);
+                    }
+                }
+                emit(pattern, remove_escape_markers(pattern));
+            }
         } else {
-            out.push_back(std::move(field.text));
+            emit(field.pattern, std::move(field.text));
         }
         if (substitutions) {
             for (size_t index = start; index < out.size(); ++index) {

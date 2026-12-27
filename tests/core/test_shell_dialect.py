@@ -1717,6 +1717,14 @@ c_c
            'ble/foo() { :; }; declare -F ble/foo; echo after', "", 1, zsh)
     native("Zsh rejects array append in typeset declarations",
            "s=old; typeset s+=(new value); echo after", "", 1, zsh)
+    native("Zsh rejects indexed append in declare declarations",
+           "declare d+=(d e); echo after", "", 1, zsh)
+    native("Zsh rejects array append in export declarations",
+           "export e+=(e x); echo after", "", 1, zsh)
+    native("Zsh rejects array append in readonly declarations",
+           "readonly r+=(r e); echo after", "", 1, zsh)
+    native("Zsh rejects array append in local declarations",
+           "f() { local l+=(l o); echo after-function; }; f; echo after", "", 1, zsh)
     native("Zsh rejects Bash indirect expansion", 'target=hello; value=target; echo "${!value}"',
            "", 1, zsh)
     native("Zsh rejects Bash array key expansion", 'a=(one two); echo "${!a[@]}"', "", 1, zsh)

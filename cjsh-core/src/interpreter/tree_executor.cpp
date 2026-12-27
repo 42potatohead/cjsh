@@ -8453,7 +8453,8 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 emit_assignment(word, prefix);
                 continue;
             }
-            if (!alias_operands && special_parameter_operand(word, source)) {
+            if (!config::is_dash_mode() && !alias_operands &&
+                special_parameter_operand(word, source)) {
                 prepared.args.emplace_back(
                     source.substr(word.span.begin, word.span.end - word.span.begin));
                 continue;

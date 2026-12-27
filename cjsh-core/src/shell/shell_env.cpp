@@ -305,8 +305,9 @@ bool g_exit_flag = false;
 std::uint64_t g_special_var_epoch = 1;
 }  // namespace detail
 
-void set_underscore_variable(std::string_view value) {
-    if (config::is_dash_mode() || (config::is_ksh_mode() && !config::interactive_mode)) {
+void set_underscore_variable(std::string_view value, bool ksh_input) {
+    if (config::is_dash_mode() ||
+        (config::is_ksh_mode() && !ksh_input && !config::interactive_mode)) {
         return;
     }
     static std::uint64_t cached_epoch = 0;

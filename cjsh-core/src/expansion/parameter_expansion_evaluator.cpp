@@ -54,6 +54,10 @@
 #include <vector>
 
 namespace {
+bool nounset_exempt(std::string_view name) {
+    return name == "@" || name == "*" || name == "-" || (name == "_" && config::is_ksh_mode());
+}
+
 constexpr auto kPatternMetaFlags = [] {
     std::array<std::uint8_t, 256> flags{};
     for (const char ch : {'*', '?', '[', '\\', '"', '\'', '(', ')', '|'}) {
@@ -267,7 +271,7 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
     if ((posix || length) && end == param_expr.size() && shell &&
         shell->get_shell_option(ShellOption::Nounset)) {
         const std::string name = param_expr.substr(length ? 1 : 0);
-        if (name != "@" && name != "*" && !is_variable_set(name)) {
+        if (!nounset_exempt(name) && !is_variable_set(name)) {
             throw InterpreterError(name + ": parameter not set", InterpreterError::Kind::Nounset);
         }
     }
@@ -540,8 +544,8 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         const bool array_join =
             var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
                                      var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
-        if (shell && shell->get_shell_option(ShellOption::Nounset) && var_name != "@" &&
-            var_name != "*" && var_name != "-" && !array_join && !var_is_set()) {
+        if (shell && shell->get_shell_option(ShellOption::Nounset) && !nounset_exempt(var_name) &&
+            !array_join && !var_is_set()) {
             throw InterpreterError("parameter expansion error: " + var_name + ": parameter not set",
                                    InterpreterError::Kind::Nounset);
         }
@@ -1084,8 +1088,8 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
     const bool array_join =
         var_name.size() >= 3 && (var_name.compare(var_name.size() - 3, 3, "[@]") == 0 ||
                                  var_name.compare(var_name.size() - 3, 3, "[*]") == 0);
-    if (shell && shell->get_shell_option(ShellOption::Nounset) && var_name != "@" &&
-        var_name != "*" && var_name != "-" && !array_join && !is_variable_set(var_name)) {
+    if (shell && shell->get_shell_option(ShellOption::Nounset) && !nounset_exempt(var_name) &&
+        !array_join && !is_variable_set(var_name)) {
         throw InterpreterError("parameter expansion error: " + var_name + ": parameter not set",
                                InterpreterError::Kind::Nounset);
     }

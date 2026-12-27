@@ -866,6 +866,27 @@ def main():
             code = 2 if dialect == "ksh93" else 126 if source == "dot" else 1
             check(f"{dialect} invalid named option in {source}",
                   run(cjsh, prefix, "set -o errtrace; echo bad", source)[:2], (code, ""))
+    for script, standalone, nested in (
+        ('echo "first:${_-unset}"\n: first\nprintf \'previous=%s\\n\' "$_"\n: second; : third\necho "list:$_"\n: left | : right\necho "pipe:$_"',
+         'first:unset\nprevious=first\nlist:first\npipe:list:first\n',
+         'first:unset\nprevious=\nlist:\npipe:\n'),
+        (' : seed\nf() { : inner; echo "in:$_"; }\nf argument\necho "function:$_"\n{ : grouped; }\necho "group:$_"\nif true; then : test; fi\necho "if:$_"',
+         'in:seed\nfunction:argument\ngroup:grouped\nif:group:grouped\n',
+         'in:\nfunction:\ngroup:\nif:\n'),
+        (' : seed\nx=value\necho "assignment:$_"\nexport testvar=word\necho "declaration:$_"\n! false\necho "negated:$_"\ntrue\necho "simple:$_"',
+         'assignment:seed\ndeclaration:testvar\nnegated:declaration:testvar\nsimple:true\n',
+         'assignment:\ndeclaration:\nnegated:\nsimple:\n'),
+        (' : seed\n[ -n "$_" ]\necho "test:$_"\nword=\'one two\'\n: $word >out\necho "last:$_"\n: ""\necho "empty:${_-unset}"',
+         'test:]\nlast:two\nempty:\n',
+         'test:\nlast:\nempty:unset\n'),
+    ):
+        for source in ("command", "file", "stdin", "eval", "dot"):
+            expected = nested if source in ("eval", "dot") else standalone
+            check(f"ksh93 $_ in {source} for {script!r}",
+                  run(cjsh, ["--no-config", "--dialect=ksh93"], script, source)[:2], (0, expected))
+    native("ksh93 permits an unset underscore under nounset",
+           'echo "$_:${_}:${#_}:${_:0}"; echo "${_-unset}"', "::0:\nunset\n",
+           flags=("--dialect=ksh93", "-u"))
     check("ksh93 command name removes stdin flag",
           run(cjsh, ["--no-config", "--dialect=ksh93"], 'echo "$-"', arguments=("name",))[:2],
           (0, "chB\n"))

@@ -2027,7 +2027,7 @@ bool VariableManager::in_function_scope() const {
 VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     const std::string& name) const {
     if (is_line_number(name) || is_dynamic_bash_scalar(name) || is_dynamic_array(name) ||
-        has_any_nameref()) {
+        (name == "_" && config::is_ksh_mode()) || has_any_nameref()) {
         return {};
     }
     for (size_t depth = local_variable_stack.size(); depth > first_visible_scope(); --depth) {

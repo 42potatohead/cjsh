@@ -162,7 +162,7 @@ inline void invalidate_special_var_cache() {
     ++detail::g_special_var_epoch;
 }
 
-void set_underscore_variable(std::string_view value);
+void set_underscore_variable(std::string_view value, bool ksh_input = false);
 
 // Record the main thread's stack position. Call it once, at the start of main.
 void record_stack_base(const void* base);

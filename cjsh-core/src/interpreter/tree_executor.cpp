@@ -827,6 +827,23 @@ bool is_simple_case_literal_match(std::string_view value, std::string_view patte
     return false;
 }
 
+const syntax::Pipeline* single_command_pipeline(const syntax::List& body) {
+    if (body.items.size() != 1) {
+        return nullptr;
+    }
+    const auto& item = body.items.front();
+    if (item.background || item.and_or.pipelines.size() != 1) {
+        return nullptr;
+    }
+    const auto& pipeline = item.and_or.pipelines.front();
+    if (pipeline.negated || pipeline.timed || pipeline.commands.size() != 1 ||
+        pipeline.auto_background != syntax::AutoBackground::None) {
+        return nullptr;
+    }
+    return &pipeline;
+}
+
+bool declaration_utility(std::string_view name);
 bool is_dynamic_parameter(std::string_view name);
 
 }  // namespace
@@ -851,6 +868,10 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
         return line;
     };
 
+    // ksh93 records $_ only for a single command at the outer input level.
+    const bool ksh_input = config::is_ksh_mode() && source_command && !trace_indirection_depth() &&
+                           !in_function_call() && !trap_manager_action_running() &&
+                           single_command_pipeline(list);
     const bool list_tail = std::exchange(subshell_tail_exec_allowed_, false);
     int last_code = 0;
     for (size_t item_idx = 0; item_idx < list.items.size(); ++item_idx) {
@@ -960,8 +981,8 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 const syntax::Command& command = pipeline.commands.front();
                 subshell_tail_exec_allowed_ = pipeline_tail;
                 compound_header_failed_ = false;
-                last_code =
-                    set_last_status(execute_compound(command, source, line_at(command.span.begin)));
+                last_code = set_last_status(
+                    execute_compound(command, source, line_at(command.span.begin), ksh_input));
                 const bool header_failed = std::exchange(compound_header_failed_, false);
                 subshell_tail_exec_allowed_ = false;
                 if (header_failed && last_code != 0 && !control_flow.pending() &&
@@ -1041,6 +1062,9 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                         (functions.empty() || !has_function(std::string(cmd_name))) &&
                         std::none_of(stage.words.begin(), stage.words.end(),
                                      word_has_process_substitution)) {
+                        const auto remember_argument = [ksh_input](std::string_view value) {
+                            cjsh_env::set_underscore_variable(value, ksh_input);
+                        };
                         last_code = with_tree_command(pipeline_line, [&] {
                             if (auto signal = shell_script_interpreter::detail::
                                     collect_pending_signal_exit_code()) {
@@ -1055,7 +1079,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                             if (stage.words.size() == 1 &&
                                 (cmd_name == ":" || cmd_name == "true" || cmd_name == "false")) {
                                 shell->mark_terminal_dirty();
-                                cjsh_env::set_underscore_variable(cmd_name);
+                                remember_argument(cmd_name);
                                 status = cmd_name == "false" ? 1 : 0;
                                 handled = true;
                             } else if (stage.words.size() == 1 &&
@@ -1066,7 +1090,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                                               ? ControlFlowKind::Break
                                                               : ControlFlowKind::Continue,
                                                           1);
-                                cjsh_env::set_underscore_variable(cmd_name);
+                                remember_argument(cmd_name);
                                 status = 0;
                                 handled = true;
                             } else if (cmd_name == "return" && stage.words.size() <= 2 &&
@@ -1080,7 +1104,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                                  function_scope_depth(), source_scope_depth())
                                                  .value_or(pipeline_status_utils::last_status());
                                     control_flow.request_return(status);
-                                    cjsh_env::set_underscore_variable("return");
+                                    remember_argument("return");
                                     handled = true;
                                 } else {
                                     const syntax::Word& code_word = stage.words[1];
@@ -1096,7 +1120,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                             shell->mark_terminal_dirty();
                                             status = static_cast<int>(parsed_code);
                                             control_flow.request_return(status);
-                                            cjsh_env::set_underscore_variable(code_text);
+                                            remember_argument(code_text);
                                             handled = true;
                                         }
                                     }
@@ -1382,7 +1406,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                                     shell->mark_terminal_dirty();
                                                     status = result ? 0 : 1;
                                                     if (is_bracket) {
-                                                        cjsh_env::set_underscore_variable("]");
+                                                        remember_argument("]");
                                                     } else {
                                                         const FastOperand& last =
                                                             is_binary ? rhs : lhs;
@@ -1392,15 +1416,12 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                                                 num_buf, num_buf + sizeof(num_buf),
                                                                 last.num);
                                                             if (ec == std::errc{}) {
-                                                                cjsh_env::set_underscore_variable(
-                                                                    std::string_view(
-                                                                        num_buf,
-                                                                        static_cast<size_t>(
-                                                                            ptr - num_buf)));
+                                                                remember_argument(std::string_view(
+                                                                    num_buf, static_cast<size_t>(
+                                                                                 ptr - num_buf)));
                                                             }
                                                         } else {
-                                                            cjsh_env::set_underscore_variable(
-                                                                last.text);
+                                                            remember_argument(last.text);
                                                         }
                                                     }
                                                 }
@@ -1422,7 +1443,7 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                                     const auto builtin_status =
                                         shell->get_builtins()->try_builtin_or_runtime_command(args);
                                     status = builtin_status.value_or(1);
-                                    cjsh_env::set_underscore_variable(args.back());
+                                    remember_argument(args.back());
                                 } catch (const std::runtime_error& error) {
                                     status = handle_runtime_exception(error);
                                 }
@@ -1484,7 +1505,8 @@ int ShellScriptInterpreter::execute_tree_list(const syntax::List& list, std::str
                 try {
                     tree_status_exempt = false;
                     subshell_tail_exec_allowed_ = pipeline_tail;
-                    status = execute_expanded_pipeline(pipeline, source, terminator, pipeline_line);
+                    status = execute_expanded_pipeline(pipeline, source, terminator, pipeline_line,
+                                                       ksh_input);
                     subshell_tail_exec_allowed_ = false;
                 } catch (const std::runtime_error& error) {
                     subshell_tail_exec_allowed_ = false;
@@ -1561,24 +1583,8 @@ ShellScriptInterpreter::SubstitutionRead ShellScriptInterpreter::substitution_re
 }
 
 namespace {
-const syntax::Pipeline* single_substitution_pipeline(const syntax::List& body) {
-    if (body.items.size() != 1) {
-        return nullptr;
-    }
-    const auto& item = body.items.front();
-    if (item.background || item.and_or.pipelines.size() != 1) {
-        return nullptr;
-    }
-    const auto& pipeline = item.and_or.pipelines.front();
-    if (pipeline.negated || pipeline.timed || pipeline.commands.size() != 1 ||
-        pipeline.auto_background != syntax::AutoBackground::None) {
-        return nullptr;
-    }
-    return &pipeline;
-}
-
 bool dash_trap_query(const syntax::List& body, std::string_view source) {
-    const auto* pipeline = single_substitution_pipeline(body);
+    const auto* pipeline = single_command_pipeline(body);
     if (!pipeline) {
         return false;
     }
@@ -1693,7 +1699,7 @@ static bool word_part_has_expansion(const syntax::WordPart& part);
 int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pipeline,
                                                       std::string_view source,
                                                       std::string_view terminator,
-                                                      size_t pipeline_line) {
+                                                      size_t pipeline_line, bool ksh_input) {
     const bool tail_exec = std::exchange(subshell_tail_exec_allowed_, false);
     if (pipeline.commands.empty()) {
         return 0;
@@ -2123,9 +2129,21 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     std::optional<std::string> last_argument;
     if (stage_count == 1 && terminator.empty() &&
         pipeline.commands.front().kind == syntax::CommandKind::Simple) {
-        last_argument = single_stage.args.size() > single_stage.assignment_word_count
-                            ? single_stage.args.back()
-                            : std::string();
+        const size_t first = single_stage.assignment_word_count;
+        if (single_stage.args.size() > first) {
+            last_argument = single_stage.args.back();
+            if (ksh_input) {
+                const auto& name = single_stage.args[first];
+                if (declaration_utility(name) || name == "integer" || name == "float" ||
+                    name == "nameref") {
+                    if (const auto equals = last_argument->find('='); equals != std::string::npos) {
+                        last_argument->erase(equals);
+                    }
+                }
+            }
+        } else if (!config::is_ksh_mode()) {
+            last_argument.emplace();
+        }
     }
 
     if (tail_exec && stage_count == 1 && !pipeline.negated && !pipeline.timed &&
@@ -2152,7 +2170,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         shell->executor->set_last_single_pipeline_status(status);
     }
     if (last_argument) {
-        cjsh_env::set_underscore_variable(*last_argument);
+        cjsh_env::set_underscore_variable(*last_argument, ksh_input);
     }
     return status;
 }
@@ -2947,7 +2965,8 @@ bool ShellScriptInterpreter::announce_pipeline(const syntax::Pipeline& pipeline,
 }
 
 int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
-                                             std::string_view source, size_t line) try {
+                                             std::string_view source, size_t line,
+                                             bool ksh_input) try {
     const bool compound_tail = std::exchange(subshell_tail_exec_allowed_, false);
     // Run a nested list of this command. Its lines count from the command.
     const auto run = [&](const syntax::List& list) {
@@ -3015,7 +3034,8 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                  shell.get(), [&] { return run(command.lists.front()); });
         case syntax::CommandKind::Group:
             subshell_tail_exec_allowed_ = compound_tail;
-            return run(command.lists.front());
+            return execute_tree_list(command.lists.front(), source, command.span.begin, line,
+                                     ksh_input);
         case syntax::CommandKind::If: {
             // lists: condition, body, [condition, body]..., [else body]
             const auto& lists = command.lists;
@@ -4262,7 +4282,7 @@ bool is_dynamic_parameter(std::string_view name) {
         return config::shell_dialect() != config::ShellDialect::Cjsh;
     }
     if (config::is_ksh_mode()) {
-        return name == "SECONDS";
+        return name == "SECONDS" || name == "_";
     }
     if (config::is_zsh_mode()) {
         return name == "ZSH_SUBSHELL" || name == "SECONDS" || name == "HISTCMD" || name == "UID" ||
@@ -5382,7 +5402,7 @@ bool ShellScriptInterpreter::try_input_redirection_substitution(const syntax::Li
     if (config::is_posix_mode() || shell->get_shell_option(ShellOption::Noexec)) {
         return false;
     }
-    const auto* pipeline = single_substitution_pipeline(body);
+    const auto* pipeline = single_command_pipeline(body);
     if (!pipeline) {
         return false;
     }
@@ -5476,7 +5496,7 @@ bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
         shell->get_shell_option(ShellOption::Noexec)) {
         return false;
     }
-    const auto* pipeline = single_substitution_pipeline(body);
+    const auto* pipeline = single_command_pipeline(body);
     if (!pipeline) {
         return false;
     }
@@ -5658,7 +5678,7 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
         shell->get_shell_option(ShellOption::Noexec)) {
         return false;
     }
-    const auto* pipeline = single_substitution_pipeline(body);
+    const auto* pipeline = single_command_pipeline(body);
     if (!pipeline) {
         return false;
     }

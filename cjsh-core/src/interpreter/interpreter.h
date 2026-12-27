@@ -326,7 +326,8 @@ class ShellScriptInterpreter {
     int run_substitution_body(const syntax::List& body, std::string_view source, size_t begin,
                               size_t line, std::string_view text);
     int execute_expanded_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
-                                  std::string_view terminator, size_t pipeline_line);
+                                  std::string_view terminator, size_t pipeline_line,
+                                  bool ksh_input);
     // The words of a simple command that expand_arguments expands.
     enum class ArgumentPhase : std::uint8_t {
         All,
@@ -365,7 +366,8 @@ class ShellScriptInterpreter {
         ShellScriptInterpreter& interpreter_;
         std::string saved_;
     };
-    int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
+    int execute_compound(const syntax::Command& command, std::string_view source, size_t line,
+                         bool ksh_input = false);
     // text is the source of the subshell, for the message after a signal ends it.
     int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child, std::string_view text);
     // Read $(< file) or $(< <(cmd)) directly in non-POSIX modes without an external cat.

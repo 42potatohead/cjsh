@@ -3604,6 +3604,7 @@ struct ShellScriptInterpreter::ArrayFields {
     bool prefix_names = false;
     std::optional<std::string_view> join = std::nullopt;
     bool unique = false;
+    char case_transform = '\0';
 };
 
 namespace {
@@ -3622,7 +3623,7 @@ std::string_view zsh_array_flag(std::string_view& expr) {
         }
         end = close + 1;
     } else if (expr[1] != '@' && expr[1] != 'k' && expr[1] != 'v' && expr[1] != 'P' &&
-               expr[1] != 'u') {
+               expr[1] != 'u' && expr[1] != 'U' && expr[1] != 'L' && expr[1] != 'C') {
         return {};
     }
     if (expr[end] != ')') {
@@ -3880,6 +3881,24 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
 }
 
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values) {
+    for (auto& value : values) {
+        if (array.case_transform == 'U') {
+            value = string_utils::to_upper_copy(std::move(value));
+        } else if (array.case_transform == 'L') {
+            value = string_utils::to_lower_copy(std::move(value));
+        } else if (array.case_transform == 'C') {
+            bool word_start = true;
+            for (char& ch : value) {
+                const auto byte = static_cast<unsigned char>(ch);
+                if (std::isalpha(byte) != 0) {
+                    ch = static_cast<char>(word_start ? std::toupper(byte) : std::tolower(byte));
+                    word_start = false;
+                } else {
+                    word_start = std::isspace(byte) != 0;
+                }
+            }
+        }
+    }
     if (!array.unique) {
         return;
     }
@@ -4745,6 +4764,7 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
                     array.join = flag.substr(2, flag.size() - 3);
                 }
                 array.unique = flag == "u";
+                array.case_transform = flag.size() == 1 ? flag.front() : '\0';
                 return array;
             }
         }

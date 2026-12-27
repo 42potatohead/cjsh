@@ -927,6 +927,8 @@ def main():
            "typeset -a a=( one 'two words' )\n"
            "typeset -A assoc=( [x]='y z' )\n"
            "typeset empty=''\ntypeset empty=''\n", flags=zsh)
+    native("Zsh typeset rejects namerefs", 'typeset -n ref=target; echo "status=$?"',
+           "status=1\n", flags=zsh)
     native("Zsh unique array flag",
            'a=(x y x "two words" y); print -l -- ${(u)a}',
            "x\ny\ntwo words\n", flags=zsh)
@@ -936,8 +938,9 @@ def main():
     native("Zsh KSH_ARRAYS scalar length",
            'a=(hello world); setopt ksharrays; echo "${#a}:${#a[0]}:${#a[@]}"',
            "5:5:2\n", flags=zsh)
-    native("Zsh split parameter flag", 'value="a::b:"; print -l -- ${(s.:.)value}',
-           "a\nb\n", flags=zsh)
+    native("Zsh split parameter flag", 'value="a::b:"; print -l -- ${(s.:.)value}; '
+           'print -l -- "${(s.:.)value}"; value=abc; print -l -- ${(s::)value}',
+           "a\nb\na\nb\na\nb\nc\n", flags=zsh)
     native("Zsh unique array attribute",
            'typeset -U a; a=(x y x); print -l -- $a; a+=(z x); print -l -- $a; typeset -p a',
            "x\ny\nx\ny\nz\ntypeset -aU a=( x y z )\n", flags=zsh)

@@ -232,9 +232,7 @@ std::string VariableManager::write_target_name(const std::string& target) const 
 // readonly covers every write path (namerefs, declare, loops, arithmetic, builtins),
 // so check it where values are stored.
 bool VariableManager::writable(const std::string& name, const char* command_name) const {
-    const bool builtin_ro = !config::is_posix_mode() && (name == "UID" || name == "EUID" ||
-                                                         config::is_readonly_bash_variable(name));
-    if (!readonly_manager_is_declared(name) && !builtin_ro) {
+    if (!readonly_manager_is_declared(name) && !config::is_readonly_dialect_variable(name)) {
         return true;
     }
     print_error({ErrorType::INVALID_ARGUMENT, command_name, name + ": readonly variable", {}});
@@ -424,18 +422,18 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint8
         }
     }
     if (enable && config::is_zsh_mode() && (mask & AttrUnique) != 0) {
-        const size_t frame = local_scope && !force_global ? find_local_frame(name)
-                                                          : local_variable_stack.size();
-        IndexedArray* array = frame < local_variable_stack.size() ? get_local_array(name)
-                                                                   : get_global_array(name);
+        const size_t frame =
+            local_scope && !force_global ? find_local_frame(name) : local_variable_stack.size();
+        IndexedArray* array =
+            frame < local_variable_stack.size() ? get_local_array(name) : get_global_array(name);
         if (array != nullptr) {
             normalize_unique_indexed_array(name, frame, *array);
         }
     }
 }
 
-void VariableManager::set_float_precision(const std::string& name, int precision,
-                                          bool local_scope, bool force_global) {
+void VariableManager::set_float_precision(const std::string& name, int precision, bool local_scope,
+                                          bool force_global) {
     if (!is_valid_identifier(name)) {
         return;
     }
@@ -587,10 +585,10 @@ bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const 
     if (config::is_posix_mode()) {
         return false;
     }
-    return (name == "SECONDS" || name == "SRANDOM" ||
+    return (name == "SECONDS" || (name == "SRANDOM" && config::uses_bash_variables()) ||
             ((name == "BASH_SUBSHELL" || name == "BASH_COMMAND") &&
              config::uses_bash_variables()) ||
-            (name == "RANDOM" && config::is_bash_mode())) &&
+            (name == "RANDOM" && config::shell_dialect() != config::ShellDialect::Cjsh)) &&
            unset_dynamic_scalars_.count(name) == 0;
 }
 
@@ -637,8 +635,9 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
         // A local variable hides the dynamic value, as in Bash.
         return find_local_frame(std::string(name)) >= local_variable_stack.size();
     }
-    return name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "HISTCMD" ||
-           ((name == "BASHPID" || name == "SHELLOPTS" || name == "BASHOPTS") &&
+    return (name == "HISTCMD" && !config::is_ksh_mode()) ||
+           ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
+             name == "SHELLOPTS" || name == "BASHOPTS") &&
             config::uses_bash_variables());
 }
 
@@ -646,12 +645,9 @@ bool VariableManager::is_dynamic_array(std::string_view name) const {
     if (name == "pipestatus") {
         return config::is_zsh_mode();
     }
-    if (config::is_posix_mode()) {
-        return false;
-    }
-    return name == "DIRSTACK" || ((name == "FUNCNAME" || name == "BASH_SOURCE" ||
-                                   name == "BASH_LINENO" || name == "BASH_VERSINFO") &&
-                                  config::uses_bash_variables());
+    return (name == "DIRSTACK" || name == "FUNCNAME" || name == "BASH_SOURCE" ||
+            name == "BASH_LINENO" || name == "BASH_VERSINFO") &&
+           config::uses_bash_variables();
 }
 
 std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string_view name) const {
@@ -1114,8 +1110,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
         return false;
     }
     const bool local_scope = !force_global && is_local_variable(name);
-    const bool keyed_assignment =
-        !elements.empty() && elements.front().key.has_value();
+    const bool keyed_assignment = !elements.empty() && elements.front().key.has_value();
     if (config::is_ksh_mode() && !append && keyed_assignment && !is_associative_array(name)) {
         if (local_scope) {
             const size_t frame = find_local_frame(name);
@@ -1782,13 +1777,10 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         bool out_of_bounds = false;
         const auto index = evaluate_array_index_expression(parsed.index, array, &out_of_bounds);
         if (out_of_bounds && !config::is_posix_mode()) {
-            const std::string message =
-                config::is_ksh_mode() ? parsed.name + ": subscript out of range"
-                                      : "[" + parsed.index + "]: bad array subscript";
-            print_error({ErrorType::INVALID_ARGUMENT,
-                         "unset",
-                         message,
-                         {}});
+            const std::string message = config::is_ksh_mode()
+                                            ? parsed.name + ": subscript out of range"
+                                            : "[" + parsed.index + "]: bad array subscript";
+            print_error({ErrorType::INVALID_ARGUMENT, "unset", message, {}});
             if (invalid_subscript != nullptr) {
                 *invalid_subscript = true;
             }
@@ -2163,10 +2155,11 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (!index) {
             if (out_of_bounds && include_value && !config::is_posix_mode() &&
                 !config::is_zsh_mode()) {
-                print_error({ErrorType::RUNTIME_ERROR, key,
-                             config::is_ksh_mode() ? "subscript out of range"
-                                                   : "bad array subscript",
-                             {}});
+                print_error(
+                    {ErrorType::RUNTIME_ERROR,
+                     key,
+                     config::is_ksh_mode() ? "subscript out of range" : "bad array subscript",
+                     {}});
             }
             return {};
         }

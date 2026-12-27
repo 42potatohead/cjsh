@@ -82,6 +82,10 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None):
 
 # dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
 SHARED_CASES = [
+    ('echo "${PIPESTATUS-notset}"; false | true; echo "${PIPESTATUS-notset}"; PIPESTATUS=chosen; echo "$PIPESTATUS"',
+     'notset\nnotset\nchosen\n'),
+    ('RANDOM=42; a=$RANDOM; RANDOM=42; b=$RANDOM; test "$a" = "$b" && test "$a" != 42 && test "$a" -ge 0 && test "$a" -le 32767 && echo ok',
+     'ok\n'),
     ('printf "<%s>" {X,,Y,}; printf "<%s>" {,}; printf "<%s>" x{,}y; echo', '<X><><Y><><><><xy><xy>\n'),
     ('x={one,two}; echo "$x"; y=pre{1..3}; echo "$y"; echo key={X,Y}', '{one,two}\npre{1..3}\nkey=X key=Y\n'),
     ('i=0; echo {x,y,z}-$((i++)); echo $i; echo $((i++))-{a,b}; echo $i', 'x-0 y-0 z-0\n1\n1-a 1-b\n2\n'),
@@ -128,6 +132,8 @@ SHARED_CASES = [
 ]
 SCRIPT_CASES = {
     "dash": [
+        ('false | true; echo "${PIPESTATUS-unset}"; PIPESTATUS=mine; false; echo "$PIPESTATUS"',
+         'unset\nmine\n'),
         ('wait %% 2>/dev/null; echo "$?"; wait %foo 2>/dev/null; echo "$?"; wait -n 2>/dev/null; echo "$?"',
          '2\n2\n2\n'),
         ('/bin/sh -c \'exit 4\' & p=$!; wait; wait "$p" 2>/dev/null; echo "$?"; wait %% 2>/dev/null; echo "$?"',
@@ -190,6 +196,13 @@ SCRIPT_CASES = {
         ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
     ],
     "ksh93": SHARED_CASES + [
+        ('echo "${UID-unset}:${EUID-unset}"; UID=hello; EUID=there; echo "$UID-$EUID"',
+         'unset:unset\nhello-there\n'),
+        ('echo "${HOSTNAME-unset}:${HOSTTYPE-unset}:${OSTYPE-unset}:${MACHTYPE-unset}"',
+         'unset:unset:unset:unset\n'),
+        ('echo "${DIRSTACK+set}:${SRANDOM+set}:${EPOCHSECONDS+set}:${EPOCHREALTIME+set}:${HISTCMD+set}"',
+         '::::\n'),
+        ('echo "start:${_-unset}"; echo A B; echo "result:$_"', 'start:unset\nA B\nresult:\n'),
         ('wait %% 2>/dev/null; echo "$?"; wait %foo 2>/dev/null; echo "$?"; wait -n 2>/dev/null; echo "$?"',
          '0\n0\n2\n'),
         ('/bin/sh -c \'exit 4\' & p=$!; wait; wait "$p" 2>/dev/null; echo "$?"; wait %% 2>/dev/null; echo "$?"',
@@ -324,6 +337,12 @@ SCRIPT_CASES = {
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('test "$HOST" = "$(hostname)" && echo host; test "$GID" = "$(id -g)" && echo gid; test "$EGID" = "$(id -g)" && echo egid; echo "${HOSTTYPE-unset}:${HOSTNAME-unset}"',
+         'host\ngid\negid\nunset:unset\n'),
+        ('echo "${DIRSTACK+set}:${SRANDOM+set}:${EPOCHSECONDS+set}:${EPOCHREALTIME+set}:${HISTCMD+set}"',
+         '::::set\n'),
+        ('PIPESTATUS=mine; true | false | true; echo "$?:$PIPESTATUS:$pipestatus:${pipestatus[2]}:${#pipestatus}"',
+         '0:mine:0 1 0:1:3\n'),
         ('wait %% 2>/dev/null; echo "$?"; wait %foo 2>/dev/null; echo "$?"; wait -n 2>/dev/null; echo "$?"',
          '127\n127\n127\n'),
         ('/bin/sh -c \'exit 4\' & p=$!; wait; wait "$p" 2>/dev/null; echo "$?"; wait %% 2>/dev/null; echo "$?"',
@@ -519,6 +538,13 @@ def main():
     native("runtime switches", "cjshopt dialect posix; cjshopt dialect status; cjshopt dialect cjsh; cjshopt dialect status", "posix\ncjsh\n")
     native("invalid dialect preserves selection", "cjshopt dialect typo 2>/dev/null; cjshopt dialect status", "cjsh\n")
     native("native pipeline representation", 'false | true; printf "<%s>\\n" "${PIPESTATUS[@]}"', "<1 0>\n")
+    native("pipeline status follows the active dialect",
+           'false | true; cjshopt dialect ksh93; echo "${PIPESTATUS-unset}"; PIPESTATUS=mine; '
+           'cjshopt dialect zsh; true | false; echo "$PIPESTATUS:$pipestatus"; '
+           'cjshopt dialect dash; echo "$PIPESTATUS"; cjshopt dialect bash; true | false; '
+           'echo "${PIPESTATUS[*]}"; cjshopt dialect dash; echo "${PIPESTATUS-unset}"; '
+           'cjshopt dialect cjsh; false | true; echo "$PIPESTATUS"',
+           "unset\nmine:0 1\nmine\n0 1\nunset\n1 0\n")
     native("quoted native array elements remain separate", 'a=(a b); printf "<%s>\\n" "${a[@]}"', "<a>\n<b>\n")
     native("native errexit preserved", 'set -e; x=$(false; echo bad); echo bad', "", 1)
     native("native aliases preserved", 'alias cjsh_probe_echo=echo\ncjsh_probe_echo yes', "yes\n")

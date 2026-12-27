@@ -305,7 +305,7 @@ std::uint64_t g_special_var_epoch = 1;
 }  // namespace detail
 
 void set_underscore_variable(std::string_view value) {
-    if (config::is_dash_mode()) {
+    if (config::is_dash_mode() || (config::is_ksh_mode() && !config::interactive_mode)) {
         return;
     }
     static std::uint64_t cached_epoch = 0;
@@ -397,7 +397,9 @@ void setup_environment_variables(const char* argv0) {
     }
 
     (void)cjsh_env::set_process_env("SHELL", shell_value.c_str(), 1);
-    if (!config::is_dash_mode()) {
+    if (config::is_zsh_mode()) {
+        env_vars().insert_or_assign("_", "");
+    } else if (!config::is_dash_mode() && !config::is_ksh_mode()) {
         (void)cjsh_env::set_process_env("_", shell_value.c_str(), 1);
     }
 
@@ -407,9 +409,13 @@ void setup_environment_variables(const char* argv0) {
     } else {
         env_vars().insert_or_assign("PPID", parent_pid);
     }
-    if (!config::is_posix_mode()) {
+    if (!config::is_posix_mode() && !config::is_ksh_mode()) {
         env_vars().insert_or_assign("UID", std::to_string(getuid()));
         env_vars().insert_or_assign("EUID", std::to_string(geteuid()));
+        if (config::is_zsh_mode()) {
+            env_vars().insert_or_assign("GID", std::to_string(getgid()));
+            env_vars().insert_or_assign("EGID", std::to_string(getegid()));
+        }
 
         struct utsname uts{};
         std::string hosttype = "unknown";
@@ -428,14 +434,14 @@ void setup_environment_variables(const char* argv0) {
             machtype = hosttype + "-unknown-" + ostype;
 #endif
         }
-        if (getenv("HOSTTYPE") == nullptr) {
+        if (!config::is_zsh_mode() && getenv("HOSTTYPE") == nullptr) {
             env_vars().insert_or_assign("HOSTTYPE", hosttype);
         }
-        if (getenv("OSTYPE") == nullptr) {
+        if (config::is_zsh_mode() || getenv("OSTYPE") == nullptr) {
             env_vars().insert_or_assign("OSTYPE", ostype);
         }
-        if (getenv("MACHTYPE") == nullptr) {
-            env_vars().insert_or_assign("MACHTYPE", machtype);
+        if (config::is_zsh_mode() || getenv("MACHTYPE") == nullptr) {
+            env_vars().insert_or_assign("MACHTYPE", config::is_zsh_mode() ? hosttype : machtype);
         }
         if (config::is_bash_mode() && getenv("COMP_WORDBREAKS") == nullptr) {
             env_vars().insert_or_assign("COMP_WORDBREAKS", " \t\n\"'><=;|&(:");
@@ -446,10 +452,10 @@ void setup_environment_variables(const char* argv0) {
     if (getenv("PATH") == nullptr) {
         env_vars().insert_or_assign("PATH", cjsh_filesystem::default_utility_path());
     }
-    // POSIX: OPTIND is 1 when the shell starts, whatever the environment held.
     if (config::is_zsh_mode() && getenv("OPTARG") == nullptr) {
         env_vars().insert_or_assign("OPTARG", "");
     }
+    // POSIX: OPTIND is 1 when the shell starts, whatever the environment held.
     if (getenv("OPTIND") != nullptr) {
         (void)cjsh_env::set_process_env("OPTIND", "1", 1);
     } else {
@@ -1087,9 +1093,10 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
 
     // a truncated name need not end in a zero byte, so keep one in reserve.
     char hostname[256] = {0};
-    if (!config::is_dash_mode() && getenv("HOSTNAME") == nullptr &&
+    const char* host_name = config::is_zsh_mode() ? "HOST" : "HOSTNAME";
+    if (!config::is_dash_mode() && !config::is_ksh_mode() && getenv(host_name) == nullptr &&
         gethostname(hostname, sizeof(hostname) - 1) == 0) {
-        cjsh_env::env_vars().insert_or_assign("HOSTNAME", hostname);
+        cjsh_env::env_vars().insert_or_assign(host_name, hostname);
     }
 
     std::string current_path =

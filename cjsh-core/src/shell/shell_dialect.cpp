@@ -35,6 +35,7 @@
 #include <string>
 #include <string_view>
 
+#include "interpreter.h"
 #include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_env.h"
@@ -213,6 +214,10 @@ void set_shell_dialect(ShellDialect dialect) {
         (void)cjsh_env::set_shell_variable_value("POSIXLY_CORRECT", "1");
     }
     const bool array_changed = is_bash_mode() != (dialect == ShellDialect::Bash);
+    if (supplies_pipestatus(shell_dialect()) && !supplies_pipestatus(dialect) && shell &&
+        shell->get_interpreter()) {
+        shell->get_interpreter()->get_variable_manager().set_pipeline_status_array({});
+    }
     current_dialect.store(dialect, std::memory_order_relaxed);
     if (shell != nullptr) {
         shell->apply_abbreviations_to_line_editor();

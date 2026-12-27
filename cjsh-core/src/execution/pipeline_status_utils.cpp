@@ -82,14 +82,17 @@ void set_last_status_env(int status_code) {
 }
 
 ScopedStatus::ScopedStatus() {
-    if (!cjsh_env::shell_variable_is_set("PIPESTATUS")) {
+    if (config::supplies_pipestatus(config::shell_dialect()) &&
+        !cjsh_env::shell_variable_is_set("PIPESTATUS")) {
         return;
     }
     if (shell && shell->executor) {
         pipeline = shell->executor->get_last_pipeline_statuses();
     }
-    scalar = config::is_bash_mode() ? build_status_string(pipeline)
-                                    : cjsh_env::get_shell_variable_value("PIPESTATUS");
+    if (config::supplies_pipestatus(config::shell_dialect())) {
+        scalar = config::is_bash_mode() ? build_status_string(pipeline)
+                                        : cjsh_env::get_shell_variable_value("PIPESTATUS");
+    }
 }
 
 ScopedStatus::~ScopedStatus() {
@@ -100,6 +103,9 @@ void ScopedStatus::restore() const {
     set_last_status_env(code);
     if (shell && shell->executor && !pipeline.empty()) {
         shell->executor->set_last_pipeline_statuses(pipeline);
+    }
+    if (!config::supplies_pipestatus(config::shell_dialect())) {
+        return;
     }
     if (config::is_bash_mode() && shell && shell->get_interpreter()) {
         shell->get_interpreter()->get_variable_manager().set_pipeline_status_array(pipeline);
@@ -112,6 +118,9 @@ void ScopedStatus::restore() const {
 
 void apply_execution_status_env(int status_code, Exec* executor) {
     set_last_status_env(status_code);
+    if (!config::supplies_pipestatus(config::shell_dialect())) {
+        return;
+    }
     static const std::string pipestatus_name = "PIPESTATUS";
     static const Exec* cached_executor = nullptr;
     static std::uint64_t cached_seq = 0;

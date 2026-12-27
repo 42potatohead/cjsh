@@ -67,8 +67,8 @@ bool is_builtin_readonly_var(const std::string& name) {
     if (config::is_posix_mode()) {
         return false;
     }
-    return name == "UID" || name == "EUID" || name == "PIPESTATUS" || name == "CJSH_VERSION" ||
-           config::is_readonly_bash_variable(name);
+    return (name == "PIPESTATUS" && config::uses_bash_variables()) || name == "CJSH_VERSION" ||
+           config::is_readonly_dialect_variable(name);
 }
 
 ReadonlyState& readonly_state() {

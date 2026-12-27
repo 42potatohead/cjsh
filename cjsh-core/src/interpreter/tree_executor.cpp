@@ -647,8 +647,7 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
             return PosixTreeIssue{"POSIX002", "The 'function' keyword is disabled in POSIX mode"};
         }
         if (check_builtins && allow_runtime && !config::is_dash_mode() &&
-            command.kind == syntax::CommandKind::Simple &&
-            !command.words.empty()) {
+            command.kind == syntax::CommandKind::Simple && !command.words.empty()) {
             const auto word =
                 source.substr(command.words.front().span.begin,
                               command.words.front().span.end - command.words.front().span.begin);
@@ -3176,8 +3175,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return status;
         }
         case syntax::CommandKind::Function: {
-            if (config::is_ksh_mode() && (!is_valid_identifier(command.name) ||
-                is_posix_special_builtin(command.name) || command.name == "typeset")) {
+            if (config::is_ksh_mode() &&
+                (!is_valid_identifier(command.name) || is_posix_special_builtin(command.name) ||
+                 command.name == "typeset")) {
                 throw InterpreterError(command.name + ": invalid function name",
                                        InterpreterError::Kind::Parameter);
             }
@@ -3549,7 +3549,8 @@ bool parameter_operation_at(std::string_view expr, size_t pos) {
     if (expr[pos] == ':') {
         return pos + 1 < expr.size();
     }
-    if (config::is_zsh_mode() && std::string_view("^,~").find(expr[pos]) != std::string_view::npos) {
+    if (config::is_zsh_mode() &&
+        std::string_view("^,~").find(expr[pos]) != std::string_view::npos) {
         return false;
     }
     return std::string_view("#%/^,~-=?+").find(expr[pos]) != std::string_view::npos;
@@ -4164,7 +4165,14 @@ bool is_bash_dynamic_variable(std::string_view name) {
         return false;
     }
     if (name == "RANDOM") {
-        return config::is_bash_mode();
+        return config::shell_dialect() != config::ShellDialect::Cjsh;
+    }
+    if (config::is_ksh_mode()) {
+        return name == "SECONDS";
+    }
+    if (config::is_zsh_mode()) {
+        return name == "SECONDS" || name == "HISTCMD" || name == "UID" || name == "EUID" ||
+               name == "GID" || name == "EGID" || name == "OSTYPE" || name == "MACHTYPE";
     }
     if (name == "BASHPID" || name == "BASH_SUBSHELL" || name == "SHELLOPTS" || name == "BASHOPTS" ||
         name == "BASH_COMMAND" || name == "BASH_VERSINFO") {
@@ -4923,15 +4931,15 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const char symbol = array.operation[check_null ? 1 : 0];
     const auto operand = operand_span(part, source, array.operation.size() - (check_null ? 2 : 1));
     const bool positional = array.name == "@" || array.name == "*";
-    const bool zsh_array = config::is_zsh_mode() &&
-                           (positional || variable_manager.is_indexed_array(array.name) ||
-                            variable_manager.is_associative_array(array.name));
-    const bool null = zsh_array ? values.empty()
-                                : quoted && array.star ? join_array(values, array, quoted).empty()
-                                                       : values.size() == 1 && values.front().empty();
+    const bool zsh_array =
+        config::is_zsh_mode() && (positional || variable_manager.is_indexed_array(array.name) ||
+                                  variable_manager.is_associative_array(array.name));
+    const bool null = zsh_array              ? values.empty()
+                      : quoted && array.star ? join_array(values, array, quoted).empty()
+                                             : values.size() == 1 && values.front().empty();
     const bool is_set = positional || zsh_array || variable_manager.variable_is_set(array.name);
-    const bool present = zsh_array ? is_set && !(check_null && null)
-                                   : !values.empty() && !(check_null && null);
+    const bool present =
+        zsh_array ? is_set && !(check_null && null) : !values.empty() && !(check_null && null);
     if (symbol == '+') {
         if (present) {
             return operand;
@@ -6795,7 +6803,11 @@ constexpr char kQuoteMarker = '\x1F';  // the pattern quotes the next character
 // before each quoted character, for pathname expansion.
 class FieldBuilder {
    public:
-    enum class Braces : std::uint8_t { None, Expand, Escaped };
+    enum class Braces : std::uint8_t {
+        None,
+        Expand,
+        Escaped
+    };
     struct Field {
         std::string text;
         std::string pattern;
@@ -7835,8 +7847,8 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                                                  std::vector<ProcessSubstitution>* substitutions,
                                                  Pathnames pathnames) {
     // ksh93 and Zsh expand substitutions once before they generate brace alternatives.
-    const bool late_braces = (config::is_ksh_mode() || config::is_zsh_mode()) &&
-                             !word_has_process_substitution(word);
+    const bool late_braces =
+        (config::is_ksh_mode() || config::is_zsh_mode()) && !word_has_process_substitution(word);
     const auto choices = late_braces ? std::nullopt : mixed_brace_choices(word, source);
     const auto range = late_braces ? std::nullopt : mixed_brace_range(word, source);
     if (range && (!choices || range->open < choices->open)) {
@@ -7908,9 +7920,8 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     fields.quoted(text);
                 } else {
                     fields.literal(text);
-                    if (config::is_zsh_mode() &&
-                        (syntax::has_zsh_ksh_glob_operator(text) ||
-                         syntax::has_zsh_unclosed_glob_bracket(text))) {
+                    if (config::is_zsh_mode() && (syntax::has_zsh_ksh_glob_operator(text) ||
+                                                  syntax::has_zsh_unclosed_glob_bracket(text))) {
                         fields.mark_glob();
                     }
                 }
@@ -8203,7 +8214,8 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
             for (auto& pattern : engine.expand_braces(field.pattern)) {
                 if (config::is_zsh_mode() && !pattern.empty() && pattern.front() == '~') {
                     const size_t slash = pattern.find('/');
-                    if (const auto home = tilde_home(pattern.substr(0, slash), slash != std::string::npos)) {
+                    if (const auto home =
+                            tilde_home(pattern.substr(0, slash), slash != std::string::npos)) {
                         std::string prefix;
                         FieldBuilder::quote(prefix, *home);
                         pattern.replace(0, slash, prefix);

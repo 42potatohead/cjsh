@@ -48,6 +48,9 @@ CJSH = str(Path(sys.argv.pop(1)).resolve())
 
 class TimeTestDialectTests(unittest.TestCase):
     def test_shell_discovery(self):
+        self.assertEqual(timer.BASELINE_SHELLS, [
+            "cjsh", "bash", "zsh", "fish", "nu", "osh", "yash", "elvish", "ion", "shed",
+        ])
         output = io.StringIO()
         with patch.object(timer, "CJSH_BINARY", CJSH), patch.object(
             timer.shutil, "which", return_value=None

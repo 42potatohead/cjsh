@@ -253,7 +253,7 @@ class GlobPatternParser {
     }
 
     std::vector<std::vector<PatternNode>> parse() {
-        return parse_alternatives(false);
+        return parse_alternatives(0);
     }
 
    private:
@@ -267,7 +267,8 @@ class GlobPatternParser {
         return ch == '?' || ch == '*' || ch == '+' || ch == '@' || ch == '!';
     }
 
-    std::vector<std::vector<PatternNode>> parse_alternatives(bool stop_at_close) {
+    std::vector<std::vector<PatternNode>> parse_alternatives(unsigned depth) {
+        const bool stop_at_close = depth != 0;
         std::vector<std::vector<PatternNode>> alternatives;
         alternatives.emplace_back();
 
@@ -296,7 +297,13 @@ class GlobPatternParser {
                 const bool bare_zsh_group = ch == '(';
                 node.value = bare_zsh_group ? '@' : ch;
                 position_ += bare_zsh_group ? 1 : 2;
-                node.alternatives = parse_alternatives(true);
+                if (depth == 64) {
+                    return {};
+                }
+                node.alternatives = parse_alternatives(depth + 1);
+                if (node.alternatives.empty()) {
+                    return {};
+                }
                 if (position_ < pattern_.size() && pattern_[position_] == ')') {
                     ++position_;
                 } else {

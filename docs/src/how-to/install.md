@@ -282,6 +282,9 @@ Useful overrides:
 An absolute `XDG_CONFIG_HOME` changes the alternate startup file directory to `$XDG_CONFIG_HOME/cjsh/`.
 An absolute `XDG_CACHE_HOME` changes the cache directory to `$XDG_CACHE_HOME/cjsh/`.
 The default cache directory is `~/.cache/cjsh/`. It contains history and generated completions.
+Use a cache directory that you own. Do not give other users write access to it.
+If cjsh cannot trust the directory, it disables disk storage and keeps the shell available.
+The default history file cannot be a symbolic link. Use `CJSH_HISTORY_FILE` to select another file.
 
 ## Next step
 

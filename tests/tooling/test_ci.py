@@ -74,6 +74,30 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("source_ref: ${{ needs.prepare.outputs.source_ref }}", release)
         self.assertIn("      - checks", release.split("  assemble:\n")[1].split("    runs-on:")[0])
 
+    def test_docs_publish_only_static_files(self):
+        workflow = (ROOT / ".github/workflows/deploy-docs.yml").read_text()
+        build, deploy = workflow.split("\n  deploy:\n")
+        self.assertNotIn("contents: write", build)
+        self.assertIn("contents: write", deploy)
+        self.assertIn("--require-hashes", build)
+        self.assertIn("name: docs-site", build)
+        self.assertIn("name: docs-site", deploy)
+        for command in ("checkout@", "pip install", "mkdocs", "npm "):
+            self.assertNotIn(command, deploy)
+
+    def test_musl_build_inputs(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        musl = workflow.split("\n  build-linux-musl:\n")[1].split("\n  assemble:\n")[0]
+        self.assertRegex(musl, r"alpine:[^ @]+@sha256:[a-f0-9]{64}")
+        self.assertIn("sha256sum -c", musl)
+        self.assertLess(musl.index("sha256sum -c"), musl.index("apk add --no-network"))
+        for arch in ("x86_64", "aarch64"):
+            manifest = ROOT / f".github/musl/{arch}.sha256"
+            packages = manifest.read_text().splitlines()
+            self.assertTrue(packages)
+            for package in packages:
+                self.assertRegex(package, r"^[a-f0-9]{64}  [a-zA-Z0-9_+.~-]+\.apk$")
+
     def test_release_updates_packages(self):
         release = (ROOT / ".github/workflows/release.yml").read_text()
         job = release.split("\n  packages:\n")[1].split("\n\n")[0]

@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_INTERACTIVE_AGENT_SESSION_H
 
 #include <sys/types.h>
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -47,12 +48,21 @@ struct Config {
 
 bool submit(Config& config, const std::string& query, const std::string& entry);
 void drain();
-const std::string& preview();
+struct Display {
+    std::chrono::steady_clock::time_point started;
+    std::string action;
+    std::string detail;
+    std::string stats;
+    std::string compact_stats;
+};
+
+const Display& display();
 void review();
 bool interrupt();
 void stop();
 std::string status();
 bool running();
+bool busy();
 bool owns_child(pid_t pid);
 void check_child_exit();
 }  // namespace agent_session

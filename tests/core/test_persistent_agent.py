@@ -33,6 +33,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import select
 import shlex
 import signal
@@ -43,7 +44,7 @@ import termios
 import time
 
 from pty_support import cjsh_binary_argument, normalize_terminal_output
-from test_agent_mode_interactive import PROMPT_INPUT_START, Session
+from test_agent_mode_interactive import PROMPT_INPUT_START, Session, assert_waiting_shimmer
 
 
 def send(**message):
@@ -119,6 +120,22 @@ def serve():
             elif action == b"l":
                 send(id="late", method="item/commandExecution/requestApproval",
                      params=dict(context, command="printf late", cwd=os.getcwd()))
+            elif action == b"M":
+                send(method="item/started", params=dict(context, item=dict(
+                    id="cmd", type="commandExecution", command="printf demo")))
+                send(method="thread/tokenUsage/updated", params=dict(
+                    context, tokenUsage=dict(total=dict(totalTokens=12345))))
+                send(method="thread/tokenUsage/updated", params=dict(
+                    context, turnId="old", tokenUsage=dict(total=dict(totalTokens=99999))))
+            elif action == b"P":
+                send(method="item/completed", params=dict(context, item=dict(
+                    id="cmd", type="commandExecution", exitCode=0)))
+                send(method="model/rerouted", params=dict(context, fromModel="tiny", toModel="small"))
+                send(method="account/rateLimits/updated", params=dict(rateLimits=dict(
+                    primary=dict(usedPercent=100, windowDurationMins=300))))
+                send(method="turn/plan/updated", params=dict(context, plan=[
+                    dict(step="Ignore this step", status="completed"),
+                    dict(step="Check [red]files[/]", status="inProgress")]))
             elif action == b"o":
                 send(method="item/agentMessage/delta", params=dict(context, delta="visible update\n"))
                 send(method="fixture/sync", id="sync", params={})
@@ -234,7 +251,15 @@ def serve():
             method = request.get("method")
             params = request.get("params", {})
             if method == "initialize":
-                send(id=request["id"], result=dict(userAgent="fixture"))
+                if not Path("hold-start").exists():
+                    send(id=request["id"], result=dict(userAgent="fixture"))
+            elif method == "account/rateLimits/read":
+                if Path("limits").exists():
+                    send(id=request["id"], result=dict(rateLimits=dict(
+                        primary=dict(usedPercent=25, windowDurationMins=300),
+                        secondary=dict(usedPercent=8, windowDurationMins=10080))))
+                else:
+                    send(id=request["id"], error=dict(code=-32601, message="No account limits"))
             elif method == "thread/read":
                 cwd = os.getcwd() if params["threadId"] == thread else "/"
                 send(id=request["id"], result=dict(thread=dict(id=params["threadId"], cwd=cwd)))
@@ -290,9 +315,9 @@ def acp_server():
     def result(request, **values):
         send(jsonrpc="2.0", id=request["id"], result=values)
 
-    def update(kind, **fields):
+    def update(event, **fields):
         send(jsonrpc="2.0", method="session/update",
-             params=dict(sessionId=session, update=dict(sessionUpdate=kind, **fields)))
+             params=dict(sessionId=session, update=dict(sessionUpdate=event, **fields)))
 
     def chunk(text):
         update("agent_message_chunk", content=dict(type="text", text=text + "\n"))
@@ -313,6 +338,17 @@ def acp_server():
                          options=[dict(optionId="wide", kind="allow_always", name="Always"),
                                   dict(optionId="once", kind="allow_once", name="Allow"),
                                   dict(optionId="no", kind="reject_once", name="Deny")]))
+            if action == b"T":
+                update("agent_thought_chunk", content=dict(type="text", text="private thought"))
+            if action == b"M":
+                update("config_option_update", configOptions=[
+                    dict(category="model", id="model", type="select", currentValue="fast")])
+                update("usage_update", used=400, size=8000, cost=dict(amount=0.012, currency="USD"))
+                update("tool_call", toolCallId="list", kind="read", title="Inspect files",
+                       status="in_progress")
+            if action == b"P":
+                update("tool_call_update", toolCallId="list", status="completed")
+                update("plan", entries=[dict(content="Check the report", status="in_progress")])
             if action == b"d":
                 update("tool_call_update", toolCallId="edit1", status="completed", content=[
                     dict(type="content", content=dict(type="text", text="edit succeeded")),
@@ -530,13 +566,13 @@ def check_session_options(binary, root):
                 continue
             if app == "codex":
                 shell.wait_for_normalized(b"received turn 1")
-                assert requests(case)[-2]["params"]["model"] == "small"
+                assert requests(case)[-3]["params"]["model"] == "small"
                 shell.enter_text(b"@@ keep this")
                 shell.wait_for_normalized(b"busy")
                 shell.write(b"\x15")
                 assert requests(case)[-1]["method"] == "turn/start"
             else:
-                shell.wait_for_normalized(b"[codex] ACP got literal message")
+                shell.wait_for_normalized(b"  ACP got literal message")
                 assert [r["method"] for r in requests(case)][-3:] == [
                     "session/load", "session/set_model", "session/prompt"]
                 assert b"old transcript" not in shell.output
@@ -555,9 +591,18 @@ def responses(root):
     return {r["id"]: r.get("result") for r in requests(root) if "method" not in r}
 
 
+def wait_for_exit(shell):
+    # Keep reading the final redraws and answer terminal queries until the shell exits.
+    deadline = time.monotonic() + 5
+    while shell.process.poll() is None:
+        assert time.monotonic() < deadline, "The shell did not exit."
+        shell.pump()
+    return shell.process.returncode
+
+
 @contextmanager
 def fixture(binary, root, *, flags=(), config="", options="", name="codex", protocol="codex",
-            steer=True, controls="--trigger-prefix '@@' --key alt-g --review-key alt-v"):
+            steer=True, controls="--trigger-prefix '@@' --key alt-g --review-key alt-v", color=False):
     os.mkfifo(root / "gate")
     command = shlex.join([sys.executable, str(Path(__file__).resolve()),
                           "--server" if protocol == "codex" else "--acp"])
@@ -565,15 +610,15 @@ def fixture(binary, root, *, flags=(), config="", options="", name="codex", prot
         config + f"cjshopt agent-mode session {name} --protocol {protocol} "
         f"--command {shlex.quote(command)} {controls} {'--steer' if steer else ''} {options}\n"
     )
-    shell = Session(binary, str(root), cwd=str(root), no_color=True, shell_args=flags)
+    shell = Session(binary, str(root), cwd=str(root), no_color=not color, shell_args=flags)
     try:
         shell.wait_for(PROMPT_INPUT_START)
         assert not (root / "server.pid").exists()
         with open(root / "gate", "r+b", buffering=0) as gate:
             yield shell, gate
         if shell.process.poll() is None:
-            shell.enter_text(b"exit 0")
-            assert shell.process.wait(timeout=5) == 0
+            shell.enter_text(b"exit --force 0")
+            assert wait_for_exit(shell) == 0
     finally:
         clean_exit = shell.process.poll() is not None
         shell.close()
@@ -589,12 +634,152 @@ def fixture(binary, root, *, flags=(), config="", options="", name="codex", prot
                     raise AssertionError("The server survived shell exit.")
 
 
+def check_live_status(binary, root):
+    (root / "limits").touch()
+    with fixture(binary, root, name="work", options="--model tiny", color=True) as (shell, gate):
+        shell.enter_text(b"@@ observe")
+        shell.wait_for_normalized(b"received turn 1")
+        start = len(shell.output)
+        gate.write(b"M")
+        shell.wait_for_normalized(b"Running [1s]: printf demo", start=start)
+        output = bytes(shell.output[start:])
+        assert_waiting_shimmer(output, b"printf demo")
+        text = normalize_terminal_output(output)
+        assert b"Model tiny" in text and b"Tokens 12345" in text
+        assert b"Quota 5h 75% left" in text and b"7d 92% left" in text
+        assert b"99999" not in text
+        shell.paste(b"printf intact > draft")
+        start = len(shell.output)
+        for width, label in [(48, "tiny · 12345 tok · 5h 75%, 7d 92% left"),
+                             (24, "tiny · 12345 tok · ..."),
+                             (95, "Model tiny · Tokens 12345 · Quota 5h 75% left, 7d 92% left")]:
+            fcntl.ioctl(shell.master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, width, 0, 0))
+            os.kill(shell.process.pid, signal.SIGWINCH)
+            shell.wait_for_normalized(label.encode(), start=start)
+            start = len(shell.output)
+        gate.write(b"P")
+        shell.wait_for_normalized(b"Check [red]files[/]", start=start)
+        shell.wait_for_normalized(b"Quota 5h 0% left", start=start)
+        shell.wait_for_normalized(b"Model small", start=start)
+        shell.write(b"\r")
+        shell.wait_for_next_prompt(start)
+        assert (root / "draft").read_text() == "intact"
+        gate.write(b"a")
+        shell.wait_for_normalized(b"alt-v (2 pending)")
+        gate.write(b"f")
+        shell.wait_for_normalized(b"Turn completed.")
+        start = len(shell.output)
+        shell.run_command(b"cjshopt agent-mode status > stats")
+        stats = (root / "stats").read_text()
+        assert "Tokens 12345" in stats and "Quota 5h 0% left" in stats and "7d" not in stats
+        assert b"Running [" not in normalize_terminal_output(bytes(shell.output[start:]))
+        assert sum(r.get("method") == "account/rateLimits/read" for r in requests(root)) == 1
+        shell.run_command(b"cjshopt agent-mode stop")
+        start = len(shell.output)
+        shell.run_command(b"true")
+        assert b"Tokens 12345" not in normalize_terminal_output(bytes(shell.output[start:]))
+
+
+def check_status_toggle(binary, root):
+    with fixture(binary, root, config="cjshopt status-line off\n", color=True) as (shell, gate):
+        shell.enter_text(b"@@ observe")
+        shell.wait_for_normalized(b"received turn 1")
+        gate.write(b"Mo")
+        shell.wait_for_normalized(b"visible update")
+        text = normalize_terminal_output(bytes(shell.output))
+        assert b"Running [" not in text and b"Model auto" not in text
+        assert b"Tokens 12345" not in text and b"Writing reply" not in text
+        start = len(shell.output)
+        shell.run_command(b"cjshopt status-line on")
+        shell.wait_for_normalized(b"Tokens 12345", start=start)
+        text = normalize_terminal_output(bytes(shell.output[start:]))
+        assert b"Model auto" in text and b"Quota" not in text
+
+
+def check_acp_status(binary, root):
+    with fixture(binary, root, name="work", protocol="acp") as (shell, gate):
+        shell.enter_text(b"@@ observe")
+        shell.wait_for_normalized(b"ACP got observe")
+        text = normalize_terminal_output(bytes(shell.output))
+        assert re.search(rb"\d\d:\d\d:\d\d  ACP got observe\n", text), text[-300:]
+        assert b"[work] ACP got" not in text
+        start = len(shell.output)
+        gate.write(b"T")
+        shell.wait_for_normalized(b"Thinking [", start=start)
+        assert b"private thought" not in shell.output
+        gate.write(b"M")
+        shell.wait_for_normalized(b"Inspect files", start=start)
+        shell.wait_for_normalized(b"Context 400/8000 tokens", start=start)
+        shell.wait_for_normalized(b"Cost 0.012 USD", start=start)
+        shell.wait_for_normalized(b"Model fast", start=start)
+        shell.wait_for_normalized(b"[1s]: Inspect files", start=start)
+        output = bytes(shell.output[start:])
+        assert b"Quota" not in output and b"38;2;" not in output
+        gate.write(b"P")
+        shell.wait_for_normalized(b"Check the report", start=start)
+        gate.write(b"f")
+        shell.wait_for_normalized(b"Turn completed.")
+        shell.run_command(b"cjshopt agent-mode status > stats")
+        stats = (root / "stats").read_text()
+        assert "Context 400/8000 tokens" in stats and "Cost 0.012 USD" in stats
+        assert "Model fast" in stats and "Quota" not in stats
+
+
+def check_exit_guard(binary, root):
+    warning = b"An agent is still running."
+    for action in ("repeat", "force", "starting", "idle", "never"):
+        case = root / action
+        case.mkdir()
+        if action == "starting":
+            (case / "hold-start").touch()
+        with fixture(binary, case) as (shell, gate):
+            shell.enter_text(b"@@ hold")
+            if action == "starting":
+                shell.wait_for_file(str(case / "requests"))
+                shell.wait_for_normalized(b"Starting [")
+                shell.enter_text(b"exit")
+                shell.wait_for_normalized(warning)
+                shell.enter_text(b"exit -f 23")
+                assert wait_for_exit(shell) == 23
+                assert (case / "eof").exists()
+                continue
+            shell.wait_for_normalized(b"received turn 1")
+            if action == "repeat":
+                gate.write(b"a")
+                shell.wait_for_normalized(b"printf safe")
+                shell.write(b"\x04")
+                shell.wait_for_normalized(warning)
+                assert not responses(case) and not (case / "eof").exists()
+                shell.run_command(b"printf alive > marker")
+                assert (case / "marker").read_text() == "alive"
+                start = len(shell.output)
+                shell.enter_text(b"exit 23")
+                shell.wait_for_normalized(warning, start=start)
+                shell.wait_for_normalized(b"exit --force", start=start)
+                shell.enter_text(b"exit")
+            else:
+                if action == "idle":
+                    gate.write(b"f")
+                    shell.wait_for_normalized(b"Turn completed.")
+                elif action == "never":
+                    shell.run_command(b"cjshopt exit-confirmation never")
+                shell.enter_text(b"exit --force 23" if action == "force" else b"exit 23")
+            assert wait_for_exit(shell) == 23
+            assert (case / "eof").exists()
+            assert not responses(case)
+            if action != "repeat":
+                assert warning not in shell.output
+
+
 def check_conversation(binary: str, root: Path):
     with fixture(binary, root) as (shell, gate):
         query = b"'$HOME' $(touch expanded) \nsecond \"line\""
         shell.enter_text(b"@@ " + query)
-        shell.wait_for_normalized(b"[codex] received turn 1")
+        shell.wait_for_normalized(b"  received turn 1")
         assert not (root / "expanded").exists()
+        text = normalize_terminal_output(bytes(shell.output))
+        assert re.search(rb"\d\d:\d\d:\d\d  received turn 1\n", text), text[-300:]
+        assert b"[codex] received turn" not in text
         start = len(shell.output)
         shell.run_command(b"printf 'shell-ready\\n'")
         assert b"\nshell-ready\n" in normalize_terminal_output(bytes(shell.output[start:]))
@@ -602,25 +787,25 @@ def check_conversation(binary: str, root: Path):
         shell.write(b"\x1b[D" * 4)
         shell.wait_for_normalized(b"printf 'ac\\n'", start=start)
         gate.write(b"u")
-        shell.wait_for_normalized(b"[codex] second line", start=start)
+        shell.wait_for_normalized(b"  second line", start=start)
         shell.write(b"b\r")
         shell.wait_for_normalized(b"\nabc\n", start=start)
         output = normalize_terminal_output(bytes(shell.output[start:]))
-        assert output.index(b"\nshell-ready\n") < output.index(b"[codex] first line")
-        assert output.index(b"[codex] second line") < output.index(b"\nabc\n")
+        assert output.index(b"\nshell-ready\n") < output.index(b"  first line")
+        assert output.index(b"  second line") < output.index(b"\nabc\n")
         gate.write(b"f")
         shell.wait_for_normalized(b"[codex] Turn completed", start=start)
         shell.enter_text(b"continue here", b"\x1bg")
-        shell.wait_for_normalized(b"[codex] received turn 2", start=start)
+        shell.wait_for_normalized(b"  received turn 2", start=start)
         log = requests(root)
         assert [r["method"] for r in log] == [
-            "initialize", "initialized", "thread/start", "turn/start", "turn/start"
+            "initialize", "initialized", "thread/start", "account/rateLimits/read", "turn/start", "turn/start"
         ]
         assert [r["params"]["input"][0]["text"] for r in log[-2:]] == [
             query.decode(), "continue here"
         ]
-        shell.enter_text(b"exit 0")
-        assert shell.process.wait(timeout=5) == 0
+        shell.enter_text(b"exit -f 0")
+        assert wait_for_exit(shell) == 0
         assert (root / "eof").exists()
         assert termios.tcgetattr(shell.master_fd)[3] & termios.ICANON
 
@@ -646,18 +831,18 @@ def check_history(binary, root):
             assert history.count(line) == 1, history
         shell.enter_text(b"@@ ")
         shell.enter_text(b"@@ by prefix")
-        shell.wait_for_normalized(b"[codex] received turn 1")
+        shell.wait_for_normalized(b"  received turn 1")
         shell.enter_text(b"by key", SEND)
-        shell.wait_for_normalized(b"[codex] steered")
+        shell.wait_for_normalized(b"  steered")
         gate.write(b"f")
         shell.wait_for_normalized(b"[codex] Turn completed")
         shell.enter_text(b"@@ no duplicate", SEND)
-        shell.wait_for_normalized(b"[codex] received turn 2")
+        shell.wait_for_normalized(b"  received turn 2")
         start = len(shell.output)
         gate.write(b"f")
         shell.wait_for_normalized(b"[codex] Turn completed", start=start)
         shell.write(b"\x1b[A\r")
-        shell.wait_for_normalized(b"[codex] received turn 3", start=start)
+        shell.wait_for_normalized(b"  received turn 3", start=start)
         shell.enter_text(b"reject me", SEND)
         shell.wait_for_normalized(b"rejected the message")
         start = len(shell.output)
@@ -733,6 +918,7 @@ def check_cancel(binary, root):
         assert not responses(root)
         shell.run_command(b"cjshopt agent-mode interrupt")
         shell.wait_for_normalized(b"interrupt ack")
+        shell.wait_for_normalized(b"Interrupting [")
         assert b"Turn interrupted" not in shell.output
         gate.write(b"l")
         shell.wait_for_normalized(b"reply to late")
@@ -809,12 +995,14 @@ def check_resume(binary, root):
         shell.enter_text(b"@@ resume explicitly")
         shell.wait_for_normalized(b"received turn 1")
         assert [r["method"] for r in requests(root)] == [
-            "initialize", "initialized", "thread/read", "thread/resume", "turn/start"]
+            "initialize", "initialized", "thread/read", "thread/resume",
+            "account/rateLimits/read", "turn/start"]
         shell.run_command(b"cjshopt agent-mode stop")
         start = len(shell.output)
         shell.enter_text(b"@@ fresh")
         shell.wait_for_normalized(b"received turn 1", start=start)
-        assert [r["method"] for r in requests(root)][-2:] == ["thread/start", "turn/start"]
+        assert [r["method"] for r in requests(root)][-3:] == [
+            "thread/start", "account/rateLimits/read", "turn/start"]
 
 
 def check_mismatch(binary, root):
@@ -910,7 +1098,7 @@ def check_editing(binary, root):
         shell.write(b"\x1a\r")
         shell.wait_for_normalized(b"\n" + text.encode() + b"\n", start=start)
         output = normalize_terminal_output(bytes(shell.output[start:]))
-        for message in (b"[codex] visible update", b"[codex] first line", b"[codex] second line"):
+        for message in (b"  visible update", b"  first line", b"  second line"):
             assert output.count(message) == 1
 
 
@@ -961,11 +1149,11 @@ def check_stream(binary, root):
         gate.write(b"w")
         shell.wait_for_normalized(b"Turn completed", start=start)
         output = normalize_terminal_output(bytes(shell.output[start:]))
-        assert b"[codex] revised answer\n" in output
+        assert b"  revised answer\n" in output
         for text in (b"first version kept", b"new tail", b"earlier line", b"corrected line",
                      b"final text"):
-            assert output.count(b"[codex] " + text + b"\n") == 1, text
-        assert b"[codex] old tail\n" not in output
+            assert output.count(b"  " + text + b"\n") == 1, text
+        assert b"  old tail\n" not in output
         assert b"begin-" in output and b"-end" in output
         assert output.decode().count("猫") == 7000
 
@@ -994,9 +1182,9 @@ def check_ownership(binary, root):
             shell.wait_for_file(str(root / "drained"))
             assert b"before command returns" not in shell.output[start:]
             shell.write(b"return\n")
-            shell.wait_for_normalized(b"[codex] before command returns", start=start)
+            shell.wait_for_normalized(b"  before command returns", start=start)
             output = bytes(shell.output[start:])
-            assert output.index(b"\x1b[?1049l") < output.index(b"[codex] before command returns")
+            assert output.index(b"\x1b[?1049l") < output.index(b"  before command returns")
             assert b"diagnostic-canary" not in output
             assert (root / "output").read_text() == "expected\n"
             assert not (root / "errors").read_bytes()
@@ -1005,6 +1193,9 @@ def check_ownership(binary, root):
             start = len(shell.output)
             os.kill(job, signal.SIGSTOP)
             shell.wait_for_normalized(b"Stopped", start=start)
+            shell.run_command(b"exit")
+            shell.wait_for_normalized(b"There are stopped jobs.", start=start)
+            shell.wait_for_normalized(b"An agent is still running.", start=start)
             shell.write(b"jobs \t")
             shell.wait_for_normalized(b"Completions", start=start)
             gate.write(b"j")
@@ -1128,7 +1319,8 @@ def main():
     executable = cjsh_binary_argument()
     if executable is None:
         sys.exit(2)
-    for check in (check_conversation, check_history, check_decisions, check_cancel, check_scope,
+    for check in (check_conversation, check_live_status, check_status_toggle, check_acp_status,
+                  check_exit_guard, check_history, check_decisions, check_cancel, check_scope,
                   check_pasted_keys, check_stream, check_ownership, check_pressure, check_failures,
                   check_helper_exit,
                   check_resume, check_mismatch, check_disabled, check_editing, check_search_recall,

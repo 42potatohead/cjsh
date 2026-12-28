@@ -103,6 +103,7 @@ static bool edit_update_status_message(ic_env_t* env, editor_t* eb) {
         return false;
     }
 
+    eb->status_frame_deadline_ms = 0;
     // A bracketed paste already batches redraws. Batch status callbacks too:
     // they may parse the input or search the filesystem for every character.
     // The next loop iteration after the paste ends updates the complete input.
@@ -496,7 +497,7 @@ edit_loop_entry:
                     (void)edit_query_screen_cursor_pos(env, &eb);
                 }
                 if (env->idle_timeout > 0 || eb.status_message_refresh_pending ||
-                    edit_prompt_refresh_enabled(env)) {
+                    eb.status_frame_deadline_ms > 0 || edit_prompt_refresh_enabled(env)) {
                     while (true) {
                         // A negative wait blocks until input arrives.
                         long idle_remaining =
@@ -515,6 +516,13 @@ edit_loop_entry:
                                 edit_milliseconds_until(eb.status_message_deadline_ms);
                             if (wait_ms < 0 || status_remaining < wait_ms) {
                                 wait_ms = status_remaining;
+                            }
+                        }
+                        if (eb.status_frame_deadline_ms > 0) {
+                            long frame_remaining =
+                                edit_milliseconds_until(eb.status_frame_deadline_ms);
+                            if (wait_ms < 0 || frame_remaining < wait_ms) {
+                                wait_ms = frame_remaining;
                             }
                         }
                         bool waiting_for_hint =
@@ -560,11 +568,23 @@ edit_loop_entry:
                             c = KEY_NONE;
                             break;
                         }
-                        if (eb.status_message_refresh_pending &&
+                        const bool status_due =
+                            eb.status_message_refresh_pending &&
                             env->status_message_callback != NULL &&
-                            edit_milliseconds_until(eb.status_message_deadline_ms) == 0) {
-                            eb.status_message_refresh_pending = false;
-                            env->status_message_debounce_active = true;
+                            edit_milliseconds_until(eb.status_message_deadline_ms) == 0;
+                        const bool frame_due =
+                            eb.status_frame_deadline_ms > 0 &&
+                            edit_milliseconds_until(eb.status_frame_deadline_ms) == 0;
+                        // A resize can occur between pasted input and the next status frame.
+                        if (frame_due && term_update_dim(env->term)) {
+                            c = KEY_EVENT_RESIZE;
+                            break;
+                        }
+                        if (status_due || frame_due) {
+                            if (status_due) {
+                                eb.status_message_refresh_pending = false;
+                            }
+                            env->status_message_debounce_active = status_due;
                             if (edit_update_status_message(env, &eb)) {
                                 edit_refresh(env, &eb);
                             }

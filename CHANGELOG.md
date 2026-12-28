@@ -42,6 +42,8 @@ date where available and the tag date otherwise, in the tag's local time zone.
 ### Added
 
 - Use `cjshopt agent-mode session` to keep a conversation open while you run shell commands. Supply a name, protocol, command, prefix and two keys.
+- Persistent sessions show the current activity, elapsed time and available usage figures. Reply lines start with the local time.
+- By default, `exit` and `Ctrl+D` warn you before stopping an active agent. Use `exit --force` to skip confirmation.
 
 ### Changed
 

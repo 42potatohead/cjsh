@@ -30,10 +30,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <exception>
+#include <iomanip>
+#include <ios>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -837,6 +842,47 @@ bool reporting_pending = false;
 
 }  // namespace
 
+bool animate_activity() {
+    return config::colors_enabled && ic_term_get_color_bits() > 1;
+}
+
+std::string activity_message(const std::string& label, std::chrono::steady_clock::duration elapsed,
+                             bool animate) {
+    const auto character_count = std::count_if(
+        label.begin(), label.end(), [](unsigned char ch) { return (ch & 0xC0) != 0x80; });
+    std::ostringstream message;
+    message << "[ic-info]";
+    // A soft light sweeps left to right, then pauses offscreen before repeating.
+    const double peak = std::fmod(std::chrono::duration<double>(elapsed).count() * 25.0,
+                                  static_cast<double>(character_count) + 35.0) -
+                        12.0;
+    size_t index = 0;
+    for (size_t offset = 0; offset < label.size(); ++index) {
+        if (animate) {
+            const double distance = static_cast<double>(index) - peak;
+            const auto brightness =
+                static_cast<unsigned int>(100.0 + 155.0 * std::exp(-distance * distance / 16.0));
+            message << "[color=#" << std::hex << std::setfill('0') << std::setw(6)
+                    << brightness * 0x010101U << "]";
+        }
+        // Escape literal text before the status renderer parses BBCode.
+        if (label[offset] == '[' || label[offset] == '\\') {
+            message << '\\';
+        }
+        message << label[offset++];
+        // Keep UTF-8 continuation bytes inside the same style span.
+        while (offset < label.size() &&
+               (static_cast<unsigned char>(label[offset]) & 0xC0) == 0x80) {
+            message << label[offset++];
+        }
+        if (animate) {
+            message << "[/]";
+        }
+    }
+    message << "[/]";
+    return message.str();
+}
+
 const char* create_below_syntax_message(const char* input_buffer, void*) {
     size_t cursor_pos = input_buffer != nullptr ? std::char_traits<char>::length(input_buffer) : 0;
     (void)ic_get_cursor_pos(&cursor_pos);
@@ -917,11 +963,37 @@ const char* create_below_syntax_message_at_cursor(const char* input_buffer, size
         (void)status_message.append(command_hint);
     }
 
-    if (!agent_session::preview().empty()) {
+    const auto& agent = agent_session::display();
+    const size_t columns = agent.action.empty() && agent.stats.empty() ? 0 : ic_term_columns();
+    const auto append_agent_row = [&](const std::string& text, const std::string& styled) {
         if (!status_message.empty()) {
             status_message.push_back('\n');
         }
-        status_message += literal_status_text(agent_session::preview());
+        if (columns > 2 && text.size() + 2 > columns) {
+            status_message +=
+                "[max-width=\"" + std::to_string(columns - 2) + ";left;;on\"]" + styled + "[/]";
+        } else {
+            status_message += styled;
+        }
+    };
+    if (!agent.action.empty()) {
+        const auto elapsed = std::chrono::steady_clock::now() - agent.started;
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+        const bool animate = animate_activity();
+        if (g_editor_status_callback) {
+            const auto interval = animate ? kActivityFrameMs : 1000;
+            ic_schedule_status_frame(static_cast<long>(interval - ms % interval));
+        }
+        std::string label = agent.action + " [" + std::to_string(ms / 1000) + "s]";
+        if (!agent.detail.empty()) {
+            label += ": " + prompt::caret_notation(sanitize_for_status(agent.detail), false);
+        }
+        append_agent_row(label, activity_message(label, elapsed, animate));
+    }
+    if (!agent.stats.empty()) {
+        const bool compact = columns > 0 && agent.stats.size() + 2 > columns;
+        const auto& stats = compact ? agent.compact_stats : agent.stats;
+        append_agent_row(stats, "[ic-status]" + literal_status_text(stats) + "[/]");
     }
     if (status_message.empty()) {
         return nullptr;

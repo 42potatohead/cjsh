@@ -1244,6 +1244,9 @@ void ic_set_status_message_debounce(long delay_ms);
 /// Schedule one delayed status callback for the active editor.
 /// Return false when the editor cannot schedule the callback.
 bool ic_schedule_status_message_refresh(void);
+/// Request another frame for this status without changing the input debounce delay.
+/// Call this function from the status callback for each frame you need.
+void ic_schedule_status_frame(long delay_ms);
 /// Return true while the editor runs the delayed status callback.
 bool ic_status_message_refresh_is_due(void);
 /// Cancel the pending delayed status callback.
@@ -1664,6 +1667,9 @@ void ic_term_underline_color_rgb(uint32_t color);
 
 /// Reset the text attributes.
 void ic_term_reset(void);
+
+/// Return the terminal width in columns, or zero if unknown.
+size_t ic_term_columns(void);
 
 /// Get the palette used by the terminal:
 /// This is usually initialized from the COLORTERM environment variable. The

@@ -170,6 +170,7 @@ typedef struct editor_s {
     int64_t idle_deadline_ms;            // shared idle deadline for the editor and nested menus
     int64_t refresh_deadline_ms;         // next prompt refresh tick
     int64_t status_message_deadline_ms;  // next delayed status refresh
+    int64_t status_frame_deadline_ms;    // independent of the syntax check after input
     ssize_t history_idx;                 // current index in the history
     bool last_arg_yank_active;           // whether yank-last-arg is cycling through history
     ssize_t last_arg_yank_history_idx;   // history index currently used for yank-last-arg
@@ -553,6 +554,14 @@ ic_public bool ic_schedule_status_message_refresh(void) {
         edit_deadline_after(edit_monotonic_time_ms(), env->status_message_debounce);
     eb->status_message_refresh_pending = true;
     return true;
+}
+
+ic_public void ic_schedule_status_frame(long delay_ms) {
+    ic_env_t* env = ic_get_env();
+    if (env != NULL && env->current_editor != NULL && !tty_focus_lost(env->tty)) {
+        env->current_editor->status_frame_deadline_ms =
+            edit_deadline_after(edit_monotonic_time_ms(), delay_ms);
+    }
 }
 
 ic_public bool ic_status_message_refresh_is_due(void) {

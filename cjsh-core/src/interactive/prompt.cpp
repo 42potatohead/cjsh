@@ -374,19 +374,6 @@ std::string build_default_terminal_title() {
     return title;
 }
 
-std::string format_time(const char* fmt) {
-    std::time_t now = std::time(nullptr);
-    std::tm tm_now{};
-    (void)localtime_r(&now, &tm_now);
-
-    char buffer[256];
-    size_t written = std::strftime(buffer, sizeof(buffer), fmt, &tm_now);
-    if (written == 0) {
-        return {};
-    }
-    return std::string(buffer, written);
-}
-
 std::string get_cwd(bool abbreviate_home, bool basename_only) {
     std::string dir = cjsh_filesystem::formatted_current_directory(abbreviate_home, basename_only);
     if (!basename_only && !config::is_posix_mode() &&
@@ -1278,6 +1265,19 @@ bool is_dumb_terminal() {
 }
 
 }  // namespace
+
+std::string format_time(const char* fmt) {
+    std::time_t now = std::time(nullptr);
+    std::tm tm_now{};
+    (void)localtime_r(&now, &tm_now);
+
+    char buffer[256];
+    size_t written = std::strftime(buffer, sizeof(buffer), fmt, &tm_now);
+    if (written == 0) {
+        return {};
+    }
+    return std::string(buffer, written);
+}
 
 std::string default_primary_prompt_template() {
     if (config::is_posix_mode() || (config::interactive_mode && is_dumb_terminal())) {

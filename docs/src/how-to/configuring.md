@@ -77,7 +77,7 @@ Run `cjshopt --help` for the full list. The options used most often:
 | `smart-cd` | Directory suggestions |
 | `history-directory`, `history-directory-subdirs`, `history-directory-parents` | History scope |
 | `history-search-case`, `set-history-max`, `set-completion-max` | History and completion limits |
-| `exit-confirmation` | When `exit` asks for confirmation |
+| `exit-confirmation` | When `exit` asks for confirmation, including while an [agent](editing.md#control-a-conversation) works |
 | `keybind` | Key bindings and profiles |
 | `style_def` | Syntax and prompt styles |
 | `dialect` | Select `cjsh`, `posix` (alias `sh`), `bash`, or `zsh` at runtime. Use `cjshopt dialect status` to check the selection. |

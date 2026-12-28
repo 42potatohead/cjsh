@@ -357,6 +357,10 @@ before a message or press
 to send the current buffer.
 The first message starts the server in the current directory.
 The server keeps that directory after you change directories.
+Each reply line starts with the local time.
+The status line shows the current activity and elapsed time.
+The next line shows the model and any usage figures the server supplies.
+.PP
 Press
 .B Alt+V
 to review requests that the server sends.
@@ -368,6 +372,20 @@ to inspect the session,
 to cancel the current turn, or
 .B cjshopt agent\-mode stop
 to end the session.
+.PP
+By default,
+.B exit
+and
+.B Ctrl+D
+warn you if the agent is working or waiting for review.
+Repeat
+.B exit
+immediately to confirm.
+Use
+.B exit \-\-force
+or
+.B exit \-f
+to skip confirmation.
 .PP
 .B Alt+A
 uses a one\-shot executor.

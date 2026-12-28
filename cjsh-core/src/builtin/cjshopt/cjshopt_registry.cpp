@@ -155,7 +155,7 @@ const std::vector<CjshoptSubcommandDescriptor>& cjshopt_subcommands() {
            {"Control when exit requires confirmation (default: smart)."}}},
          "Control when exit requires confirmation",
          "Control exit confirmation",
-         {{"smart", "Confirm only when running or stopped jobs exist"},
+         {{"smart", "Confirm for running or stopped jobs and active agent turns"},
           {"always", "Confirm every exit request"},
           {"never", "Never confirm exit requests"},
           {"status", "Show current mode"}}},

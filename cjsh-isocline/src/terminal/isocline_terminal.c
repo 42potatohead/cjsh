@@ -319,6 +319,12 @@ ic_public void ic_term_style(const char* style) {
     term_set_attr(env->term, bbcode_style(env->bbcode, style));
 }
 
+ic_public size_t ic_term_columns(void) {
+    ic_env_t* env = ic_get_env();
+    const ssize_t width = env != NULL && env->term != NULL ? term_get_width(env->term) : 0;
+    return width > 0 ? (size_t)width : 0;
+}
+
 ic_public int ic_term_get_color_bits(void) {
     ic_env_t* env = ic_get_env();
     if (env == NULL || env->term == NULL) {

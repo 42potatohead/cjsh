@@ -31,6 +31,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -49,6 +50,7 @@
 #include "agent_transport.h"
 #include "isocline.h"
 #include "main_loop.h"
+#include "numeric_utils.h"
 #include "prompt.h"
 #include "unicode.h"
 
@@ -65,6 +67,7 @@ std::string request_key(const Value& id) {
 }
 
 struct Stream {
+    bool reply{false};
     std::string fragment;
     size_t published{0};
     std::uint64_t checksum{0};
@@ -135,7 +138,50 @@ std::string working_directory() {
     return error ? std::string() : path.string();
 }
 
-std::string preview_text;
+// A status label must fit on a short line and end between UTF-8 characters.
+std::string brief(std::string_view text) {
+    if (text.size() <= 120) {
+        return Stream{}.clean(text);
+    }
+    size_t end = 117;
+    while ((text[end] & 0xc0) == 0x80) {
+        --end;
+    }
+    return Stream{}.clean(text.substr(0, end)) + "...";
+}
+
+std::string count_text(const Value& value) {
+    const auto raw = value.raw;
+    return raw.size() <= 20 && raw.find_first_not_of("0123456789") == std::string_view::npos
+               ? std::string(raw)
+               : "";
+}
+
+std::string quota_window(const Value& window) {
+    long used;
+    if (!numeric_utils::parse_long_strict(window["usedPercent"].raw, used) || used < 0 ||
+        used > 100) {
+        return {};
+    }
+    std::string duration;
+    long minutes;
+    if (numeric_utils::parse_long_strict(window["windowDurationMins"].raw, minutes) &&
+        minutes > 0) {
+        duration = minutes % 1440 == 0 ? std::to_string(minutes / 1440) + "d "
+                   : minutes % 60 == 0 ? std::to_string(minutes / 60) + "h "
+                                       : std::to_string(minutes) + "m ";
+    }
+    return duration + std::to_string(100 - used) + "%";
+}
+
+std::string acp_model(const Value& options) {
+    for (const auto& option : options.items) {
+        if (option["category"].text == "model" || option["id"].text == "model") {
+            return brief(option["currentValue"].text);
+        }
+    }
+    return {};
+}
 
 struct Session {
     explicit Session(const Config& config)
@@ -160,6 +206,7 @@ struct Session {
     std::string request;
     std::string request_id;
     std::string interrupt_id;
+    std::string limits_id;
     unsigned sequence{0};
     bool failed{false};
     bool cancelling{false};
@@ -175,6 +222,10 @@ struct Session {
     bool wake_pending{false};
     std::map<std::string, Stream> streams;
     std::string preview;
+    std::chrono::steady_clock::time_point started;
+    std::string action, detail, active_item, plan;
+    std::string tokens, primary, secondary, cost;
+    Display displayed;  // Only the editor reads and writes this snapshot.
     std::deque<Review> pending;
     std::map<std::string, std::string> changes;
     unsigned review_serial{0};
@@ -182,12 +233,102 @@ struct Session {
     unsigned long confirm_key{0};
     size_t confirm_choice{0};
 
-    void notice(std::string_view text) {
-        lines.push_back(label + prompt::caret_notation(text, true));
+    bool busy() const {
+        return !failed && (!turn.empty() || !request.empty());
+    }
+
+    std::string stats(bool compact = false) const {
+        std::string result;
+        auto add = [&](const std::string& field) {
+            if (!result.empty()) {
+                result += " · ";
+            }
+            result += field;
+        };
+        if (!model.empty() && !thread.empty() && request != "session/set_model") {
+            add((compact ? "" : "Model ") + brief(model));
+        }
+        if (!tokens.empty()) {
+            if (acp) {
+                add(compact ? tokens + " ctx" : "Context " + tokens + " tokens");
+            } else {
+                add(compact ? tokens + " tok" : "Tokens " + tokens);
+            }
+        }
+        if (!primary.empty() || !secondary.empty()) {
+            std::string limits = primary;
+            if (!primary.empty() && !secondary.empty()) {
+                limits += compact ? ", " : " left, ";
+            }
+            add((compact ? "" : "Quota ") + limits + secondary + " left");
+        }
+        if (!cost.empty()) {
+            add((compact ? "" : "Cost ") + cost);
+        }
+        return prompt::caret_notation(result, false);
+    }
+
+    Display snapshot() const {
+        if (failed) {
+            return {};
+        }
+        Display display{started, {}, {}, stats(), stats(true)};
+        if (!busy()) {
+            return display;
+        }
+        if (cancelling) {
+            display.action = "Interrupting";
+        } else if (!pending.empty()) {
+            display.action = "Review";
+            display.detail = review_key + " (" + std::to_string(pending.size()) + " pending)";
+        } else if (turn.empty()) {
+            display.action = thread.empty() && !resume_id.empty() ? "Resuming" : "Starting";
+        } else if (!action.empty()) {
+            display.action = action;
+            display.detail = preview.empty() ? detail : preview;
+        } else if (!plan.empty()) {
+            display.action = "Following plan";
+            display.detail = plan;
+        } else {
+            display.action = "Thinking";
+        }
+        return display;
+    }
+
+    void activity(std::string_view id, std::string_view name, std::string_view description = {}) {
+        active_item = id;
+        action = name;
+        detail = brief(description);
+        preview.clear();
+    }
+
+    void update_plan(const Value& entries) {
+        plan.clear();
+        for (const auto& step : entries.items) {
+            if (step["status"].text == (acp ? "in_progress" : "inProgress")) {
+                plan = brief(step[acp ? "content" : "step"].text);
+                break;
+            }
+        }
+    }
+
+    void update_limits(const Value& limits) {
+        const auto& bucket = limits["limitId"].text;
+        if (!bucket.empty() && bucket != "codex") {
+            return;
+        }
+        limits_id.clear();
+        primary = quota_window(limits["primary"]);
+        secondary = quota_window(limits["secondary"]);
+    }
+
+    void notice(std::string_view text, bool reply = false) {
+        lines.push_back((reply ? prompt::format_time("%H:%M:%S  ") : label) +
+                        prompt::caret_notation(text, true));
         queued += lines.back().size();
     }
 
-    void line(std::string_view text) {
+    void line(std::string_view text, bool reply = false) {
         if (omitted) {
             return;
         }
@@ -196,12 +337,12 @@ struct Session {
             omitted = true;
             notice("cjsh omitted excess output.");
         } else {
-            notice(text);
+            notice(text, reply);
         }
     }
 
     void publish(Stream& stream, bool newline) {
-        line(stream.fragment);
+        line(stream.fragment, stream.reply);
         if (newline) {
             stream.fragment.push_back('\n');
         }
@@ -235,7 +376,7 @@ struct Session {
         while (start < fragment.size() && (fragment[start] & 0xc0) == 0x80) {
             ++start;
         }
-        preview = fragment.empty() ? "" : label + fragment.substr(start);
+        preview = fragment.substr(start);
     }
 
     void append(Stream& stream, std::string_view raw) {
@@ -259,7 +400,7 @@ struct Session {
             append_text(stream, remaining);
         }
         if (!stream.fragment.empty()) {
-            line(stream.fragment);
+            line(stream.fragment, stream.reply);
         }
         preview.clear();
     }
@@ -269,6 +410,8 @@ struct Session {
             finish(stream);
         }
         streams.clear();
+        activity({}, {});
+        plan.clear();
         changes.clear();
         pending.clear();
         armed = 0;
@@ -457,9 +600,12 @@ struct Session {
             notice("Resumed the saved session without replaying its transcript.");
         }
         const auto& models = result["models"];
-        const auto& current = models["currentModelId"].text;
+        auto current = acp_model(result["configOptions"]);
+        if (current.empty()) {
+            current = models["currentModelId"].text;
+        }
         if (model.empty()) {
-            model = current.substr(0, 256);
+            model = brief(current);
         } else if (model != current) {
             const auto& available = models["availableModels"].items;
             if (std::none_of(available.begin(), available.end(), [&](const Value& option) {
@@ -480,6 +626,28 @@ struct Session {
         }
         const auto& update = params["update"];
         const auto& kind = update["sessionUpdate"].text;
+        if (kind == "usage_update") {
+            const auto used = count_text(update["used"]);
+            const auto size = count_text(update["size"]);
+            if (!used.empty() && !size.empty()) {
+                tokens = used + "/" + size;
+            }
+            const auto& price = update["cost"];
+            const auto amount = price["amount"].raw;
+            const auto& currency = price["currency"].text;
+            if (!amount.empty() && amount.size() <= 24 && amount.front() >= '0' &&
+                amount.front() <= '9' && !currency.empty() && currency.size() <= 20) {
+                cost = std::string(amount) + " " + brief(currency);
+            }
+            return true;
+        }
+        if (kind == "config_option_update") {
+            const auto selected = acp_model(update["configOptions"]);
+            if (!selected.empty()) {
+                model = selected;
+            }
+            return true;
+        }
         if (kind == "available_commands_update") {
             commands.clear();
             for (const auto& command : update["availableCommands"].items) {
@@ -497,8 +665,15 @@ struct Session {
             accept();
         }
         const auto& content = update["content"];
-        if (kind == "agent_message_chunk" && content["type"].text == "text") {
-            append(streams["reply"], content["text"].text);
+        if (kind == "plan") {
+            update_plan(update["entries"]);
+        } else if (kind == "agent_thought_chunk") {
+            activity({}, {});
+        } else if (kind == "agent_message_chunk" && content["type"].text == "text") {
+            activity("reply", "Writing reply");
+            auto& stream = streams["reply"];
+            stream.reply = true;
+            append(stream, content["text"].text);
         } else if (kind == "tool_call" || kind == "tool_call_update") {
             if (streams.count("reply")) {
                 finish(streams["reply"]);
@@ -506,6 +681,17 @@ struct Session {
             }
             const auto& title = update["title"].text;
             const auto& status = update["status"].text;
+            const auto& id = update["toolCallId"].text;
+            if (id.size() > 256) {
+                return fail();
+            }
+            if (status == "completed" || status == "failed") {
+                if (active_item == id) {
+                    activity({}, {});
+                }
+            } else if (!title.empty() || id != active_item) {
+                activity(id, "Running", title);
+            }
             if (!title.empty() || !status.empty()) {
                 line("Tool " + (title.empty() ? update["toolCallId"].text : title) + " " + status);
             }
@@ -539,6 +725,13 @@ struct Session {
         }
         const auto id = message["id"].raw;
         const auto& result = message["result"];
+        if (!limits_id.empty() && id == limits_id) {
+            limits_id.clear();
+            if (result["rateLimits"].is('{')) {
+                update_limits(result["rateLimits"]);
+            }
+            return true;
+        }
         if (id == interrupt_id) {
             if (!message["error"].raw.empty()) {
                 cancelling = false;
@@ -593,6 +786,13 @@ struct Session {
                 notice("Resumed the saved thread without replaying its transcript.");
             }
             thread = id;
+            // Read the initial limits once. The turn does not wait for the account response.
+            if (primary.empty() && secondary.empty()) {
+                limits_id = std::to_string(++sequence);
+                if (!send("{\"id\":" + limits_id + ",\"method\":\"account/rateLimits/read\"}")) {
+                    return false;
+                }
+            }
             return prompt();
         }
         if (request == "turn/start") {
@@ -716,6 +916,10 @@ struct Session {
         if (acp && method == "session/update") {
             return acp_event(params);
         }
+        if (!acp && method == "account/rateLimits/updated") {
+            update_limits(params["rateLimits"]);
+            return true;
+        }
         if (!acp && (thread.empty() || params["threadId"].text != thread)) {
             return true;
         }
@@ -738,6 +942,21 @@ struct Session {
         if (turn.empty() || turn != params["turnId"].text) {
             return true;
         }
+        if (method == "thread/tokenUsage/updated") {
+            const auto count = count_text(params["tokenUsage"]["total"]["totalTokens"]);
+            if (!count.empty()) {
+                tokens = count;
+            }
+            return true;
+        }
+        if (method == "model/rerouted" && !params["toModel"].text.empty()) {
+            model = brief(params["toModel"].text);
+            return true;
+        }
+        if (method == "turn/plan/updated") {
+            update_plan(params["plan"]);
+            return true;
+        }
         const auto& item = params["item"];
         const auto& id = method == "item/completed" || method == "item/started"
                              ? item["id"].text
@@ -749,28 +968,47 @@ struct Session {
         if (method == "item/fileChange/patchUpdated") {
             return patch(id, params["changes"], false);
         }
+        if (method == "item/completed" && active_item == id) {
+            activity({}, {});
+        }
         if (type == "fileChange") {
+            if (method == "item/started" && !item["changes"].items.empty()) {
+                activity(id, "Editing", item["changes"].items.front()["path"].text);
+            }
             return patch(id, item["changes"], method == "item/completed");
         }
         if (method == "item/started") {
             if (type == "commandExecution") {
+                activity(id, "Running", item["command"].text);
                 line("Command " + item["command"].text);
             } else if (type == "mcpToolCall" || type == "dynamicToolCall" ||
                        type == "collabAgentToolCall") {
+                activity(id, "Running", item["tool"].text);
                 line("Tool " + item["tool"].text);
             } else if (type == "webSearch") {
+                activity(id, "Searching", item["query"].text);
                 line("Search " + item["query"].text);
+            } else if (type == "reasoning") {
+                activity({}, {});
             }
         } else if (method == "item/agentMessage/delta" ||
                    method == "item/commandExecution/outputDelta") {
             if (streams.size() >= 64 && !streams.count(id)) {
                 return fail();
             }
-            append(streams[id], params["delta"].text);
+            auto& stream = streams[id];
+            if (method == "item/agentMessage/delta") {
+                stream.reply = true;
+                activity(id, "Writing reply");
+            } else if (id != active_item) {
+                activity(id, "Running");
+            }
+            append(stream, params["delta"].text);
         } else if (method == "item/completed") {
             if (type == "agentMessage" || type == "commandExecution") {
-                finish(streams[id],
-                       item[type == "agentMessage" ? "text" : "aggregatedOutput"].text);
+                auto& stream = streams[id];
+                stream.reply = type == "agentMessage";
+                finish(stream, item[stream.reply ? "text" : "aggregatedOutput"].text);
                 streams.erase(id);
                 if (type == "commandExecution" && !item["exitCode"].raw.empty()) {
                     line("Command exit " + std::string(item["exitCode"].raw));
@@ -830,6 +1068,14 @@ bool running() {
     return owner();
 }
 
+bool busy() {
+    if (!owner()) {
+        return false;
+    }
+    std::lock_guard<std::mutex> guard(active->mutex);
+    return active->busy();
+}
+
 bool owns_child(pid_t pid) {
     return owner() && active->transport.owns(pid);
 }
@@ -872,6 +1118,10 @@ bool submit(Config& config, const std::string& query, const std::string& entry) 
         (void)ic_queue_notification("Agent busy. cjsh kept your draft.");
         return false;
     }
+    if (session.turn.empty()) {
+        session.started = std::chrono::steady_clock::now();
+    }
+    session.wake_editor();
     session.query = query;
     session.entry = entry;
     if (start) {
@@ -934,11 +1184,7 @@ void drain() {
         } else {
             ic_notify_readline();
         }
-        preview_text = session.preview;
-        if (!session.pending.empty()) {
-            preview_text = session.label + std::to_string(session.pending.size()) +
-                           " pending. Press " + session.review_key + " to review.";
-        }
+        session.displayed = session.snapshot();
     }
     for (const auto& entry : saved) {
         record_agent_query(entry);
@@ -948,8 +1194,9 @@ void drain() {
     }
 }
 
-const std::string& preview() {
-    return preview_text;
+const Display& display() {
+    static const Display empty;
+    return owner() ? active->displayed : empty;
 }
 
 void review() {
@@ -961,7 +1208,6 @@ void review() {
     if (!session.draft.empty() && ic_get_buffer() && !*ic_get_buffer() &&
         ic_set_buffer(session.draft.c_str()) && ic_set_cursor_pos(session.draft.size())) {
         session.draft.clear();
-        preview_text.clear();
         return;
     }
     if (session.pending.empty()) {
@@ -1008,6 +1254,7 @@ bool interrupt() {
         return false;
     }
     session.cancelling = true;
+    session.wake_editor();
     session.armed = 0;
     while (!session.pending.empty()) {
         auto review = std::move(session.pending.front());
@@ -1033,7 +1280,6 @@ void stop() {
             record_agent_query(entry);
         }
         active.reset();
-        preview_text.clear();
     }
 }
 
@@ -1048,11 +1294,10 @@ std::string status() {
                         : !session.turn.empty()    ? "running"
                         : !session.request.empty() ? "starting"
                                                    : "idle";
+    const auto stats = session.stats();
     return state + " in " + prompt::caret_notation(session.directory, false) + "  ID " +
            prompt::caret_notation(session.thread, false) + "  Pending " +
-           std::to_string(session.pending.size()) +
-           (session.model.empty() ? ""
-                                  : "  Model " + prompt::caret_notation(session.model, false)) +
+           std::to_string(session.pending.size()) + (stats.empty() ? "" : "  " + stats) +
            prompt::caret_notation(session.commands, false);
 }
 

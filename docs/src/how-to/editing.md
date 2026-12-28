@@ -375,11 +375,11 @@ Install and authenticate the CLI you want to use. Choose a display name and supp
 | `--key` | Send the current buffer. |
 | `--review-key` | Review a request or recover a rejected message. |
 
-The name only labels output. It selects no program, protocol or settings.
+cjsh uses the name to label tools, requests and notices. The name selects no program, protocol or settings.
 Use up to 64 bytes for the name. Avoid square brackets and an initial `-`. The word `off` removes the configuration.
 Use one of these examples in your shell or adapt it for `~/.cjshrc`.
 
-For Codex, this example enables steering and labels replies `[work]`.
+This Codex example enables steering and uses the label `[work]` for notices.
 
 ```bash
 cjshopt agent-mode session work --protocol codex --command 'codex app-server' \
@@ -411,8 +411,9 @@ git status --short
 ```
 
 cjsh sends the message as text. The intervening shell command and its output stay in the terminal.
-Replies appear above the editor. During a foreground command, cjsh reads the server pipes and waits to display replies.
-The status line previews unfinished text. cjsh reports excess output that it omits.
+Replies appear above the editor. Each reply line starts with the local time in `HH:MM:SS` format.
+During a foreground command, cjsh reads the server pipes and waits to display replies.
+cjsh reports excess output that it omits.
 
 !!! warning "History and tool access"
     Shell history includes submitted prompts from both modes, with their prefixes. Avoid secrets in prompts.
@@ -420,16 +421,40 @@ The status line previews unfinished text. cjsh reports excess output that it omi
     It can run a tool without asking cjsh for approval. Check the server policy before you send a prompt.
     Avoid editing the same files as the agent.
 
+### Read the status line
+
+During a turn, the moving highlight shows the current activity and elapsed time.
+For example, you can see a command, a plan step, a request for review or a partial reply.
+The next line shows the figures that the server supplies. Here is an example.
+
+```text
+Running [2s]: git status
+Model small · Tokens 12345 · Quota 5h 75% left, 7d 92% left
+```
+
+- Codex can report the token total for the thread and the percentage of quota left for each window.
+- ACP servers can report context use, context capacity and cost.
+- cjsh omits unavailable figures. It keeps the latest figures visible between turns.
+
+On narrow terminals, cjsh shortens the labels and marks clipped text with `...`.
+Run `cjshopt agent-mode status` to see all available figures.
+Use `--no-color` to keep the timer without the moving highlight.
+Use `cjshopt status-line off` to hide both lines.
+
 ### Control a conversation
 
 | Action | Effect |
 | --- | --- |
-| `cjshopt agent-mode status` | Show the name, program, protocol, steering setting and controls. An active session also shows its directory, state, ID and pending requests. |
+| `cjshopt agent-mode status` | Show the name, program, protocol, steering setting and controls. An active session also shows its directory, state, ID, pending requests and available usage figures. |
 | `cjshopt agent-mode interrupt` | Request cancellation of the active turn. Wait for confirmation from the server. `Ctrl+C` still controls the editor or foreground job. |
 | `cjshopt agent-mode stop` | End the session. The next message starts a new conversation in the current directory. |
 | `cjshopt agent-mode session off` | End the session and remove its settings. Keep the one-shot executors. |
 | `cjshopt agent-mode off` | Stop the server and disable both modes. `on` restores their settings. |
 | `cjshopt agent-mode reset` | Stop the server and clear both configurations. Restore the default one-shot key. |
+
+By default, `exit` and `Ctrl+D` warn you if an agent is still working or waiting for review.
+Repeat `exit` immediately to confirm. Use `exit --force` or `exit -f` to skip the warning.
+An idle conversation does not trigger this warning. `cjshopt exit-confirmation never` disables it.
 
 The session keeps its original directory after `cd`. cjsh shows that directory when it differs.
 Stop the session before you switch projects or change its settings.

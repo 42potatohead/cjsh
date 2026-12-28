@@ -61,6 +61,9 @@
 namespace {
 
 bool has_zsh_alternation_group(std::string_view text) {
+    if (shell && shell->get_shell_option(ShellOption::ShGlob)) {
+        return false;
+    }
     size_t depth = 0;
     bool escaped = false;
     for (const char ch : text) {
@@ -825,7 +828,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
 
     std::string unescaped = remove_escape_markers(pattern);
     std::string_view qualifiers;
-    if (config::is_zsh_mode()) {
+    if (config::is_zsh_mode() && (!shell || !shell->get_shell_option(ShellOption::ShGlob))) {
         const size_t open = pattern.rfind('(');
         if (open != std::string::npos &&
             syntax::is_zsh_glob_qualifier(std::string_view(pattern).substr(open))) {

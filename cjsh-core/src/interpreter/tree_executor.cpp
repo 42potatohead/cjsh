@@ -2214,7 +2214,15 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     if (sourced_file) {
         ++sourced_file_depth;
     }
-    syntax::GrammarRules rules = syntax::current_grammar_rules();
+    const auto input_rules = [input_text, sourced_file] {
+        auto rules = syntax::current_grammar_rules();
+        if (input_text && !sourced_file && config::is_zsh_mode() && config::commands_from_stdin &&
+            shell->get_interactive_mode()) {
+            rules.comments = shell->get_shell_option(ShellOption::InteractiveComments);
+        }
+        return rules;
+    };
+    syntax::GrammarRules rules = input_rules();
     size_t base = 0;  // the offset in source of the text that the parser reads
     std::optional<syntax::Parser> tree;
     tree.emplace(std::string_view(source), syntax::with_runtime_extensions(rules));
@@ -2451,7 +2459,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
             return status;
         }
         // cjshopt dialect and shopt can change the grammar for the next command.
-        const syntax::GrammarRules current = syntax::current_grammar_rules();
+        const syntax::GrammarRules current = input_rules();
         if (std::memcmp(&current, &rules, sizeof(rules)) != 0) {
             rules = current;
             base = begin;
@@ -3285,6 +3293,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             shift_spans(list, begin);
             definition->tree_list = std::make_shared<const syntax::List>(std::move(list));
             definition->function_keyword = command.function_keyword;
+            if (config::is_zsh_mode()) {
+                definition->emulation = shell->zsh.options.sticky;
+            }
             definition->header_lines = count_lines(source, command.span.begin, begin);
             definition->tree_line = line + definition->header_lines;
             definition->defined_source =

@@ -38,6 +38,7 @@
 #include <vector>
 
 enum class ShellOption : std::uint8_t;
+struct ZshEmulation;
 
 namespace config {
 
@@ -50,12 +51,18 @@ enum class ShellDialect : std::uint8_t {
     Zsh
 };
 
+struct ZshOptionState {
+    std::string_view emulation = "zsh";
+    std::shared_ptr<const ::ZshEmulation> sticky;
+};
+
 // Captures the target dialect and init-time explicit script-option overrides for
 // functions, traps, bindings, completions, and prompt variables created in one
 // scoped dialect evaluation.
 struct StickyDialectContext {
     ShellDialect dialect = ShellDialect::Cjsh;
     std::vector<std::pair<::ShellOption, bool>> option_overrides;
+    ZshOptionState zsh_options;
 };
 
 using StickyDialectPtr = std::shared_ptr<const StickyDialectContext>;

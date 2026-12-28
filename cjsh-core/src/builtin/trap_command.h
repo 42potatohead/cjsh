@@ -35,7 +35,30 @@
 #include <string>
 #include <vector>
 
+#include "shell_dialect.h"
+
 class Shell;
+
+class ZshTrapScope {
+   public:
+    ZshTrapScope();
+    ~ZshTrapScope();
+    ZshTrapScope(const ZshTrapScope&) = delete;
+    ZshTrapScope& operator=(const ZshTrapScope&) = delete;
+    void remember(int signal);
+    void execute_exit(int status);
+
+   private:
+    struct Change {
+        int signal;
+        bool local;
+        std::optional<std::string> action;
+        config::StickyDialectPtr dialect;
+    };
+    ZshTrapScope* previous;
+    std::vector<Change> changes;
+    bool zerr_name;
+};
 
 void trap_manager_execute_trap(int signal);
 

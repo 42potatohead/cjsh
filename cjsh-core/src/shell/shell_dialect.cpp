@@ -401,10 +401,7 @@ void push_scoped_frame(ShellDialect target, StickyDialectPtr sticky, bool stamp_
             enforce_mode_invariants();
         }
         if (shell != nullptr) {
-            const auto& overrides = stack.back().sticky_context
-                                        ? stack.back().sticky_context->option_overrides
-                                        : std::vector<std::pair<ShellOption, bool>>{};
-            shell->apply_scoped_dialect_options(target, overrides);
+            shell->apply_scoped_dialect_options(target, stack.back().sticky_context);
         }
     }
 
@@ -463,6 +460,7 @@ ScopedDialect::~ScopedDialect() {
         return;
     }
     if (capture_overrides_ && mutable_context_ && shell != nullptr) {
+        mutable_context_->zsh_options = shell->zsh.options;
         mutable_context_->option_overrides =
             shell->collect_scoped_option_overrides(target_dialect_);
     }

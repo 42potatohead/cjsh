@@ -50,5 +50,6 @@ std::string zsh_option_flags(const Shell& owner);
 void print_zsh_options(const Shell& owner, bool reusable);
 bool zsh_option_enabled(const std::string& name, Shell* shell);
 int setopt_command(const std::vector<std::string>& args, Shell* shell);
+int emulate_command(const std::vector<std::string>& args, Shell* shell);
 int shopt_command(const std::vector<std::string>& args, Shell* shell);
 #endif

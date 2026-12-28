@@ -658,6 +658,25 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   Use `${=text-one two}` to split the default value too. Use `${==text}` to suppress shell word splitting.
 - Use `${(s.:.)text}` to split on colons. Use `${(s::)text}` to split into characters.
 - Use `${(P)name}` to expand the parameter that `name` identifies.
+- Use `set -s` to sort new arguments in ascending order. Use `set +s` for descending order.
+- Use `set -A name` to replace an array. Use `set +A name` to keep trailing elements when you supply fewer values.
+- Use `set +` to list parameter names and clear positional parameters.
+  `typeset` lists attributes and values. `typeset +` omits values.
+- Use `argv` to read or assign positional parameters.
+  `ARGC` gives the number of parameters. `status` gives the last exit status.
+  `1=red` replaces the first argument. `2+=(x y)` inserts two arguments after the second one.
+  `0=name` changes the invocation name. A function restores the caller's name when `FUNCTION_ARGZERO` is active.
+- The shell expands command arguments before prefix assignments.
+  In `1=red print -r -- "$1"`, `print` receives the previous first argument.
+  A prefix assignment to a numbered argument persists after a builtin or function runs.
+  An external command leaves the caller's arguments unchanged.
+  `command -v` and `command -V` run in the shell. With `POSIX_BUILTINS`, `command` can also select a builtin.
+  If `command` has no program name, it ignores its prefix assignments. With a redirection, it applies them to the shell.
+  If the option list contains an invalid flag, Zsh treats the first option word as the program name.
+- Use `funcstack` for the call stack, with the current function first.
+  `functrace` shows the caller and line for each frame. `funcfiletrace` gives the corresponding file and line.
+  `funcsourcetrace` shows where each function starts.
+  `zsh_eval_context` lists evaluation contexts from the outermost to the innermost. `ZSH_EVAL_CONTEXT` joins them with colons.
 - With `set -x`, Zsh traces a declaration and its assignments on one line.
   For `typeset x=3`, the trace shows `x=3`. For `typeset "x=3"`, it shows `'x=3'`.
 - Use `${(t)name}` to read the parameter type and attributes. For example, a local indexed array gives `array-local`.
@@ -694,6 +713,7 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `typeset -f name` to print a function definition. Use `typeset +f name` to print only its name.
   Use `typeset -ft name` to trace calls to the function. Use `typeset -f +t name` to stop the trace.
 - Use `typeset -H name` to omit a value from `typeset -p` output.
+  The `set` and `typeset` listings omit that value too. `typeset name` still prints it.
   Use `typeset +H name` to show the value again. This attribute does not restrict access to the value.
 - Use `${(o)a}` for ascending order or `${(O)a}` for descending order.
 - Use `typeset -E 3 amount=12.345` to display `1.23e+01` in scientific notation.
@@ -712,6 +732,13 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `(#b)` and `(#B)` with `EXTENDED_GLOB` to start and stop capture of parenthesized patterns.
   Read `match`, `mbegin`, and `mend` for each capture and its character positions.
   Use `(#m)` to record the whole match in `MATCH`, `MBEGIN`, and `MEND`.
+- Use `setopt KSH_ZERO_SUBSCRIPT` to make subscript zero select the first element in a one-based array.
+  `KSH_ARRAYS` starts array indices at zero and makes an unsubscripted array reference select one element.
+  Both options keep `$1` as the first positional parameter.
+- Use `a[(r)pattern]=value` to replace the first matching element.
+  Use `(R)` to search from the end.
+  `unset 'argv[2]'` keeps the argument in place and clears its value.
+  `unset 'text[2]'` removes the second character from a scalar.
 - Use `setopt KSH_GLOB` to enable extended pattern groups such as `@(one|two)`.
 - Use `print -l -- "$@"` to print one argument per line.
 - Apply `:h`, `:t`, `:r`, `:e`, `:l`, and `:u` to parameters. For example, `${path:t:r}` removes the directory and final extension.
@@ -752,7 +779,7 @@ If `LOCAL_OPTIONS` is active when a function returns, Zsh restores the options f
 If `LOCAL_TRAPS` is active at the first change to a signal, the function restores that trap on return.
 An `EXIT` trap that a function sets runs when the function returns.
 
-Options for scripts include `ALIASES`, `ALL_EXPORT`, `AUTO_CD`, `ERR_EXIT`, `FUNCTION_ARGZERO`, `KSH_ARRAYS`, `PIPE_FAIL`, `SH_WORD_SPLIT`, `UNSET`, `VERBOSE`, and `XTRACE`.
+Options for scripts include `ALIASES`, `ALL_EXPORT`, `AUTO_CD`, `ERR_EXIT`, `FUNCTION_ARGZERO`, `KSH_ARRAYS`, `KSH_ZERO_SUBSCRIPT`, `PIPE_FAIL`, `SH_WORD_SPLIT`, `UNSET`, `VERBOSE`, and `XTRACE`.
 For filename generation, use `BAD_PATTERN`, `CASE_GLOB`, `EXTENDED_GLOB`, `GLOB`, `GLOB_DOTS`, `GLOB_SUBST`, `KSH_GLOB`, `NOMATCH`, or `NULL_GLOB`.
 
 ## Experimental Bash dialect

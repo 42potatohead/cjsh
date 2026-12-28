@@ -723,7 +723,8 @@ Word Parser::scan_word() {
                 (word.parts.size() == 1 || rules_.dialect == config::ShellDialect::Zsh)) {
                 const std::string_view text =
                     source_.substr(word.span.begin, pos_ - word.span.begin);
-                const auto equals = assignment_equals(text, true);
+                const auto equals =
+                    assignment_equals(text, true, rules_.dialect == config::ShellDialect::Zsh);
                 if (equals && *equals + 1 == text.size()) {
                     if (!rules_.array_assignment) {
                         if (scan_ != nullptr) {
@@ -824,7 +825,7 @@ bool Parser::at_zsh_qualifier(size_t begin) const {
         return false;
     }
     const auto prefix = source_.substr(begin, pos_ - begin);
-    if (prefix.back() == '=' && assignment_equals(prefix, true) == prefix.size() - 1) {
+    if (prefix.back() == '=' && assignment_equals(prefix, true, true) == prefix.size() - 1) {
         return false;
     }
     const auto close = source_.find(')', pos_ + 1);
@@ -906,7 +907,8 @@ void Parser::scan_word_discard_ast(Token& token) {
                 ((all_literal && literal_count == 1) ||
                  rules_.dialect == config::ShellDialect::Zsh)) {
                 const std::string_view text = source_.substr(word_begin, pos_ - word_begin);
-                const auto equals = assignment_equals(text, true);
+                const auto equals =
+                    assignment_equals(text, true, rules_.dialect == config::ShellDialect::Zsh);
                 if (equals && *equals + 1 == text.size()) {
                     if (!rules_.array_assignment) {
                         break;  // A tolerant POSIX scan ends the word before (.

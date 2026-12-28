@@ -632,7 +632,7 @@ ProcessSubstitutionResources setup_process_substitutions(
         }
         // The trace shows the path that the command gets, as in Bash.
         if (!cmd.args.empty() && !cmd.tree_action && !cmd.traced) {
-            shell->trace_command(cmd.args, cmd.assignment_word_count);
+            shell->trace_command(cmd);
         }
     } catch (...) {
         // roll back helpers already launched before propagating a partial setup

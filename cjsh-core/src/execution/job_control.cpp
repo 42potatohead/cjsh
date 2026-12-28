@@ -997,6 +997,14 @@ void JobManager::cleanup_finished_jobs(bool at_prompt) {
     allow_deferred_notifications = false;
 }
 
+// The jobs builtin can still list the jobs of the parent.
+void JobManager::discard_wait_statuses() {
+    completed_pid_statuses.clear();
+    for (const auto& [id, job] : jobs) {
+        job->waitable = false;
+    }
+}
+
 // gate editor typeahead using the current foreground job's stdin-signal state.
 // eligibility alone is insufficient; retain a short grace period after a signal
 // so the editor does not immediately consume input intended for that job.

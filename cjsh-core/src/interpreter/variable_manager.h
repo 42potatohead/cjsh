@@ -68,7 +68,7 @@ class VariableManager {
     using FloatPrecisionMap = std::unordered_map<std::string, FloatState>;
     using FloatPrecisionStack = std::vector<FloatPrecisionMap>;
 
-    enum VariableAttr : std::uint16_t {
+    enum VariableAttr : std::uint8_t {
         AttrNone = 0,
         AttrInteger = 1U << 0U,
         AttrLowercase = 1U << 1U,
@@ -77,8 +77,7 @@ class VariableManager {
         AttrCapitalize = 1U << 4U,
         AttrFloat = 1U << 5U,
         AttrExponent = 1U << 6U,
-        AttrUnique = 1U << 7U,
-        AttrCompound = 1U << 8U,
+        AttrUnique = 1U << 7U
     };
 
     // One element of an array literal. The key is the expanded text of [key]= or [key]+=.
@@ -97,7 +96,7 @@ class VariableManager {
 
     // Record that the current process is a new subshell.
     void enter_subshell();
-    void push_scope(bool isolated = false);
+    void push_scope();
     void pop_scope();
     void save_local_options();
     // Apply the effect of the local variable NAME now, and the outer one at the end of the scope.
@@ -271,10 +270,6 @@ class VariableManager {
     };
 
     VariableStack local_variable_stack;
-    std::vector<size_t> scope_boundaries_;
-    size_t first_visible_scope() const {
-        return scope_boundaries_.empty() ? 0 : scope_boundaries_.back();
-    }
     VariableMap recycled_local_scalars_;
     // The scope depth and name of each local variable that has an effect on the shell.
     std::vector<std::pair<size_t, std::string>> effective_locals_;

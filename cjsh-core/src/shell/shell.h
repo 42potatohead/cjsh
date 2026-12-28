@@ -176,7 +176,6 @@ get_shell_option_descriptors();
 std::optional<ShellOption> parse_shell_option(const std::string& name);
 std::optional<ShellOption> parse_shopt_option(const std::string& name);
 std::optional<ShellOption> parse_shell_option_short(char short_flag);
-std::optional<ShellOption> parse_ksh_option(std::string name, bool& enable);
 
 enum class HookType : std::uint8_t {
     Precmd,

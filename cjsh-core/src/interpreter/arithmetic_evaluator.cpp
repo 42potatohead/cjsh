@@ -49,7 +49,7 @@
 
 namespace {
 
-// Bash and dash reject a carriage return, a vertical tab, and a form feed in an expression.
+// Bash rejects a carriage return, a vertical tab, and a form feed in an expression.
 inline bool is_ascii_space(char c) {
     return c == ' ' || c == '\t' || c == '\n';
 }
@@ -161,23 +161,19 @@ ArithmeticEvaluator::ArithmeticEvaluator(void* context, FastVariableReader var_r
       fast_target_resolver_(target_resolver) {
 }
 
-long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* floating, bool dash) {
+long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* floating) {
     floating_ = floating;
-    dash_ = dash;
+
     text_ = expr;
     pos_ = 0;
     peek_pos_ = std::string_view::npos;
     skip_ = 0;
     skip_spaces();
-    // ksh93 ignores leading plus signs and preserves an assignment target after them.
-    while (floating_ && !floating_->zsh && peek_op().op == Op::Add) {
-        ++pos_;
-        skip_spaces();
-    }
+
     if (pos_ >= text_.size()) {
         return 0;
     }
-    if (!floating_ && !dash_) {
+    if (!floating_) {
         if (long long simple = 0; evaluate_simple(simple)) {
             return simple;
         }
@@ -545,13 +541,7 @@ ArithmeticEvaluator::OpToken ArithmeticEvaluator::peek_op() {
     skip_spaces();
     const size_t after_spaces = pos_;
     OpToken token = scan_op(text_, after_spaces);
-    if (dash_) {
-        if (token.op == Op::Inc || token.op == Op::Dec) {
-            token = {token.op == Op::Inc ? Op::Add : Op::Sub, 1};
-        } else if (token.op == Op::Pow || token.op == Op::Comma) {
-            fail("invalid arithmetic operator");
-        }
-    }
+
     peek_pos_ = after_spaces;
     peek_after_spaces_ = after_spaces;
     peek_tok_ = token;
@@ -705,9 +695,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::combine(Op op, const Value& a, c
             return {0, {}, x / y};
         case Op::Mod:
         case Op::ModAssign:
-            if (floating_->zsh) {
-                return {0, {}, std::fmod(x, y)};
-            }
+            return {0, {}, std::fmod(x, y)};
             return {apply(op, integer(x), integer(y)), {}};
         case Op::Pow:
             return {0, {}, std::pow(x, y)};
@@ -724,9 +712,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::combine(Op op, const Value& a, c
         case Op::Le:
             return {x <= y, {}};
         default:
-            if (floating_->zsh) {
-                return {apply(op, integer(x), integer(y)), {}};
-            }
+            return {apply(op, integer(x), integer(y)), {}};
             fail("operator requires integer operands");
     }
 }
@@ -763,7 +749,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::assignment(unsigned depth) {
         result = combine(tok.op, target, result);
     }
     store(target.name, result);
-    result.name = floating_ && floating_->zsh ? target.name : std::string_view{};
+    result.name = floating_ ? target.name : std::string_view{};
     return result;
 }
 
@@ -774,13 +760,13 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::conditional(unsigned depth) {
     }
     const bool take_first = condition.truth();
     skip_ += take_first ? 0 : 1;
-    Value first = floating_ && floating_->zsh ? conditional(depth + 1) : comma(depth + 1);
+    Value first = floating_ ? conditional(depth + 1) : comma(depth + 1);
     skip_ -= take_first ? 0 : 1;
     if (!accept(Op::Colon)) {
         fail("`:' expected for conditional expression");
     }
     skip_ += take_first ? 1 : 0;
-    Value second = floating_ && !floating_->zsh ? assignment(depth + 1) : conditional(depth + 1);
+    Value second = conditional(depth + 1);
     skip_ -= take_first ? 1 : 0;
     Value result = take_first ? first : second;
     result.name = {};
@@ -814,8 +800,8 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(unsigned depth, int min_p
     Value left = unary(depth);
     for (;;) {
         OpToken tok = peek_op();
-        // postfix(depth) takes ++ and -- after a variable. After another operand, bash and dash
-        // read a binary sign and a unary sign, so 7--3 is 10. bash does not do this before
+        // postfix(depth) takes ++ and -- after a variable. After another operand, Bash
+        // reads a binary sign and a unary sign, so 7--3 is 10. bash does not do this before
         // a variable.
         if (!floating_ && (tok.op == Op::Inc || tok.op == Op::Dec)) {
             size_t next = pos_ + tok.len;
@@ -871,9 +857,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary(unsigned depth) {
             if (target.name.empty()) {
                 fail("attempted assignment to non-variable");
             }
-            if (target.real && !floating_->zsh && skip_ == 0) {
-                fail("increment requires an integer");
-            }
+
             const Value result = combine(tok.op == Op::Inc ? Op::Add : Op::Sub, target, {1, {}});
             store(target.name, result);
             return result;
@@ -894,9 +878,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary(unsigned depth) {
         }
         if (tok.op == Op::Tilde) {
             if (operand.real) {
-                if (floating_->zsh) {
-                    return {~integer(*operand.real), {}};
-                }
+                return {~integer(*operand.real), {}};
                 fail("operator requires an integer operand");
             }
             return {~operand.number, {}};
@@ -914,9 +896,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::postfix(unsigned depth) {
     const OpToken tok = peek_op();
     if (tok.op == Op::Inc || tok.op == Op::Dec) {
         pos_ += tok.len;
-        if (value.real && !floating_->zsh && skip_ == 0) {
-            fail("increment requires an integer");
-        }
+
         store(value.name, combine(tok.op == Op::Inc ? Op::Add : Op::Sub, value, {1, {}}));
         value.name = {};
     }
@@ -935,7 +915,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
         if (!accept(Op::RParen)) {
             fail("missing `)'");
         }
-        if (!floating_ || !floating_->zsh) {
+        if (!floating_) {
             value.name = {};
         }
         return value;
@@ -974,38 +954,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
     if (is_ascii_digit(c)) {
         return {number_literal(), {}};
     }
-    if (floating_ && !floating_->zsh &&
-        (c == '\'' || (c == 'L' && text_.substr(pos_, 2) == "L'"))) {
-        pos_ += c == 'L' ? 2 : 1;
-        const auto start = pos_;
-        while (pos_ < text_.size() && text_[pos_] != '\'') {
-            if (text_[pos_] == '\\' && pos_ + 1 < text_.size()) {
-                ++pos_;
-            }
-            ++pos_;
-        }
-        if (pos_ == text_.size()) {
-            fail("unterminated character constant");
-        }
-        const auto literal = text_.substr(start, pos_ - start);
-        ++pos_;
-        if (literal.empty()) {
-            return {'\'', {}};
-        }
-        const auto decoded = decode_ansi_c_escapes(literal, false);
-        if (decoded.empty()) {
-            return {};
-        }
-        if (decoded.size() == 1 || (literal.size() == 2 && literal.front() == '\\')) {
-            return {static_cast<unsigned char>(decoded.back()), {}};
-        }
-        std::mbstate_t state{};
-        wchar_t codepoint = 0;
-        if (std::mbrtowc(&codepoint, decoded.data(), decoded.size(), &state) != decoded.size()) {
-            fail("invalid character constant");
-        }
-        return {codepoint, {}};
-    }
+
     if (!is_valid_identifier_start(c)) {
         fail("syntax error: operand expected");
     }
@@ -1048,8 +997,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
         } catch (const InterpreterError& error) {
             // Zsh updates the operand even when nounset stops the expression.
             const auto op = prefix == Op::None ? peek_op().op : prefix;
-            if (floating_->zsh && error.kind == InterpreterError::Kind::Nounset &&
-                (op == Op::Inc || op == Op::Dec)) {
+            if (error.kind == InterpreterError::Kind::Nounset && (op == Op::Inc || op == Op::Dec)) {
                 write(name, op == Op::Inc ? 1 : -1);
             }
             throw;
@@ -1120,7 +1068,7 @@ long long ArithmeticEvaluator::number_literal() {
         }
         break;
     }
-    const bool zsh = floating_ && floating_->zsh;
+    const bool zsh = floating_;
     if (plain_decimal && (!zsh || pos_ - start < 19)) {
         return static_cast<long long>(decimal_value);
     }
@@ -1131,7 +1079,7 @@ long long ArithmeticEvaluator::number_literal() {
     int base = 10;
     std::string_view digits = literal;
     if (const size_t hash = literal.find('#'); hash != std::string_view::npos) {
-        if (dash_ || literal.front() == '0') {
+        if (literal.front() == '0') {
             pos_ = start;
             fail("invalid number");
         }
@@ -1139,7 +1087,7 @@ long long ArithmeticEvaluator::number_literal() {
         for (const char d : literal.substr(0, hash)) {
             base = (is_ascii_digit(d) && base <= 64) ? base * 10 + (d - '0') : 65;
         }
-        if (base < 2 || base > ((floating_ && floating_->zsh) ? 36 : 64)) {
+        if (base < 2 || base > (floating_ ? 36 : 64)) {
             pos_ = start;
             fail("invalid arithmetic base");
         }

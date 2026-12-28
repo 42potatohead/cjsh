@@ -180,7 +180,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
         return change_directory(target, current_directory, previous_directory, shell, logical_mode,
                                 nullptr, quiet);
     }
-    if (!config::is_dash_mode() && args.size() > operand_index + 1) {
+    if (args.size() > operand_index + 1) {
         ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
                            "cd",
                            "too many arguments",
@@ -190,7 +190,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     }
 
     const bool require_physical_path = check_physical_path && !logical_mode;
-    const int error_status = config::is_dash_mode() || require_physical_path ? 2 : 1;
+    const int error_status = require_physical_path ? 2 : 1;
     const std::string operand = args.size() > operand_index ? args[operand_index] : "";
     if (zsh && shell != nullptr) {
         if (const auto number = directory_stack_number(operand)) {
@@ -234,9 +234,6 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     if (operand == "-") {
         target = cjsh_env::get_shell_variable_value("OLDPWD");
         if (target.empty()) {
-            if (config::is_dash_mode()) {
-                return 0;
-            }
             print_error({ErrorType::RUNTIME_ERROR, "cd", "OLDPWD is empty or unset", {}});
             return error_status;
         }
@@ -325,7 +322,6 @@ bool logical_components_exist(const std::filesystem::path& path) {
 int change_directory(const std::string& dir, std::string& current_directory,
                      std::string& previous_directory, Shell* shell, bool logical_mode,
                      std::error_code* physical_path_error, bool quiet) {
-    const int failure_status = config::is_dash_mode() ? 2 : 1;
     std::string target_dir = dir;
     std::string requested_dir = dir;
 
@@ -334,7 +330,7 @@ int change_directory(const std::string& dir, std::string& current_directory,
             ErrorInfo error = {
                 ErrorType::RUNTIME_ERROR, "cd", "HOME environment variable is not set", {}};
             print_error(error);
-            return failure_status;
+            return 1;
         }
         target_dir = "~";
         requested_dir = "~";
@@ -343,13 +339,13 @@ int change_directory(const std::string& dir, std::string& current_directory,
     if ((target_dir == "-") && previous_directory.empty()) {
         ErrorInfo error = {ErrorType::RUNTIME_ERROR, "cd", "No previous directory", {}};
         print_error(error);
-        return failure_status;
+        return 1;
     }
 
     if (target_dir.rfind("-/", 0) == 0 && previous_directory.empty()) {
         ErrorInfo error = {ErrorType::RUNTIME_ERROR, "cd", "No previous directory", {}};
         print_error(error);
-        return failure_status;
+        return 1;
     }
 
     std::filesystem::path dir_path;
@@ -361,12 +357,9 @@ int change_directory(const std::string& dir, std::string& current_directory,
             ErrorInfo error = {
                 ErrorType::FILE_NOT_FOUND, "cd", requested_dir + ": no such file or directory", {}};
             print_error(error);
-            return failure_status;
+            return 1;
         }
 
-        if (logical_mode && config::is_dash_mode()) {
-            dir_path = normalize_logical_directory(dir_path);
-        }
         if (logical_mode && !logical_components_exist(dir_path)) {
             std::vector<std::string> suggestions;
             if (shell && shell->get_interactive_mode() && config::smart_cd_enabled() &&
@@ -377,10 +370,10 @@ int change_directory(const std::string& dir, std::string& current_directory,
             }
             print_error({ErrorType::FILE_NOT_FOUND, "cd",
                          requested_dir + ": no such file or directory", suggestions});
-            return failure_status;
+            return 1;
         }
 
-        if (logical_mode && !config::is_dash_mode()) {
+        if (logical_mode) {
             dir_path = normalize_logical_directory(dir_path);
         }
 
@@ -392,7 +385,7 @@ int change_directory(const std::string& dir, std::string& current_directory,
                          "cd",
                          requested_dir + ": " + status_error.message(),
                          {}});
-            return failure_status;
+            return 1;
         }
 
         if (!std::filesystem::exists(status)) {
@@ -405,21 +398,21 @@ int change_directory(const std::string& dir, std::string& current_directory,
             }
             print_error({ErrorType::FILE_NOT_FOUND, "cd",
                          requested_dir + ": no such file or directory", suggestions});
-            return failure_status;
+            return 1;
         }
 
         if (!std::filesystem::is_directory(status)) {
             ErrorInfo error = {
                 ErrorType::INVALID_ARGUMENT, "cd", requested_dir + ": not a directory", {}};
             print_error(error);
-            return failure_status;
+            return 1;
         }
 
         std::string old_directory = current_directory;
 
         if (chdir(dir_path.c_str()) != 0) {
             print_error_errno({ErrorType::UNKNOWN_ERROR, "cd", requested_dir, {}});
-            return failure_status;
+            return 1;
         }
 
         std::string next_directory;
@@ -450,15 +443,15 @@ int change_directory(const std::string& dir, std::string& current_directory,
             shell->execute_hooks(HookType::Chpwd);
         }
 
-        return (pwd_set && oldpwd_set) ? 0 : failure_status;
+        return (pwd_set && oldpwd_set) ? 0 : 1;
     } catch (const std::filesystem::filesystem_error& e) {
         ErrorInfo error = {ErrorType::RUNTIME_ERROR, "cd", std::string(e.what()), {}};
         print_error(error);
-        return failure_status;
+        return 1;
     } catch (const std::exception& e) {
         ErrorInfo error = {
             ErrorType::RUNTIME_ERROR, "cd", "unexpected error: " + std::string(e.what()), {}};
         print_error(error);
-        return failure_status;
+        return 1;
     }
 }

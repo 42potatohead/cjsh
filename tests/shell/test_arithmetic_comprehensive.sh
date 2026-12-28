@@ -233,7 +233,7 @@ expect_output "Binary minus before a negative operand" \
     'x=5; echo $((a = x - -1)) $x' \
     "6 5"
 
-# $(($x-$y)) becomes 7--3 for a negative y. bash and dash read a binary sign and a unary sign.
+# $(($x-$y)) becomes 7--3 for a negative y. Bash reads a binary sign and a unary sign.
 expect_output "Doubled signs after an operand that is not a variable" \
     'x=7; y=-3; echo $(($x-$y)) $((1--1)) $((1++1)) $((7---3)) $((7+++3)) $((7 -- 3)) $(((x)--3))' \
     "10 2 2 4 10 10 10"

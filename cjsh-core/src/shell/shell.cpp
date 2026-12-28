@@ -224,20 +224,6 @@ std::optional<ShellOption> parse_shell_option(const std::string& name) {
     return std::nullopt;
 }
 
-std::optional<ShellOption> parse_ksh_option(std::string name, bool& enable) {
-    name.erase(
-        std::remove_if(name.begin(), name.end(), [](char ch) { return ch == '_' || ch == '-'; }),
-        name.end());
-    if (name == "errtrace") {
-        return std::nullopt;
-    }
-    if (name == "exec" || name == "glob" || name == "clobber" || name == "unset") {
-        name = "no" + name;
-        enable = !enable;
-    }
-    return parse_shell_option(name);
-}
-
 std::optional<ShellOption> parse_shopt_option(const std::string& name) {
     for (const auto& descriptor : kShellOptionDescriptors) {
         if (descriptor.shopt && name == descriptor.name) {
@@ -447,7 +433,7 @@ int Shell::execute(const std::string& script, bool skip_validation, size_t first
     if (script.empty()) {
         return 0;
     }
-    // With set -v, Bash also writes the text of a trap action. dash and zsh do not.
+    // With set -v, Bash also writes the text of a trap action. Zsh does not.
     const bool echo_input = input_text || config::is_bash_mode();
     if (get_shell_option(ShellOption::Noexec)) {
         if (echo_input && get_shell_option(ShellOption::Verbose)) {
@@ -529,7 +515,7 @@ int Shell::execute_command(std::vector<std::string> args) {
 int Shell::execute_prepared_command(cjsh_env::PreparedCommand command) {
     const auto& args = command.original_args();
     // reject readonly assignment prefixes before executing any part of the command,
-    // as bash and dash do. the POSIX error helper also requests exit for
+    // as Bash does. The POSIX error helper also requests exit for
     // non-interactive POSIX shells.
     for (const auto& [name, value] : command.assignments) {
         (void)value;
@@ -665,7 +651,6 @@ int Shell::execute_script_content(const std::string& content, const std::string&
     // A source boundary consumes only an explicit return request.
     if (auto returned = interpreter->control_flow_state().consume_return()) {
         exit_code = *returned;
-        pipeline_status_utils::set_explicit_return(true);
         pipeline_status_utils::set_last_status_env(exit_code);
     }
     return exit_code;
@@ -1004,8 +989,8 @@ bool Shell::set_job_control_enabled(bool enabled) {
     job_control_suspended = false;
     shell_options[to_index(ShellOption::Monitor)] = enabled;
     if (!requested_interactive) {
-        // A script with monitor mode gives the terminal to each foreground job, as dash and
-        // bash do. It keeps a private descriptor, because the script can redirect its input.
+        // A script with monitor mode gives the terminal to each foreground job, as Bash does.
+        // It keeps a private descriptor, because the script can redirect its input.
         script_terminal_owner = 0;
         if (enabled && !owns_shell_terminal) {
             const int tty_fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
@@ -1107,7 +1092,7 @@ void Shell::apply_scoped_dialect_options(config::ShellDialect target,
         shell_options[i] = false;
         explicit_shell_options[i] = false;
     }
-    config::extglob_enabled = (target == config::ShellDialect::Ksh93);
+    config::extglob_enabled = false;
     if (!context) {
         return;
     }
@@ -1129,8 +1114,7 @@ std::vector<std::pair<ShellOption, bool>> Shell::collect_scoped_option_overrides
         if (option == ShellOption::Extglob) {
             const bool current =
                 target == config::ShellDialect::Zsh ? shell_options[i] : config::extglob_enabled;
-            const bool default_val = (target == config::ShellDialect::Ksh93);
-            if (current != default_val) {
+            if (current) {
                 overrides.emplace_back(option, current);
             }
             continue;
@@ -1268,7 +1252,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::Dotglob:
                 return config::uses_bash_variables() && shell_options[to_index(option)];
             case ShellOption::Lastpipe:
-                return config::is_ksh_mode() || config::is_zsh_mode();
+                return config::is_zsh_mode();
             case ShellOption::Rcs:
                 return config::is_zsh_mode() && !config::no_config;
             case ShellOption::BadPattern:

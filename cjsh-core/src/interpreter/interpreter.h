@@ -188,11 +188,9 @@ class ShellScriptInterpreter {
     bool unset_local_variable(const std::string& name);
     void mark_local_as_exported(const std::string& name);
     bool in_function_scope() const;
-    void defer_dash_local_failure() {
-        dash_local_failure_pending_ = true;
-    }
+
     bool in_function_call() const {
-        return in_function_scope() || shared_function_depth_ != 0;
+        return in_function_scope();
     }
     size_t function_scope_depth() const {
         return variable_manager.function_scope_depth();
@@ -238,7 +236,7 @@ class ShellScriptInterpreter {
     }
     // Assign the array literal that a declaration utility received as text.
     bool assign_array_text(const std::string& text, const std::string& name, bool append,
-                           bool force_global, bool associative_declaration);
+                           bool force_global);
     // Stop the commands of the input line after a fatal error.
     void abandon_line();
     void clear_input_stop() {
@@ -251,9 +249,6 @@ class ShellScriptInterpreter {
     }
 
     VariableManager& get_variable_manager();
-    void set_ksh_match(std::vector<std::string> matches) {
-        ksh_match_ = std::move(matches);
-    }
 
    private:
     class LoopScope {
@@ -336,8 +331,7 @@ class ShellScriptInterpreter {
     int run_substitution_body(const syntax::List& body, std::string_view source, size_t begin,
                               size_t line, std::string_view text);
     int execute_expanded_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
-                                  std::string_view terminator, size_t pipeline_line,
-                                  bool ksh_input);
+                                  std::string_view terminator, size_t pipeline_line);
     // The words of a simple command that expand_arguments expands.
     enum class ArgumentPhase : std::uint8_t {
         All,
@@ -376,8 +370,7 @@ class ShellScriptInterpreter {
         ShellScriptInterpreter& interpreter_;
         std::string saved_;
     };
-    int execute_compound(const syntax::Command& command, std::string_view source, size_t line,
-                         bool ksh_input = false);
+    int execute_compound(const syntax::Command& command, std::string_view source, size_t line);
     // text is the source of the subshell, for the message after a signal ends it.
     int execute_subshell_body(cjsh::FunctionRef<int()> body, bool job_child, std::string_view text);
     // Read $(< file) or $(< <(cmd)) directly in non-POSIX modes without an external cat.
@@ -471,14 +464,8 @@ class ShellScriptInterpreter {
     void expand_complex_word(const syntax::Word& word, std::string_view source,
                              std::vector<std::string>& out,
                              std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
-    struct ArrayExpansionResult {
-        std::vector<VariableManager::ArrayElement> elements;
-        std::optional<int> assignment_status;
-    };
-    ArrayExpansionResult expand_array_assignment(const syntax::WordPart& array,
-                                                 std::string_view source, const std::string& name,
-                                                 bool append, bool force_global = false,
-                                                 bool associative_declaration = false);
+    std::vector<VariableManager::ArrayElement> expand_array_assignment(
+        const syntax::WordPart& array, std::string_view source, const std::string& name);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
                                 std::string_view source,
                                 const std::vector<VariableManager::ArrayElement>& elements,
@@ -503,7 +490,6 @@ class ShellScriptInterpreter {
     size_t substitution_depth = 0;
     size_t alias_text_depth_ = 0;  // the levels of bodies that run from a text with an alias
     std::string error_source;
-    size_t shared_function_depth_ = 0;
     std::vector<CallFrame> call_stack_;
     function_evaluator::FunctionMap functions;
     VariableManager variable_manager;
@@ -513,7 +499,6 @@ class ShellScriptInterpreter {
     int input_stop_depth = 0;
     int active_input_depth_ = 0;
     int arithmetic_recursion_depth_ = 0;
-    std::vector<std::string> ksh_match_;
     std::optional<int> pending_assignment_exit_status;
     ControlFlowState control_flow;
     PatternMatcher pattern_matcher;
@@ -530,7 +515,6 @@ class ShellScriptInterpreter {
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
     bool arithmetic_abort_ = false;  // an arithmetic error set list_abort_
-    bool dash_local_failure_pending_ = false;
     static int block_depth();
 };
 

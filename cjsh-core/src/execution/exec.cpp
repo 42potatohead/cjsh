@@ -475,11 +475,6 @@ void apply_assignments_to_shell_env(
         return;
     }
 
-    if (config::is_dash_mode()) {
-        cjsh_env::TemporaryEnvAssignmentScope scope(shell.get(), assignments, true);
-        return;
-    }
-
     auto& env_vars = cjsh_env::env_vars();
     for (const auto& env : assignments) {
         env_vars[env.first] = env.second;
@@ -776,7 +771,7 @@ bool path_holds_file(const std::string& name) {
     const std::string command_name = args.empty() ? std::string{} : args[0];
 
     // A directory of PATH with the name of the command is not a command. The search gives
-    // "not found" for it, as in dash, Bash, and yash.
+    // "not found" for it, as in Bash and yash.
     if ((saved_errno == EACCES || saved_errno == EISDIR) &&
         command_name.find('/') == std::string::npos && !path_holds_file(command_name)) {
         saved_errno = ENOENT;
@@ -1248,7 +1243,7 @@ void detach_redirected_substitutions(ProcessSubstitutionResources& resources) {
 
 bool descriptor_available(int fd) {
     const int flags = fcntl(fd, F_GETFD);
-    return flags >= 0 && (!config::is_ksh_mode() || !(flags & FD_CLOEXEC));
+    return flags >= 0;
 }
 
 int append_flags(CommandRedirectionType type) {
@@ -1332,15 +1327,9 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
                 }
                 break;
             case CommandRedirectionType::Duplicate: {
-                // Check after preceding opens and closes. Ksh even checks a self-duplication.
-                if (config::is_ksh_mode() && !descriptor_available(redirection.target_fd)) {
-                    const int target = redirection.target_fd;
-                    return fail(ErrorType::RUNTIME_ERROR,
-                                target < 0 ? redirection.value + ": bad file unit number"
-                                           : std::to_string(target) +
-                                                 ": cannot open [Bad file descriptor]");
-                }
-                // A descriptor onto itself needs no call. Bash and dash accept a closed one.
+                // Check after preceding opens and closes.
+
+                // A descriptor onto itself needs no call, even when closed.
                 if (redirection.target_fd == redirection.fd) {
                     break;
                 }
@@ -1402,7 +1391,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
 
 void apply_child_redirections(const Command& command) {
     (void)apply_ordered_redirections(command, [](ErrorType type, const std::string& message) {
-        child_exit_with_error(type, "", message, config::is_dash_mode() ? 2 : EXIT_FAILURE);
+        child_exit_with_error(type, "", message, EXIT_FAILURE);
     });
 }
 
@@ -1648,8 +1637,7 @@ pid_t spawn_external_command_with_actions(
 #endif
 
 int extract_exit_code(int status) {
-    // ksh93 distinguishes a signal from a child that explicitly exits with 128 + signal.
-    return wait_status_utils::to_exit_code(status, 1, config::is_ksh_mode() ? 256 : 128);
+    return wait_status_utils::to_exit_code(status);
 }
 
 int flush_command_output(const std::string& command_name, int status) {
@@ -1870,8 +1858,7 @@ static bool exec_keeps_redirections(const std::vector<std::string>& args) {
     if (i + 1 == args.size()) {
         return true;
     }
-    return i + 2 == args.size() && !config::is_dash_mode() &&
-           args.back() == (config::is_zsh_mode() ? "-" : "--");
+    return i + 2 == args.size() && args.back() == (config::is_zsh_mode() ? "-" : "--");
 }
 
 // preserve parent-shell builtin effects while temporarily changing descriptors.
@@ -1901,8 +1888,7 @@ int Exec::execute_builtin_with_redirections(Command cmd) {
 
     if (!action_invoked) {
         last_exit_code = exit_code;
-        if ((config::is_posix_mode() || config::is_ksh_mode()) &&
-            is_posix_special_builtin(command_name)) {
+        if (config::is_posix_mode() && is_posix_special_builtin(command_name)) {
             (void)cjsh_env::script_error_exit(exit_code);
         }
         return exit_code;
@@ -1953,8 +1939,7 @@ int Exec::pin_command_redirections(Command& cmd, const std::function<int()>& act
         run_with_command_redirections(cmd, pin_and_run, command_name, false, &invoked);
     if (!invoked) {
         last_exit_code = status;
-        if ((config::is_posix_mode() || config::is_ksh_mode()) &&
-            is_posix_special_builtin(command_name)) {
+        if (config::is_posix_mode() && is_posix_special_builtin(command_name)) {
             (void)cjsh_env::script_error_exit(status);
         }
         return status;
@@ -2218,7 +2203,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
     auto finalize_exit = [&](int exit_code) -> int {
         int effective = exit_code;
-        // An error that stops the line keeps its status, as in dash and Bash.
+        // An error that stops the line keeps its status, as in Bash.
         const ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
         if (pipeline_negated && (interpreter == nullptr || !interpreter->line_stopped())) {
             effective = (exit_code == 0) ? 1 : 0;
@@ -2832,7 +2817,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     ShellScriptInterpreter* interpreter =
                         shell ? shell->get_interpreter() : nullptr;
                     // POSIX: the redirections of trap end with the command. The EXIT trap action
-                    // then writes to the descriptors of the subshell, as in dash and yash. trap
+                    // then writes to the descriptors of the subshell, as in yash. trap
                     // starts no command, so the copies cannot keep a pipe of a caller open.
                     if (config::is_posix_mode() && !cmd.tree_action &&
                         !cmd.redirection_order.empty()) {
@@ -3183,7 +3168,6 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     };
     // Bash leaves the descriptor of {name}>file open unless varredir_close is set.
     const bool close_named =
-        config::is_ksh_mode() ||
         (shell != nullptr && shell->get_shell_option(ShellOption::VarredirClose));
     for (const auto& redirection : cmd.redirection_order) {
         const int fd = redirection.destination_fd();
@@ -3245,7 +3229,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             close_backups();
             set_error(ErrorType::RUNTIME_ERROR, command_name,
                       "failed to save original file descriptors", {});
-            return config::is_dash_mode() ? 2 : EXIT_FAILURE;
+            return EXIT_FAILURE;
         }
         saved_descriptors.push_back({fd, backup, flags});
     }
@@ -3289,8 +3273,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         if (!apply_ordered_redirections(cmd, [&](ErrorType type, const std::string& message) {
                 redirection_error = {type, "", message, {}};
             })) {
-            // Report the error while the earlier redirections of the command apply, as Bash
-            // and dash do. A negated pipeline gives status 0, and no later step prints the
+            // Report the error while the earlier redirections of the command apply, as Bash does.
+            // A negated pipeline gives status 0, and no later step prints the
             // error of a status 0.
             set_error(redirection_error);
             print_last_error();
@@ -3298,8 +3282,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             if (cmd.rollback_named_fds) {
                 cmd.rollback_named_fds();
             }
-            // dash returns status 2 for a failed redirection.
-            return config::is_dash_mode() ? 2 : EXIT_FAILURE;
+            return EXIT_FAILURE;
         }
         proc_resources.close_descriptors(true);
         proc_resources.pass_argument_descriptors();

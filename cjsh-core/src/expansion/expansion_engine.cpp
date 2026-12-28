@@ -454,8 +454,8 @@ void walk_pattern(const ParsedGlobPattern& pattern, size_t index, const std::str
         return;
     }
 
-    // A match of the last component needs no search permission for its directory, as in bash
-    // and dash. A literal name or a slash after the name needs the file itself.
+    // A match of the last component needs no search permission for its directory, as in Bash.
+    // A literal name or a slash after the name needs the file itself.
     const auto add = [&](const std::string& name, bool listed) {
         const std::string path = head + name + component.after;
         if (!last) {
@@ -543,15 +543,15 @@ std::optional<BraceRange> parse_brace_range(const std::string& text) {
     const auto last = text.substr(dots + 2, next - (dots + 2));
     const auto step = next == std::string::npos ? std::string{} : text.substr(next + 2);
     const bool zsh = config::is_zsh_mode();
-    const bool ksh = config::is_ksh_mode();
-    const auto number = [ksh, zsh](const std::string& value, long long& result) {
+
+    const auto number = [zsh](const std::string& value, long long& result) {
         if (value.empty() || std::isspace(static_cast<unsigned char>(value.front())) != 0 ||
             (zsh && value.front() == '+')) {
             return false;
         }
         size_t used = 0;
         try {
-            result = std::stoll(value, &used, ksh ? 0 : 10);
+            result = std::stoll(value, &used, 10);
         } catch (const std::exception&) {
             return false;
         }
@@ -561,7 +561,7 @@ std::optional<BraceRange> parse_brace_range(const std::string& text) {
     if (next != std::string::npos && !number(step, range.step)) {
         return std::nullopt;
     }
-    if (number(first, range.first) && ((ksh && last.empty()) || number(last, range.last))) {
+    if (number(first, range.first) && number(last, range.last)) {
         const auto padded = [](const std::string& value) {
             const size_t sign = value.front() == '-' ? 1U : 0U;
             return value.size() > sign + 1 && value[sign] == '0';
@@ -573,7 +573,7 @@ std::optional<BraceRange> parse_brace_range(const std::string& text) {
                     break;
                 }
             }
-        } else if (!ksh && (padded(first) || padded(last))) {
+        } else if ((padded(first) || padded(last))) {
             range.width = std::max(first.size(), last.size());
         }
     } else if (first.size() == 1 && last.size() == 1) {
@@ -599,17 +599,12 @@ std::optional<BraceRange> parse_brace_range(const std::string& text) {
         return std::nullopt;
     }
     if (range.step == 0) {
-        if (ksh) {
-            return std::nullopt;
-        }
         if (zsh) {
             return range;  // Zsh removes just the braces around a zero-step range.
         }
         range.step = 1;
     }
-    if (ksh && !step.empty() && ((distance < 0) != (range.step < 0))) {
-        range.last = range.first;
-    } else if (zsh && range.step < 0) {
+    if (zsh && range.step < 0) {
         // Reverse the generated values. The final value can precede the endpoint.
         std::swap(range.first, range.last);
         range.first -= distance % range.step;
@@ -633,7 +628,6 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         return result;
     }
 
-    const bool ksh = config::is_ksh_mode();
     struct BraceGroup {
         size_t open;
         bool comma = false;
@@ -651,7 +645,7 @@ std::vector<std::string> ExpansionEngine::expand_braces(const std::string& patte
         } else if (!groups.empty()) {
             auto& group = groups.back();
             if (pattern[pos] == '}') {
-                if ((!ksh || groups.size() == 1) && (!selected || group.open < selected->open)) {
+                if (!selected || group.open < selected->open) {
                     std::optional<BraceRange> candidate;
                     if (!group.comma && group.dot) {
                         candidate = parse_brace_range(remove_escape_markers(
@@ -809,7 +803,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         }
         // a backslash from an expansion escapes the next character. a word with only
         // escaped special characters is not a pattern and keeps its backslashes,
-        // as in bash and dash.
+        // as in Bash.
         if (c == '\\' && i + 1 < pattern.length()) {
             i++;
             continue;
@@ -877,9 +871,8 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const bool has_globignore = !globignore.empty();
     const bool globasciiranges_enabled =
         shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);
-    const bool globskipdots_enabled =
-        !config::is_dash_mode() && (has_globignore || !non_posix || shell == nullptr ||
-                                    shell->get_shell_option(ShellOption::Globskipdots));
+    const bool globskipdots_enabled = has_globignore || !non_posix || shell == nullptr ||
+                                      shell->get_shell_option(ShellOption::Globskipdots);
     const GlobOptions glob_opts{
         qualifies('D') ||
             (non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Dotglob)),

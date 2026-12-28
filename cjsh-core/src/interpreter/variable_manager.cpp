@@ -102,10 +102,7 @@ void reset_getopts_pos_if_optind(const std::string& name, std::string_view value
 
 }  // namespace
 
-void VariableManager::push_scope(bool isolated) {
-    if (isolated) {
-        scope_boundaries_.push_back(function_scope_depth());
-    }
+void VariableManager::push_scope() {
     local_variable_stack.push_back(std::move(recycled_local_scalars_));
     recycled_local_scalars_.clear();
     (void)local_array_stack.emplace_back();
@@ -154,9 +151,6 @@ void VariableManager::pop_scope() {
             recycled_local_scalars_ = std::move(local_variable_stack.back());
         }
         local_variable_stack.pop_back();
-        if (!scope_boundaries_.empty() && first_visible_scope() == function_scope_depth()) {
-            scope_boundaries_.pop_back();
-        }
     }
     if (!local_array_stack.empty()) {
         local_array_stack.pop_back();
@@ -418,7 +412,7 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint1
     if (bits == AttrNone) {
         attrs_map->erase(name);
     }
-    if (old_float && (!new_float || (config::is_ksh_mode() && new_float != old_float))) {
+    if (old_float && !new_float) {
         const size_t frame =
             local_scope && !force_global ? find_local_frame(name) : local_variable_stack.size();
         auto& values = frame < local_float_precision_stack.size()
@@ -614,7 +608,7 @@ bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const 
            unset_dynamic_scalars_.count(name) == 0;
 }
 
-// unset removes the special meaning of LINENO, as in dash, Bash, ksh, and yash.
+// unset removes the special meaning of LINENO, as in Bash and yash.
 bool VariableManager::is_line_number(std::string_view name) const {
     return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0;
 }
@@ -662,14 +656,11 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
                find_local_frame("COMP_WORDBREAKS") >= local_variable_stack.size() &&
                !has_global_scalar_binding("COMP_WORDBREAKS");
     }
-    if ((name == "GID" || name == "EGID") && config::is_zsh_mode()) {
+    if (name == "UID" || name == "EUID" ||
+        ((name == "GID" || name == "EGID") && config::is_zsh_mode())) {
         return !has_global_scalar_binding(std::string(name));
     }
-    if ((name == "UID" || name == "EUID") && !config::is_ksh_mode()) {
-        return !has_global_scalar_binding(std::string(name));
-    }
-    return (name == "ZSH_SUBSHELL" && config::is_zsh_mode()) ||
-           (name == "HISTCMD" && !config::is_ksh_mode()) ||
+    return (name == "ZSH_SUBSHELL" && config::is_zsh_mode()) || name == "HISTCMD" ||
            ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
              name == "SHELLOPTS" || name == "BASHOPTS") &&
             config::uses_bash_variables());
@@ -1191,12 +1182,7 @@ bool VariableManager::clear_for_array_assignment(const std::string& name, bool f
     if (!is_valid_identifier(name)) {
         return false;
     }
-    if (config::is_ksh_mode() && is_nameref(name) && get_nameref_target(name).empty()) {
-        if (!writable(name)) {
-            return false;
-        }
-        (void)unset_nameref(name);
-    }
+
     const std::string resolved = resolve_nameref_reference(name);
     if (resolved != name) {
         return clear_for_array_assignment(resolved, force_global);
@@ -1225,7 +1211,6 @@ bool VariableManager::clear_for_array_assignment(const std::string& name, bool f
     if (auto it = maps.find(name); it != maps.end()) {
         it->second.clear();
     }
-    set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
     set_unassigned_attribute(name, frame, false);
     return true;
 }
@@ -1233,13 +1218,6 @@ bool VariableManager::clear_for_array_assignment(const std::string& name, bool f
 bool VariableManager::assign_array_literal(const std::string& name,
                                            const std::vector<ArrayElement>& elements, bool append,
                                            bool force_global) {
-    if (config::is_ksh_mode() && !append && is_valid_identifier(name) && is_nameref(name) &&
-        get_nameref_target(name).empty()) {
-        if (!writable(name)) {
-            return false;
-        }
-        (void)unset_nameref(name);
-    }
     const std::string resolved_name = resolve_nameref_reference(name);
     if (resolved_name != name) {
         return assign_array_literal(resolved_name, elements, append, force_global);
@@ -1266,53 +1244,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
     }
     const bool local_scope = !force_global && is_local_variable(name);
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
-    const bool keyed_assignment = !elements.empty() && elements.front().key.has_value();
-    const bool compound =
-        config::is_ksh_mode() && (attributes_for_frame(name, frame) & AttrCompound) != 0;
-    if (config::is_ksh_mode() && elements.empty() && !append && !is_indexed_array(name) &&
-        !is_associative_array(name)) {
-        if (!assign_scalar_in_frame(name, "(\n)", false, frame)) {
-            return false;
-        }
-        set_variable_attribute(name, AttrCompound, true, local_scope, force_global);
-        set_unassigned_attribute(name, frame, false);
-        return true;
-    }
-    if (compound && append && elements.empty()) {
-        return true;
-    }
-    if (compound && !append) {
-        set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
-        if (local_scope && frame < local_variable_stack.size()) {
-            (void)local_variable_stack[frame].erase(name);
-        } else {
-            remove_global_scalar_binding(name);
-        }
-    }
-    if (config::is_ksh_mode() && keyed_assignment && (!append || !is_indexed_array(name)) &&
-        !is_associative_array(name)) {
-        if (local_scope) {
-            if (frame >= local_array_stack.size()) {
-                return false;
-            }
-            (void)local_array_stack[frame].erase(name);
-            (void)local_variable_stack[frame].erase(name);
-            auto& associative = local_associative_array_stack[frame][name];
-            associative.clear();
-        } else if (global_array_variables.erase(name) != 0) {
-            global_associative_array_variables[name].clear();
-        } else if (!declare_array_attribute(name, true, false, force_global)) {
-            return false;
-        }
-        if (compound) {
-            if (append) {
-                auto& arrays = local_scope ? local_associative_array_stack[frame]
-                                           : global_associative_array_variables;
-                arrays.at(name).set_empty_compound("0");
-            }
-            set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
-        }
-    }
+
     set_unassigned_attribute(name, frame, false);
     if (auto* array =
             local_scope ? get_local_associative_array(name) : get_global_associative_array(name)) {
@@ -1330,10 +1262,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
     }
     IndexedArray& indexed = prepare_indexed_array(name, local_scope, append);
     assign_indexed_elements(name, frame, indexed, elements);
-    if (compound && append) {
-        (void)indexed.erase(0);
-        set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
-    }
+
     hide_exported_array(name, frame);
     if (!local_scope) {
         record_global_variable_write(name);
@@ -1536,41 +1465,6 @@ bool VariableManager::set_nameref(const std::string& name, const std::string& ta
     if (!normalized_target.empty() && !parse_array_reference(normalized_target, parsed)) {
         return false;
     }
-    if (config::is_ksh_mode() && !normalized_target.empty()) {
-        if (!is_valid_identifier(parsed.name)) {
-            return false;
-        }
-        if (parsed.has_index) {
-            if (is_associative_array(parsed.name)) {
-                const auto key = normalize_associative_key(parsed.index, false);
-                normalized_target = parsed.name + '[' + cjsh_env::quote_shell_value(key) + ']';
-            } else if (parsed.index.empty()) {
-                normalized_target = parsed.name;
-            } else {
-                // Ksh evaluates an integer index once, when it creates the reference.
-                const auto* array = is_local_variable(parsed.name) ? get_local_array(parsed.name)
-                                                                   : get_global_array(parsed.name);
-                const auto index = parsed.index.find_first_of("$`") == std::string::npos
-                                       ? evaluate_array_index_expression(parsed.index, array)
-                                       : std::nullopt;
-                if (!index) {
-                    throw InterpreterError("typeset: " + parsed.index + ": invalid array index",
-                                           InterpreterError::Kind::ShellExit);
-                }
-                normalized_target = parsed.name + '[' + std::to_string(*index) + ']';
-            }
-            if (!parse_array_reference(normalized_target, parsed)) {
-                return false;
-            }
-        }
-        bool circular = false;
-        const std::string resolved_target = resolve_nameref_reference(normalized_target, &circular);
-        ParsedArrayReference resolved;
-        if (circular ||
-            (parse_array_reference(resolved_target, resolved) && resolved.name == name)) {
-            return false;
-        }
-    }
 
     const bool local_scope = !force_global && !local_nameref_stack.empty();
     if (local_scope) {
@@ -1716,9 +1610,6 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     std::string resolved = resolve_nameref_reference(name);
     const std::string& array_name = resolved.empty() ? name : resolved;
 
-    if (config::is_ksh_mode() && (get_variable_attributes(array_name) & AttrCompound) != 0) {
-        return {{"0", "(\n)"}};
-    }
     if (is_dynamic_array(array_name)) {
         const auto dyn = read_dynamic_array(array_name);
         std::vector<std::pair<std::string, std::string>> entries;
@@ -1778,9 +1669,7 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
         start = 0;
     }
     if (start < 0) {
-        if (!config::is_ksh_mode()) {
-            return values;
-        }
+        return values;
         start = 0;
     }
     if (config::is_zsh_mode() && !indexed->empty() && count > 0 &&
@@ -1883,12 +1772,8 @@ void VariableManager::assign_indexed_elements(const std::string& name, size_t fr
                         : evaluate_array_index_expression(*element.key, &array, &out_of_bounds);
         }
         if (!index) {
-            const std::string message = config::is_ksh_mode() && out_of_bounds
-                                            ? name + ": subscript out of range"
-                                            : array_element_text(element) + ": bad array subscript";
-            throw InterpreterError(message, config::is_ksh_mode() && out_of_bounds
-                                                ? InterpreterError::Kind::Parameter
-                                                : InterpreterError::Kind::ListAbort);
+            const std::string message = array_element_text(element) + ": bad array subscript";
+            throw InterpreterError(message, InterpreterError::Kind::ListAbort);
         }
         std::string& slot = array[*index];
         slot = transform_assigned_value(name, frame, slot, element.value, element.append);
@@ -1967,11 +1852,7 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
         const bool reference = config::is_bash_mode() && is_nameref(name);
         const auto value = reference ? get_nameref_target(name) : get_variable_if_set(name);
         declare_local_unset(name);
-        if (value && config::is_dash_mode() && readonly_manager_is_declared(name)) {
-            // A bare local declaration copies the binding without assigning to the name.
-            local_variable_stack.back()[name] = *value;
-            reset_getopts_pos_if_optind(name, *value);
-        } else if (value && (!reference || !value->empty())) {
+        if (value && (!reference || !value->empty())) {
             set_local_variable(name, *value);
         }
     }
@@ -1989,7 +1870,7 @@ bool VariableManager::unset_local_variable(const std::string& name) {
         return false;
     }
 
-    if (config::is_dash_mode() || frame == local_variable_stack.size() - 1 ||
+    if (frame == local_variable_stack.size() - 1 ||
         (config::is_bash_mode() && shell && shell->get_shell_option(ShellOption::LocalvarUnset))) {
         local_variable_stack[frame][name] = std::nullopt;
     } else {
@@ -2083,9 +1964,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         bool out_of_bounds = false;
         const auto index = evaluate_array_index_expression(parsed.index, array, &out_of_bounds);
         if (out_of_bounds && !config::is_posix_mode() && !config::is_zsh_mode()) {
-            const std::string message = config::is_ksh_mode()
-                                            ? parsed.name + ": subscript out of range"
-                                            : "[" + parsed.index + "]: bad array subscript";
+            const std::string message = "[" + parsed.index + "]: bad array subscript";
             print_error({ErrorType::INVALID_ARGUMENT, "unset", message, {}});
             if (invalid_subscript != nullptr) {
                 *invalid_subscript = true;
@@ -2206,11 +2085,11 @@ bool VariableManager::in_function_scope() const {
 VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     const std::string& name) const {
     if (is_line_number(name) || is_dynamic_bash_scalar(name) || is_dynamic_array(name) ||
-        (name == "_" && config::is_ksh_mode()) || has_any_nameref() ||
+        has_any_nameref() ||
         (config::is_zsh_mode() && (is_indexed_array(name) || is_associative_array(name)))) {
         return {};
     }
-    for (size_t depth = local_variable_stack.size(); depth > first_visible_scope(); --depth) {
+    for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
         const size_t frame = depth - 1;
         const auto& scalars = local_variable_stack[frame];
         if (!scalars.empty()) {
@@ -2260,7 +2139,7 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
 }
 
 bool VariableManager::assign_numeric_variable(const std::string& name, long long value) {
-    if ((config::is_ksh_mode() || config::is_zsh_mode()) &&
+    if (config::is_zsh_mode() &&
         (get_variable_attributes(name) & (AttrFloat | AttrExponent)) != 0) {
         return assign_variable(name, std::to_string(value));
     }
@@ -2381,7 +2260,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     }
     if (!config::is_zsh_mode() && !has_any_nameref() && is_valid_identifier(name) &&
         !is_dynamic_array(name)) {
-        for (size_t depth = local_variable_stack.size(); depth > first_visible_scope(); --depth) {
+        for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
             const size_t frame = depth - 1;
             const auto& scalars = local_variable_stack[frame];
             if (!scalars.empty()) {
@@ -2457,10 +2336,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         return resolved_storage;
     }();
-    if (include_value && config::is_ksh_mode() && is_nameref(key) &&
-        get_nameref_target(key).empty()) {
-        throw InterpreterError(key + ": no reference name", InterpreterError::Kind::ListAbort);
-    }
+
     const bool join = indexed && is_array_join_index(parsed_index);
 
     const bool scalar_slice = indexed && !join && config::is_zsh_mode();
@@ -2480,10 +2356,6 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             indexed ? evaluate_array_index_expression(parsed_index, &array, &out_of_bounds)
                     : std::optional<long long>{0};
         if (!index) {
-            if (out_of_bounds && config::is_ksh_mode()) {
-                throw InterpreterError(key + ": subscript out of range",
-                                       InterpreterError::Kind::Parameter);
-            }
             if (out_of_bounds && include_value && !config::is_posix_mode() &&
                 !config::is_zsh_mode()) {
                 print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
@@ -2507,11 +2379,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (join) {
             return {include_value ? join_associative_values(array) : std::string{}, !array.empty()};
         }
-        const std::string* value =
-            array.find(indexed ? normalize_associative_key(
-                                     parsed_index, !config::is_zsh_mode() &&
-                                                       (include_value || !config::is_ksh_mode()))
-                               : "0");
+        const std::string* value = array.find(
+            indexed ? normalize_associative_key(parsed_index, !config::is_zsh_mode()) : "0");
         if (value == nullptr && include_value && indexed && parsed_index == "''") {
             print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
         }
@@ -2837,22 +2706,11 @@ bool VariableManager::parse_array_reference(const std::string& target,
 std::optional<long long> VariableManager::evaluate_array_index_expression(
     std::string_view expr, const IndexedArray* array, bool* out_of_bounds) const {
     std::string_view trimmed = trim_ascii_view(expr);
-    std::string ksh_arithmetic_storage;
     const auto positive_index = [](long long value) -> std::optional<long long> {
         if (config::is_zsh_mode() && !shell->get_shell_option(ShellOption::KshArrays)) {
             return value == 0 ? std::nullopt : std::optional<long long>{value - 1};
         }
         return value;
-    };
-    const auto checked_index = [&](long long value) -> std::optional<long long> {
-        constexpr long long kKshMaximumArrayIndex = (1LL << 22) - 1;
-        if (config::is_ksh_mode() && value > kKshMaximumArrayIndex) {
-            if (out_of_bounds != nullptr) {
-                *out_of_bounds = true;
-            }
-            return std::nullopt;
-        }
-        return positive_index(value);
     };
     if (trimmed.empty()) {
         return 0;
@@ -2867,7 +2725,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         const char* end = begin + trimmed.size();
         const auto parsed = std::from_chars(begin, end, value);
         if (parsed.ec == std::errc{} && parsed.ptr == end && value >= 0) {
-            return checked_index(value);
+            return positive_index(value);
         }
     }
 
@@ -2887,7 +2745,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
             if (parsed.ec == std::errc{} && parsed.ptr == end &&
                 (raw[0] != '0' || raw.size() == 1)) {
                 if (value >= 0) {
-                    return checked_index(value);
+                    return positive_index(value);
                 }
                 if (array != nullptr && !array->empty()) {
                     value = array->rbegin()->first + (value + 1);
@@ -2903,22 +2761,12 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         }
     }
 
-    if (config::is_ksh_mode() && trimmed.find('\'') != std::string_view::npos) {
-        ksh_arithmetic_storage.reserve(trimmed.size());
-        for (const char ch : trimmed) {
-            if (ch != '\'') {
-                ksh_arithmetic_storage.push_back(ch);
-            }
-        }
-        trimmed = trim_ascii_view(ksh_arithmetic_storage);
-    }
-
     long long result = 0;
     if (auto* interpreter = shell ? shell->get_interpreter() : nullptr; interpreter != nullptr) {
         result = interpreter->evaluate_value_subscript(trimmed);
     }
     if (result >= 0) {
-        return checked_index(result);
+        return positive_index(result);
     }
     if (array != nullptr && !array->empty()) {
         result = array->rbegin()->first + (result + 1);
@@ -3013,7 +2861,7 @@ size_t VariableManager::find_local_frame(const std::string& name) const {
 
 // Search the frames below LIMIT.
 size_t VariableManager::find_local_frame(const std::string& name, size_t limit) const {
-    for (size_t depth = limit; depth > first_visible_scope(); --depth) {
+    for (size_t depth = limit; depth > 0; --depth) {
         const size_t frame = depth - 1;
         if ((!local_variable_stack[frame].empty() &&
              local_variable_stack[frame].count(name) != 0) ||
@@ -3100,11 +2948,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
     if (!writable(name)) {
         return false;
     }
-    if (config::is_ksh_mode() && (attributes_for_frame(name, frame) & AttrCompound) != 0) {
-        set_variable_attribute(name, AttrCompound, false, frame < local_variable_stack.size(),
-                               frame >= local_variable_stack.size());
-        append = false;
-    }
+
     if (frame >= local_variable_stack.size() && is_assignable_dynamic_scalar(name)) {
         const std::string current = append ? *read_dynamic_bash_scalar(name) : std::string{};
         const std::string final_val = transform_assigned_value(name, frame, current, value, append);
@@ -3260,14 +3104,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         return true;
     }
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
-    if (config::is_ksh_mode() && (get_variable_attributes(name) & AttrCompound) != 0) {
-        set_variable_attribute(name, AttrCompound, false, local_scope, !local_scope);
-        if (local_scope && frame < local_variable_stack.size()) {
-            (void)local_variable_stack[frame].erase(name);
-        } else {
-            remove_global_scalar_binding(name);
-        }
-    }
+
     AssociativeArray* associative =
         local_scope ? get_local_associative_array(name) : get_global_associative_array(name);
     if (associative != nullptr) {
@@ -3300,10 +3137,6 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     bool out_of_bounds = false;
     auto index = evaluate_array_index_expression(index_expr, array, &out_of_bounds);
     if (!index.has_value()) {
-        if (config::is_ksh_mode() && out_of_bounds) {
-            throw InterpreterError(name + ": subscript out of range",
-                                   InterpreterError::Kind::Parameter);
-        }
         throw bad_subscript();
     }
 
@@ -3453,9 +3286,6 @@ std::string VariableManager::resolve_nameref_reference(const std::string& refere
             }
         }
         if (parsed.has_index && target.find('[') != std::string::npos) {
-            if (config::is_ksh_mode() && evaluate_array_index_expression(parsed.index) == 0) {
-                return target;
-            }
             return '[' + target;  // As in Bash, an index after array[0] is not valid.
         }
         if (parsed.has_index) {

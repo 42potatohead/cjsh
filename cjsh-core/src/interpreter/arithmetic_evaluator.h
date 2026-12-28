@@ -73,7 +73,6 @@ class ArithmeticEvaluator {
     ArithmeticEvaluator(void* context, FastVariableReader var_reader, FastVariableWriter var_writer,
                         FastTargetResolver target_resolver = nullptr);
     struct FloatingPoint {
-        bool zsh = false;
         std::function<long long(std::string_view, std::optional<double>&)> read;
         std::function<void(std::string_view, double)> write;
         std::optional<double> result;
@@ -81,7 +80,7 @@ class ArithmeticEvaluator {
     static long long integer(double value);
     static std::optional<unsigned long long> zsh_literal(std::string_view digits, int base,
                                                          bool unsigned_value);
-    long long evaluate(std::string_view expr, FloatingPoint* floating = nullptr, bool dash = false);
+    long long evaluate(std::string_view expr, FloatingPoint* floating = nullptr);
 
    private:
     enum class Op : std::uint8_t {
@@ -143,7 +142,6 @@ class ArithmeticEvaluator {
     };
 
     FloatingPoint* floating_ = nullptr;
-    bool dash_ = false;
     Value combine(Op op, const Value& a, const Value& b);
     void store(std::string_view name, const Value& value);
 

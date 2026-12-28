@@ -183,7 +183,7 @@ for dialect in "" --posix "--dialect bash"; do
 done
 
 # A match keeps the text of the pattern. The last component needs no search permission for its
-# directory, as in bash and dash.
+# directory.
 PATH_TMP=$(mktemp -d)
 mkdir -p "$PATH_TMP/foo/dir" "$PATH_TMP/foo/closed" "$PATH_TMP/sp ace" "$PATH_TMP/a/b/c"
 touch "$PATH_TMP/foo/dir/file" "$PATH_TMP/foo/closed/file" "$PATH_TMP/sp ace/xy" \

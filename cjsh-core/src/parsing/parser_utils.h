@@ -37,13 +37,12 @@
 #include <vector>
 
 // Append the UTF-8 form of a code point. Like Bash, encode surrogates and values up to U+7FFFFFFF.
-// Like dash, POSIX mode gives no text for a value above U+10FFFF.
+// POSIX mode gives no text for a value above U+10FFFF.
 void append_utf8(std::string& out, std::uint32_t code_point);
 
 // Decode the escapes of the text between the quotes of $'...'.
 // Without DOLLAR_QUOTE, decode them as ${value@E} does: \c\\ is control-backslash and a backslash.
-std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote,
-                                  bool dash_compat = false);
+std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote);
 
 // End of the parameter name (including an optional length prefix), or npos
 // when the expression uses syntax outside POSIX.1-2024.

@@ -28,7 +28,7 @@
 
 # Compound commands, pipelines, and the script error rules. Each case runs three
 # ways: with -c, as a script file, and on standard input. The native dialect
-# follows bash 5.3 and --posix follows dash.
+# follows Bash 5.3. The tests also cover POSIX mode.
 
 CJSH_PATH=${CJSH:-${1:-./build/release/cjsh}}
 case $CJSH_PATH in
@@ -386,7 +386,7 @@ echo NOT-REACHED' 3 '' '*'
 12
 13
 14' '*'
-    # 5.10: the ERR trap (decision D7). POSIX mode rejects it, as dash does.
+    # 5.10: the ERR trap (decision D7). POSIX mode rejects it.
     if [ "$dialect" = native ]; then
         check native 'set -u accepts missing array joins' \
             'set -u; a=(); : "${a[@]}" "${missing[@]}"; echo reached' 0 reached

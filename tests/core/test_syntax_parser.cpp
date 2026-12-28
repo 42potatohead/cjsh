@@ -317,7 +317,7 @@ void test_here_documents() {
     expect(!error_of("cat <<\n", posix()).empty(), "<< needs a delimiter");
 }
 
-// Rows from the brief 06 snapshot. bash and dash parse each one.
+// Rows from the brief 06 snapshot. Bash parses each one.
 void test_brief_rows() {
     for (const char* source : {
              "x=`echo a; echo b`; echo \"$x\"",
@@ -552,7 +552,7 @@ void test_nested_arithmetic_retries() {
                                     " times as long as 3,750 (limit 16)");
 
     // Arithmetic has no comments or here-documents. A quote in either one ends
-    // the attempt, and the text is read again as subshells, as in dash.
+    // the attempt, and the text is read again as subshells.
     for (const char* text : {"((echo a # it's\n) )", "((cat <<EOF\nit's\nEOF\n))"}) {
         const std::string message = error_of(text, posix());
         expect(message.empty(),
@@ -560,12 +560,12 @@ void test_nested_arithmetic_retries() {
     }
     for (const auto& rules : {native(), posix()}) {
         expect(error_of("echo $((echo a # it's\n) )", rules) == "unterminated single quote",
-               "a $(( substitution keeps the error, as in dash and bash");
+               "a $(( substitution keeps the error");
     }
 }
 
 // POSIX removes each backslash-newline before it reads an operator or the
-// character after $. dash and bash accept each line.
+// character after $. Bash accepts each line.
 void test_line_continuations() {
     for (const char* source : {
              "echo $\\\n(echo hi)",

@@ -1177,15 +1177,32 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                      redirections_first || zsh_prefix ? ArgumentPhase::Words
                                                                       : ArgumentPhase::All);
                 }
-                if (zsh_prefix) {
-                    const auto scope = zsh_prefix_scope(*shell, prepared.args);
-                    if (scope == ZshPrefixScope::Empty) {
-                        // A bare command modifier ignores a prefix unless it has a redirection.
-                        if (redirections_first) {
+                const bool modifier =
+                    prepared.zsh_simple_command && !prepared.args.empty() &&
+                    (prepared.args.front() == "command" || prepared.args.front() == "builtin");
+                if (zsh_prefix || modifier) {
+                    size_t program = 0;
+                    const auto scope = zsh_prefix_scope(*shell, prepared.args, 0, &program);
+                    if (scope == ZshPrefixScope::MissingBuiltin) {
+                        // A missing builtin skips assignments and redirections.
+                        prepared.traced = true;
+                        pending_assignment_exit_status.reset();
+                        return 0;
+                    }
+                    if (scope == ZshPrefixScope::Empty || scope == ZshPrefixScope::Assignment) {
+                        if (redirections_first ||
+                            (zsh_prefix && scope == ZshPrefixScope::Assignment)) {
                             prepared.args.clear();
                             deferred_node = TreeNode{&stage, source, stage_line, stage_count, 0};
                         } else {
                             prepared.traced = true;
+                        }
+                    } else if (!zsh_prefix) {
+                        if (program != 0 && traces()) {
+                            if (!prepared.zsh_trace) {
+                                prepared.zsh_trace = std::make_shared<Command::ZshTrace>();
+                            }
+                            prepared.zsh_trace->program = program;
                         }
                     } else if (scope == ZshPrefixScope::Command) {
                         zsh_prefix_mode = Prefix::Mode::External;
@@ -1383,9 +1400,6 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         std::exchange(pending_assignment_exit_status, std::nullopt)
                             .value_or(redirected.empty_command_status);
                     if (command.tree_action) {
-                        if (command.zsh_trace) {
-                            shell->trace_command(command);
-                        }
                         return command.tree_action(command);
                     }
                     return dispatch_arguments(std::move(command));
@@ -1447,13 +1461,12 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     };
                 }
             } else if (!prepared.traced && !prepared.tree_action &&
+                       (!prepared.zsh_trace || prepared.redirection_order.empty()) &&
                        prepared.process_substitutions.empty() &&
                        (stage_count != 1 || pipeline.negated || !terminator.empty() ||
                         !prepared.redirection_order.empty())) {
-                // The direct dispatch traces its own command. A command with a
-                // redirection, a pipeline stage, and a negated or background command
-                // write the trace here, before the redirections take effect. A command
-                // with a process substitution writes it when the path is known.
+                // Direct dispatch traces its own command. Zsh waits for redirections.
+                // Process substitutions need the final path before they can trace.
                 shell->trace_command(prepared);
             }
         } catch (const std::runtime_error& error) {

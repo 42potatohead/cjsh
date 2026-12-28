@@ -77,17 +77,23 @@ ZshPrefixScope zsh_prefix_scope(Shell& owner, const std::vector<std::string>& ar
         return ZshPrefixScope::Shell;
     }
     const auto* builtins = owner.get_builtins();
+    bool require_builtin = false;
     while (first < args.size()) {
         if (program) {
             *program = first;
         }
         const auto& name = args[first++];
         if (!builtins || !builtins->is_builtin_or_runtime_command(name)) {
-            return ZshPrefixScope::Command;
+            return require_builtin ? ZshPrefixScope::MissingBuiltin : ZshPrefixScope::Command;
         }
         if (name == "builtin") {
+            if (first == args.size()) {
+                return ZshPrefixScope::Assignment;
+            }
+            require_builtin = true;
             continue;
         }
+        require_builtin = false;
         if (name != "command") {
             return ZshPrefixScope::Shell;
         }

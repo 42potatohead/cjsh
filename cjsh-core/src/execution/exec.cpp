@@ -1116,8 +1116,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         pid_t pid = -1;
 #if defined(__APPLE__) || defined(__linux__)
         if (!monitor_mode && !shell_is_interactive && !commands.back().background &&
-            !has_temporary_env && cmd.process_substitutions.empty() && !output_pty.has_value() &&
-            !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
+            !has_temporary_env && !cmd.zsh_trace && cmd.process_substitutions.empty() &&
+            !output_pty.has_value() && !cached_exec_path.empty() &&
+            !SignalHandler::in_substitution() &&
             !script_dispatch::build_extension_interpreter_args(cmd.args, cached_exec_path.c_str())
                  .has_value()) {
             pid = exec_internal::spawn_external_command_with_actions(cmd.args, cached_exec_path, -1,

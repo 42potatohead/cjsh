@@ -434,7 +434,7 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
                     continue;
                 }
             }
-            if (opts.function_name_only || opts.tag == AttributeAction::Clear) {
+            if (opts.names_only || opts.function_name_only || opts.tag == AttributeAction::Clear) {
                 std::cout << function_name << '\n';
             } else {
                 std::cout << interpreter->get_function_definition_text(function_name)

@@ -255,18 +255,25 @@ void VariableManager::ZshCommandScope::save(const std::string& target) {
 }
 
 void VariableManager::ZshCommandScope::export_parameters() {
-    for (const auto& item : bindings) {
-        const auto& name = item.name;
-        if (variables.is_indexed_array(name) || variables.is_associative_array(name)) {
-            (void)cjsh_env::unset_process_env(name);
-            continue;
-        }
-        if (item.frame < variables.local_variable_stack.size()) {
-            variables.mark_local_as_exported(name, item.frame);
+    const auto export_scalar = [&](const std::string& name, size_t frame) {
+        if (frame < variables.local_variable_stack.size()) {
+            variables.mark_local_as_exported(name, frame);
         } else {
             cjsh_env::mark_exported(name);
         }
         (void)cjsh_env::set_process_env(name.c_str(), variables.export_value(name).c_str(), 1);
+    };
+    for (const auto& item : bindings) {
+        const auto& name = item.name;
+        if (variables.is_indexed_array(name) || variables.is_associative_array(name)) {
+            (void)cjsh_env::unset_process_env(name);
+        } else {
+            export_scalar(name, item.frame);
+        }
+    }
+    // Both names of a tied parameter export the scalar.
+    for (const auto& backup : ties) {
+        export_scalar(backup.tie.scalar, variables.find_local_frame(backup.tie.scalar));
     }
 }
 

@@ -1673,7 +1673,7 @@ int readonly_assignment_exit(const std::vector<std::string>& args, size_t first)
     if (!interpreter) {
         return script_error_exit(1);
     }
-    if (zsh_prefix_scope(*shell, args, first) == ZshPrefixScope::Command) {
+    if (zsh_prefix_failure_is_local(zsh_prefix_scope(*shell, args, first))) {
         return 1;
     }
     return interpreter->stop_failed_expansion();

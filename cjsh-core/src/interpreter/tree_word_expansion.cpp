@@ -1389,7 +1389,8 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         prepared.args.push_back(std::move(value));
     };
     prepared.args.reserve(command.assignments.size() + command.words.size());
-    if (phase == ArgumentPhase::Words && config::is_zsh_mode() && traces() && !prepared.zsh_trace) {
+    if ((phase == ArgumentPhase::Words || !command.redirections.empty()) && config::is_zsh_mode() &&
+        traces() && !prepared.zsh_trace) {
         prepared.zsh_trace = std::make_shared<Command::ZshTrace>();
     }
     // POSIX expands the command words before the assignment words (XCU 2.9.1).
@@ -1622,7 +1623,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             // Zsh expands filenames in the child when it runs an external command.
             if (config::is_zsh_mode() && error.kind == InterpreterError::Kind::GlobNoMatch &&
                 !needs_name &&
-                zsh_prefix_scope(*shell, prepared.args, first) == ZshPrefixScope::Command) {
+                zsh_prefix_failure_is_local(zsh_prefix_scope(*shell, prepared.args, first))) {
                 error.kind = InterpreterError::Kind::Command;
             }
             throw;
@@ -1687,7 +1688,10 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         prepared.original_text =
             source.substr(command.span.begin, command.span.end - command.span.begin);
         prepared.tree_action = [args = std::move(args), arrays = std::move(declaration_arrays),
-                                first_assignment](Command&) {
+                                first_assignment](Command& expanded) {
+            if (expanded.zsh_trace) {
+                shell->trace_command(expanded);
+            }
             return declare_command(args, shell.get(), arrays, first_assignment);
         };
     }

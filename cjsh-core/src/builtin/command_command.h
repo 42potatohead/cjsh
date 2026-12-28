@@ -36,12 +36,19 @@
 
 class Shell;
 
-// A bare command modifier without a program ignores its prefix unless it has a redirection.
+// A bare builtin keeps assignments. A bare command needs a redirection to keep them.
 enum class ZshPrefixScope : std::uint8_t {
     Empty,
+    Assignment,
+    MissingBuiltin,
     Shell,
     Command
 };
+
+constexpr bool zsh_prefix_failure_is_local(ZshPrefixScope scope) {
+    return scope == ZshPrefixScope::Command || scope == ZshPrefixScope::MissingBuiltin;
+}
+
 ZshPrefixScope zsh_prefix_scope(Shell& owner, const std::vector<std::string>& args,
                                 size_t first = 0, size_t* program = nullptr);
 

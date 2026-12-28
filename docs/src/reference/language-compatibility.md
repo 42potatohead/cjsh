@@ -673,12 +673,15 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   `command -v` and `command -V` run in the shell. With `POSIX_BUILTINS`, `command` can also select a builtin.
   If `command` has no program name, it ignores its prefix assignments. With a redirection, it applies them to the shell.
   If the option list contains an invalid flag, Zsh treats the first option word as the program name.
+  A bare `builtin` keeps prefix assignments. If the builtin does not exist, Zsh skips the assignments and redirections.
 - Use `funcstack` for the call stack, with the current function first.
   `functrace` shows the caller and line for each frame. `funcfiletrace` gives the corresponding file and line.
   `funcsourcetrace` shows where each function starts.
   `zsh_eval_context` lists evaluation contexts from the outermost to the innermost. `ZSH_EVAL_CONTEXT` joins them with colons.
 - With `set -x`, Zsh traces a declaration and its assignments on one line.
   For `typeset x=3`, the trace shows `x=3`. For `typeset "x=3"`, it shows `'x=3'`.
+  Zsh traces a simple command after its redirections succeed. The trace goes to the caller's standard error.
+  Inside a function, the trace follows the function's standard error.
 - Use `${(t)name}` to read the parameter type and attributes. For example, a local indexed array gives `array-local`.
 - A scalar assignment replaces an array. An arithmetic assignment creates an integer if the parameter has no previous scalar value.
 - Zsh expands all operands before it applies a declaration. It then applies them in order.

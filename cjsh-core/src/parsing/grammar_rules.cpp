@@ -115,6 +115,44 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     return rules;
 }
 
+ZshModifier zsh_modifier(std::string_view text) {
+    ZshModifier result;
+    if (text.empty() || text.front() != ':') {
+        return {};
+    }
+    size_t pos = 1;
+    while (pos < text.size()) {
+        const auto ch = text[pos++];
+        if (ch == 'w') {
+            result.words = true;
+        } else if (ch == 'g') {
+            result.global = true;
+        } else if (ch == 'f') {
+            result.repeat = true;
+        } else if ((ch == 'W' || ch == 'F') && pos < text.size()) {
+            const auto end = text.find(text[pos], pos + 1);
+            if (end == std::string_view::npos) {
+                return {};
+            }
+            const auto argument = text.substr(pos + 1, end - pos - 1);
+            if (ch == 'W') {
+                result.words = true;
+                result.separator = argument;
+            } else {
+                result.count = argument;
+            }
+            pos = end + 1;
+        } else if (std::string_view("aAPchtreulqQs&").find(ch) != std::string_view::npos) {
+            result.length = pos;
+            result.operation = ch;
+            return result;
+        } else {
+            return {};
+        }
+    }
+    return {};
+}
+
 std::string_view zsh_parameter_flags(std::string_view& expr) {
     if (expr.size() < 3 || expr.front() != '(') {
         return {};

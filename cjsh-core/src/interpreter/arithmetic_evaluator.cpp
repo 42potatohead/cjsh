@@ -1325,6 +1325,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                             stack[sp - 1] = a >> (b & 63);
                             break;
                         default:
+                            pos_ = ins.arg1;
                             stack[sp - 1] = apply(op, a, b);
                             break;
                     }
@@ -1717,6 +1718,8 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                     BytecodeOp ins;
                     ins.kind = BytecodeKind::BinaryOp;
                     ins.op = static_cast<std::uint8_t>(tok.op);
+                    // A negative exponent reports the text after its right operand.
+                    ins.arg1 = static_cast<std::uint16_t>(pos);
                     (void)emit(ins, -1);
                 }
             }

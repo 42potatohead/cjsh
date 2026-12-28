@@ -179,15 +179,14 @@ int exec_command(const std::vector<std::string>& args) {
     ExecOptions options;
     size_t first = 1;
     std::vector<BuiltinParsedShortOption> parsed_options;
-    if (!config::is_dash_mode() && !builtin_parse_short_options_ex(
-                                       args, first, "exec",
-                                       [](char option) {
-                                           return !config::is_posix_mode() &&
-                                                  (option == 'a' || option == 'c' ||
-                                                   (option == 'l' && !config::is_ksh_mode()));
-                                       },
-                                       [](char option) { return option == 'a'; }, parsed_options)) {
-        if (config::is_zsh_mode() || (config::is_ksh_mode() && special_builtin_error_is_fatal())) {
+    if (!builtin_parse_short_options_ex(
+            args, first, "exec",
+            [](char option) {
+                return !config::is_posix_mode() &&
+                       (option == 'a' || option == 'c' || (option == 'l'));
+            },
+            [](char option) { return option == 'a'; }, parsed_options)) {
+        if (config::is_zsh_mode()) {
             return cjsh_env::script_error_exit(config::is_zsh_mode() ? 1 : 2);
         }
         return posix_special_builtin_error(2);

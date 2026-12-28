@@ -99,7 +99,6 @@ bool interactive_mode = true;
 bool force_interactive = false;
 bool execute_command = false;
 bool commands_from_stdin = false;
-bool command_has_argv0 = false;
 std::string cmd_to_execute;
 bool no_exec = false;
 bool no_config = false;
@@ -309,11 +308,7 @@ bool g_exit_flag = false;
 std::uint64_t g_special_var_epoch = 1;
 }  // namespace detail
 
-void set_underscore_variable(std::string_view value, bool ksh_input) {
-    if (config::is_dash_mode() ||
-        (config::is_ksh_mode() && !ksh_input && !config::interactive_mode)) {
-        return;
-    }
+void set_underscore_variable(std::string_view value) {
     static std::uint64_t cached_epoch = 0;
     static std::string* cached_slot = nullptr;
     const std::uint64_t epoch = detail::g_special_var_epoch;
@@ -407,7 +402,7 @@ void setup_environment_variables(const char* argv0) {
         env_vars().insert_or_assign("_", "");
         env_vars().insert_or_assign("TRY_BLOCK_ERROR", "-1");
         env_vars().insert_or_assign("TRY_BLOCK_INTERRUPT", "-1");
-    } else if (!config::is_dash_mode() && !config::is_ksh_mode()) {
+    } else {
         (void)cjsh_env::set_process_env("_", shell_value.c_str(), 1);
     }
 
@@ -417,7 +412,7 @@ void setup_environment_variables(const char* argv0) {
     } else {
         env_vars().insert_or_assign("PPID", parent_pid);
     }
-    if (!config::is_posix_mode() && !config::is_ksh_mode()) {
+    if (!config::is_posix_mode()) {
         env_vars().insert_or_assign("UID", std::to_string(getuid()));
         env_vars().insert_or_assign("EUID", std::to_string(geteuid()));
         if (config::is_zsh_mode()) {
@@ -455,8 +450,8 @@ void setup_environment_variables(const char* argv0) {
             env_vars().insert_or_assign("COMP_WORDBREAKS", " \t\n\"'><=;|&(:");
         }
     }
-    // A shell that starts without PATH searches the default path of the system, as bash and
-    // dash do. The value is a shell variable, so commands do not inherit it.
+    // A shell that starts without PATH searches the default path of the system, as Bash does.
+    // The value is a shell variable, so commands do not inherit it.
     if (getenv("PATH") == nullptr) {
         env_vars().insert_or_assign("PATH", cjsh_filesystem::default_utility_path());
     }
@@ -558,10 +553,7 @@ void variable_changed(std::string_view name) {
         }
         return;
     }
-    if (config::is_dash_mode()) {
-        // dash keeps the process locale that it selected at startup.
-        return;
-    }
+
     auto lookup_nonempty = [](const char* var_name) -> std::optional<std::string> {
         if (cjsh_env::shell_variable_is_set(var_name)) {
             std::string val = cjsh_env::get_shell_variable_value(var_name);
@@ -871,17 +863,6 @@ std::string quote_reusable_value(std::string_view value) {
     return std::string(value);
 }
 
-std::string quote_ksh_value(std::string_view value) {
-    if (value.find('\'') != std::string_view::npos || value_needs_ansi_quote(value)) {
-        return quote_ansi_value(value);
-    }
-    if (value.empty() || value.front() == '=' ||
-        value.find_first_of(" \"#$&()*;<>?[\\]`{|}~") != std::string_view::npos) {
-        return quote_shell_value(std::string(value));
-    }
-    return std::string(value);
-}
-
 std::string quote_trace_value(std::string_view value) {
     if (!config::is_posix_mode()) {
         return quote_reusable_value(value);
@@ -1129,8 +1110,7 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
     // a truncated name need not end in a zero byte, so keep one in reserve.
     char hostname[256] = {0};
     const char* host_name = config::is_zsh_mode() ? "HOST" : "HOSTNAME";
-    if (!config::is_dash_mode() && !config::is_ksh_mode() && getenv(host_name) == nullptr &&
-        gethostname(hostname, sizeof(hostname) - 1) == 0) {
+    if (getenv(host_name) == nullptr && gethostname(hostname, sizeof(hostname) - 1) == 0) {
         cjsh_env::env_vars().insert_or_assign(host_name, hostname);
     }
 
@@ -1416,13 +1396,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
                           ? nullptr
                           : &shell_->get_interpreter()->get_variable_manager();
     saved_exports_ = variables == nullptr ? 0 : variables->saved_export_count();
-    if (persist && config::is_dash_mode() && variables != nullptr) {
-        // In dash, a persistent assignment keeps the variable's export attribute.
-        for (const auto& [name, value] : assignments) {
-            (void)variables->assign_variable(name, value);
-        }
-        return;
-    }
+
     if (!persist) {
         // repeated assignments to one name must restore its value from before
         // the entire prefix, not an intermediate value from another assignment.
@@ -1625,7 +1599,7 @@ int script_error_exit(int status) {
     return status;
 }
 
-// POSIX has no exception for an interactive shell. dash and Bash end that shell too.
+// POSIX has no exception for an interactive shell. Bash ends that shell too.
 int errexit_exit(int status) {
     if (status != 0 && (config::is_posix_mode() || config::is_bash_mode())) {
         if (config::interactive_mode && !SignalHandler::is_forked_child() &&
@@ -1667,7 +1641,7 @@ int posix_line_error_exit(int status) {
 }
 
 int readonly_assignment_exit(const std::vector<std::string>& args, size_t first) {
-    if (!config::is_ksh_mode() && !config::is_zsh_mode()) {
+    if (!config::is_zsh_mode()) {
         return config::is_posix_mode() ? posix_line_error_exit(2) : 1;
     }
     auto* interpreter = shell ? shell->get_interpreter() : nullptr;
@@ -1677,11 +1651,7 @@ int readonly_assignment_exit(const std::vector<std::string>& args, size_t first)
     // A failed prefix prevents an external command from starting. The shell can continue.
     if (first < args.size() && !interpreter->has_function(args[first])) {
         const auto& command = args[first];
-        if (config::is_ksh_mode()) {
-            if (!is_posix_special_builtin(command) && command != "typeset") {
-                return 1;
-            }
-        } else if (command == "command") {
+        if (command == "command") {
             // Only command -v and -V use a Zsh builtin.
             for (++first; first < args.size(); ++first) {
                 const auto& option = args[first];

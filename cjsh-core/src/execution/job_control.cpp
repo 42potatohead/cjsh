@@ -204,7 +204,7 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
     }
 
     const std::string& original_spec = args[1];
-    const bool quiet_wait = config::is_ksh_mode() && args[0] == "wait";
+
     std::string job_spec = string_utils::trim_ascii_whitespace_copy(original_spec);
 
     if (job_spec.empty()) {
@@ -223,9 +223,6 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
             target_id = job_manager.get_current_job();
         }
         if (target_id < 0) {
-            if (quiet_wait) {
-                return nullptr;
-            }
             print_error(
                 {ErrorType::INVALID_ARGUMENT,
                  args[0],
@@ -310,9 +307,6 @@ std::shared_ptr<JobControlJob> resolve_job_argument(const std::vector<std::strin
         return job;
     }
 
-    if (quiet_wait && !ambiguous) {
-        return nullptr;
-    }
     if (ambiguous) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      args[0],
@@ -675,18 +669,6 @@ int JobManager::add_job(pid_t pgid, const std::vector<pid_t>& pids, const std::s
 }
 
 int JobManager::add_job(const std::shared_ptr<JobControlJob>& job, const std::string& command) {
-    if (config::is_dash_mode()) {
-        for (const auto& previous : get_all_jobs()) {
-            const auto state = previous->state.load(std::memory_order_relaxed);
-            if (previous->suppress_notifications &&
-                (state == JobState::DONE || state == JobState::TERMINATED)) {
-                for (pid_t pid : previous->pids) {
-                    (void)consume_completed_pid_status(pid);
-                }
-                remove_finished_job(previous->job_id);
-            }
-        }
-    }
     // The number after the largest one in use, as in Bash.
     int job_id = 1;
     for (const auto& entry : jobs) {

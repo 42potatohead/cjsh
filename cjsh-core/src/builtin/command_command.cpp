@@ -85,7 +85,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     if (config::is_zsh_mode() && !shell->get_shell_option(ShellOption::PosixBuiltins)) {
         prepared.is_builtin = false;
     }
-    // The trace has the line of `command` itself, as in dash and Bash.
+    // The trace has the line of `command` itself, as in Bash.
     prepared.traced = true;
     return shell->execute_prepared_command(std::move(prepared));
 }

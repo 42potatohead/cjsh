@@ -159,17 +159,20 @@ class SubstitutionTerminalTests(unittest.TestCase):
     def test_monitored_substitutions_share_the_foreground_terminal(self) -> None:
         # A background reader would stop on SIGTTIN. Report the group before reading.
         reader = """import os
+import sys
 fd = os.open("/dev/tty", os.O_RDWR)
 if os.tcgetpgrp(fd) != os.getpgrp():
     os.write(fd, b"background:INPUT-REQUEST")
     print("background")
 else:
     os.write(fd, b"INPUT-REQUEST")
-    print(os.read(fd, 64).decode().strip())
+    response = os.read(fd, 64).decode().strip()
+    print(response if len(sys.argv) == 1 or os.getppid() == int(sys.argv[1]) else "wrong parent")
 """
         command = f"{shlex.quote(sys.executable)} reader.py"
         cases = [f"$({command})", f"`{command}`", f"$({command} | cat)",
-                 f'$(echo "$({command})")', f"$(:; {command})", f"$({command} </dev/tty)"]
+                 f'$(echo "$({command})")', f"$(:; {command})", f"$({command} </dev/tty)",
+                 f"$(exec {command} $$)", f"`exec {command} $$`"]
 
         def reply(session: IdleHookSession, start: int, index: int) -> int:
             marker = b"INPUT-REQUEST"

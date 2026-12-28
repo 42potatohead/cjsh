@@ -80,7 +80,9 @@ def serve():
                      params=dict(threadId=thread, turn=dict(id=str(turn), status=status)))
             elif action == b"a":
                 send(id="r1", method="item/commandExecution/requestApproval",
-                     params=dict(context, command="printf safe", cwd=os.getcwd(), reason="fixture"))
+                     params=dict(context, command="printf safe", cwd=os.getcwd(), reason="fixture",
+                                 networkApprovalContext=dict(host="example.invalid", protocol="https"),
+                                 environmentId="remote-fixture"))
                 send(id=73, method="item/permissions/requestApproval",
                      params=dict(context, permissions=dict(network=dict(enabled=True)), cwd=os.getcwd()))
             elif action == b"p":
@@ -131,11 +133,21 @@ def serve():
             elif action == b"e":
                 send(method="item/completed", params=dict(context, item=dict(
                     type="agentMessage", id="split", text="π🙂 partial-visible and final")))
+                send(method="item/started", params=dict(context, item=dict(
+                    type="commandExecution", id="cmd", command="printf check")))
                 send(method="item/commandExecution/outputDelta",
                      params=dict(context, itemId="cmd", delta="output once\ntrailing"))
                 send(method="item/completed", params=dict(context, item=dict(
                     type="commandExecution", id="cmd",
                     aggregatedOutput="output once\ntrailing line\n", exitCode=4)))
+                send(method="item/started", params=dict(context, item=dict(
+                    type="webSearch", id="search", query="fixture docs")))
+                for method, status in (("item/started", "inProgress"), ("item/completed", "completed")):
+                    send(method=method, params=dict(context, item=dict(
+                        type="mcpToolCall", id="tool", tool="list_files", status=status)))
+                send(method="item/completed", params=dict(context, item=dict(
+                    type="fileChange", id="patch", changes=[dict(
+                        path="report.txt", diff="-old record\n+new record\n")])))
                 send(method="item/agentMessage/delta", params=dict(context,
                      delta="\x1b[2Ksafe\x1b]52;c;hidden-data\x07\x9b2K text\n"))
                 send(method="item/agentMessage/delta", params=dict(context, delta="done streaming\n"))
@@ -231,8 +243,8 @@ def serve():
                 send(id=request["id"], result=dict(thread=dict(id=thread,cwd=os.getcwd())))
             elif method == "thread/start":
                 assert os.path.samefile(params["cwd"], ".")
-                send(id=request["id"], result=dict(thread=dict(id=thread, cwd=os.getcwd()),
-                                                   model=params.get("model", "auto")))
+                model = "other" if Path("wrong-model").exists() else params.get("model", "auto")
+                send(id=request["id"], result=dict(thread=dict(id=thread, cwd=os.getcwd()), model=model))
             elif method == "turn/start":
                 assert params["threadId"] == thread
                 turn += 1
@@ -246,13 +258,21 @@ def serve():
             elif method == "turn/steer":
                 assert params["expectedTurnId"] == str(turn)
                 assert params["threadId"] == thread
-                if params["input"][0]["text"] == "reject me":
+                text = params["input"][0]["text"]
+                if text == "reject me":
                     send(id=request["id"], error=dict(code=-32000, message="cannot steer"))
+                elif text == "too late":
+                    send(method="turn/completed", params=dict(
+                        threadId=thread, turn=dict(id=str(turn), status="completed")))
+                    send(id=request["id"], result=dict(turnId=str(turn)))
                 else:
                     send(id=request["id"], result=dict(turnId=str(turn)))
                     send(method="item/agentMessage/delta", params=dict(context, delta="steered\n"))
             elif method == "turn/interrupt":
                 assert params == dict(threadId=thread, turnId=str(turn))
+                if turn == 2:
+                    send(id=request["id"], error=dict(code=-32000, message="Still running"))
+                    continue
                 send(id=request["id"], result={})
                 send(method="item/agentMessage/delta", params=dict(context, delta="interrupt ack\n"))
             elif method is None:
@@ -270,9 +290,12 @@ def acp_server():
     def result(request, **values):
         send(jsonrpc="2.0", id=request["id"], result=values)
 
+    def update(kind, **fields):
+        send(jsonrpc="2.0", method="session/update",
+             params=dict(sessionId=session, update=dict(sessionUpdate=kind, **fields)))
+
     def chunk(text):
-        send(jsonrpc="2.0", method="session/update", params=dict(sessionId=session, update=dict(
-            sessionUpdate="agent_message_chunk", content=dict(type="text", text=text + "\n"))))
+        update("agent_message_chunk", content=dict(type="text", text=text + "\n"))
 
     while True:
         ready, _, _ = select.select([gate, 0], [], [], 20)
@@ -291,10 +314,9 @@ def acp_server():
                                   dict(optionId="once", kind="allow_once", name="Allow"),
                                   dict(optionId="no", kind="reject_once", name="Deny")]))
             if action == b"d":
-                send(jsonrpc="2.0", method="session/update",
-                     params=dict(sessionId=session, update=dict(
-                         sessionUpdate="tool_call_update", toolCallId="edit1", status="completed",
-                         content=[dict(type="diff", path="sample.txt", oldText="before", newText="after")])))
+                update("tool_call_update", toolCallId="edit1", status="completed", content=[
+                    dict(type="content", content=dict(type="text", text="edit succeeded")),
+                    dict(type="diff", path="sample.txt", oldText="before", newText="after")])
         if 0 not in ready:
             continue
         data = os.read(0, 65536)
@@ -313,7 +335,7 @@ def acp_server():
             if method == "initialize":
                 assert params["protocolVersion"] == 1
                 assert params["clientCapabilities"] == {}
-                caps = {"list": {}}
+                caps = {} if Path("no-list").exists() else {"list": {}}
                 if not Path("load-only").exists():
                     caps["resume"] = {}
                 result(request, protocolVersion=1, agentCapabilities=dict(
@@ -329,10 +351,17 @@ def acp_server():
                 assert os.path.samefile(params["cwd"], ".") and params["mcpServers"] == []
                 if method != "session/new":
                     assert params["sessionId"] == session
+                if Path("no-login").exists():
+                    send(jsonrpc="2.0", id=request["id"],
+                         error=dict(code=-32000, message="Login required"))
+                    continue
                 if method == "session/load":
                     chunk("old transcript")
                 result(request, sessionId="different" if Path("wrong-id").exists() else session,
                        models=dict(currentModelId="auto", availableModels=[dict(modelId="small")]))
+                update("available_commands_update", availableCommands=[
+                    dict(name="review", description="Review a file"),
+                    dict(name="test", description="Run a test")])
             elif method == "session/set_model":
                 assert params == dict(sessionId=session, modelId="small")
                 result(request)
@@ -340,6 +369,9 @@ def acp_server():
                 assert params["sessionId"] == session
                 query = params["prompt"][0]["text"]
                 if running:
+                    if query == "reject me":
+                        send(jsonrpc="2.0", id=request["id"], error=dict(code=-32603, message="Busy"))
+                        continue
                     assert query == "steer it"
                     if Path("replace-prompt").exists():
                         result(running, stopReason="end_turn")
@@ -347,6 +379,10 @@ def acp_server():
                     else:
                         result(request, stopReason="end_turn")
                     chunk("ACP steered")
+                elif query == "no updates":
+                    result(request, stopReason="max_tokens")
+                elif query == "expired":
+                    send(jsonrpc="2.0", id=request["id"], error=dict(code=-32000, message="Expired"))
                 else:
                     running = request
                     chunk("ACP got " + query)
@@ -372,8 +408,9 @@ def check_acp(binary, root):
             if app == "opencode":
                 shell.enter_text(b"printf retained > draft", SEND)
                 shell.wait_for_normalized(b"busy")
+                start = len(shell.output)
                 shell.write(b"\r")
-                shell.wait_for_file(str(case / "draft"))
+                shell.wait_for_next_prompt(start)
                 assert (case / "draft").read_text() == "retained"
             else:
                 shell.enter_text(b"steer it", SEND)
@@ -388,8 +425,12 @@ def check_acp(binary, root):
                 "outcome": {"outcome": "selected", "optionId": "once"}}
             gate.write(b"d")
             shell.wait_for_normalized(b"+after")
+            assert b"edit succeeded" in shell.output
             gate.write(b"f")
             shell.wait_for_normalized(b"Turn completed")
+            shell.run_command(b"cjshopt agent-mode status > status")
+            status = (case / "status").read_text()
+            assert "idle in" in status and " /review /test" in status, status
             shell.enter_text(b"second", SEND)
             shell.wait_for_normalized(b"ACP got second")
             shell.run_command(b"cjshopt agent-mode interrupt")
@@ -404,12 +445,36 @@ def check_acp(binary, root):
             assert "@@ printf retained > draft" not in history
 
 
+def check_acp_without_updates(binary, root):
+    with fixture(binary, root, protocol="acp", steer=False) as (shell, _):
+        shell.enter_text(b"@@ no updates")
+        shell.wait_for_normalized(b"Stop reason max_tokens")
+        shell.enter_text(b"@@ expired")
+        shell.wait_for_normalized(b"Sign in to the harness before you send")
+        shell.run_command(b"history -w saved")
+        history = (root / "saved").read_text().splitlines()
+        assert history.count("@@ no updates") == 1 and "@@ expired" not in history
+        start = len(shell.output)
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"@@ expired", start=start)
+        shell.write(b"\x15")
+
+
 def check_steering_order(binary, root):
     # Antigravity can acknowledge the original prompt before the steering prompt.
     (root / "replace-prompt").touch()
     with fixture(binary, root, protocol="acp", name="custom", steer=True) as (shell, gate):
         shell.enter_text(b"@@ first")
         shell.wait_for_normalized(b"ACP got first")
+        shell.enter_text(b"reject me", SEND)
+        shell.wait_for_normalized(b"rejected the steering message")
+        shell.enter_text(b"still here", SEND)
+        shell.wait_for_normalized(b"Review the unsent message")
+        shell.write(b"\x15")
+        start = len(shell.output)
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"@@ reject me", start=start)
+        shell.write(b"\x15")
         shell.enter_text(b"steer it", SEND)
         shell.wait_for_normalized(b"ACP steered")
         assert b"Turn completed." not in shell.output
@@ -419,14 +484,25 @@ def check_steering_order(binary, root):
         shell.run_command(b"history -w saved")
         history = (root / "saved").read_text().splitlines()
         assert history.count("@@ first") == 1 and history.count("@@ steer it") == 1
+        assert "@@ reject me" not in history and "@@ still here" not in history
+        assert [r["params"]["prompt"][0]["text"] for r in requests(root)
+                if r.get("method") == "session/prompt"] == ["first", "reject me", "steer it"]
 
 
 def check_session_options(binary, root):
-    for scenario in ("load-only", "wrong-cwd", "wrong-id", "unavailable", "codex"):
+    errors = {
+        "wrong-cwd": b"did not list this session",
+        "wrong-id": b"different session or directory",
+        "no-list": b"cannot verify and resume",
+        "no-login": b"Sign in to the harness",
+        "unavailable": b"did not offer the requested model",
+        "wrong-model": b"did not select the requested model",
+    }
+    for scenario in ("load-only", "codex", *errors):
         case = root / scenario
         case.mkdir()
         (case / scenario).touch()
-        app = "codex" if scenario == "codex" else "acp"
+        app = "codex" if scenario in ("codex", "wrong-model") else "acp"
         options = "--model missing" if scenario == "unavailable" else "--model small"
         if app == "acp":
             options += " --resume acp-fixture"
@@ -441,11 +517,15 @@ def check_session_options(binary, root):
                 shell.wait_for_normalized(b"Resume acp-fixture")
             assert not (case / "server.pid").exists()
             shell.enter_text(b"@@ literal message")
-            if scenario in ("wrong-id", "wrong-cwd", "unavailable"):
+            if scenario in errors:
+                shell.wait_for_normalized(errors[scenario])
                 shell.wait_for_normalized(b"Session lost")
                 assert "literal message" not in (case / "requests").read_text()
+                if scenario == "no-list":
+                    assert [r["method"] for r in requests(case)] == ["initialize"]
+                start = len(shell.output)
                 shell.write(REVIEW)
-                shell.wait_for_normalized(b"@@ literal message")
+                shell.wait_for_normalized(b"@@ literal message", start=start)
                 shell.write(b"\x15")
                 continue
             if app == "codex":
@@ -602,6 +682,8 @@ def check_decisions(binary, root):
         gate.write(b"a")
         shell.wait_for_normalized(b"printf safe")
         shell.wait_for_normalized(b"network")
+        shell.wait_for_normalized(b"example.invalid")
+        shell.wait_for_normalized(b"remote-fixture")
         shell.run_command(b"printf 'allow\\n'")
         shell.paste(b"printf 'draft\\n'")
         shell.write(REVIEW)
@@ -661,7 +743,19 @@ def check_cancel(binary, root):
         shell.wait_for_normalized(b"No request awaits review")
         shell.enter_text(b"@@ retained")
         shell.wait_for_normalized(b"received turn 2")
-        assert sum(r.get("method") == "thread/start" for r in requests(root)) == 1
+        shell.run_command(b"cjshopt agent-mode interrupt")
+        shell.wait_for_normalized(b"did not accept the interrupt")
+        shell.enter_text(b"too late", SEND)
+        shell.wait_for_normalized(b"turn ended before")
+        start = len(shell.output)
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"@@ too late", start=start)
+        shell.write(b"\x15")
+        shell.run_command(b"history -w saved")
+        assert "@@ too late" not in (root / "saved").read_text().splitlines()
+        methods = [r.get("method") for r in requests(root)]
+        assert methods.count("thread/start") == 1 and methods.count("turn/start") == 2
+        assert methods[-1] == "turn/steer"
 
 
 def check_scope(binary, root):
@@ -738,6 +832,16 @@ def check_mismatch(binary, root):
         shell.write(b"\x15")
         shell.run_command(b"history -w saved")
         assert "keep local" not in (root / "saved").read_text()
+
+        shell.run_command(b"cjshopt agent-mode stop")
+        shell.run_command(b"cjshopt agent-mode session local --protocol codex --command ./missing "
+                          b"--trigger-prefix @@ --key alt-g --review-key alt-v")
+        shell.enter_text(b"printf intact > draft", SEND)
+        shell.wait_for_normalized(b"could not start the agent")
+        start = len(shell.output)
+        shell.write(b"\r")
+        shell.wait_for_next_prompt(start)
+        assert (root / "draft").read_text() == "intact"
 
 
 def check_disabled(binary, root):
@@ -847,8 +951,10 @@ def check_stream(binary, root):
         shell.wait_for_normalized(b"done streaming")
         output = normalize_terminal_output(bytes(shell.output))
         assert output.count("π🙂 partial-visible and final".encode()) == 1, output[-500:]
-        for text in (b"output once", b"trailing line", b"Command exit 4"):
-            assert output.count(text) == 1, output[-500:]
+        for text in (b"Command printf check", b"output once", b"trailing line", b"Command exit 4",
+                     b"Search fixture docs", b"Tool list_files", b"Tool list_files completed",
+                     b'File "report.txt"', b"-old record", b"+new record"):
+            assert output.count(b"[codex] " + text + b"\n") == 1, (text, output[-500:])
         assert b"hidden-data" not in shell.output and b"\xc2\x9b" not in shell.output
         assert b"safe text" in output
         start = len(shell.output)
@@ -1026,7 +1132,8 @@ def main():
                   check_pasted_keys, check_stream, check_ownership, check_pressure, check_failures,
                   check_helper_exit,
                   check_resume, check_mismatch, check_disabled, check_editing, check_search_recall,
-                  check_literal_editing, check_acp, check_steering_order, check_session_options):
+                  check_literal_editing, check_acp, check_acp_without_updates, check_steering_order,
+                  check_session_options):
         with tempfile.TemporaryDirectory(prefix="cjsh-session-") as directory:
             check(executable, Path(directory))
             print(f"{check.__name__} passed", flush=True)

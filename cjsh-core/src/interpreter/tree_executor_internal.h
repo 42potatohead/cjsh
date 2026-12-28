@@ -36,11 +36,53 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
+#include "interpreter.h"
 #include "parser.h"
 #include "parser_utils.h"
+#include "pattern_matcher.h"
 #include "shell_dialect.h"
 #include "syntax_tree.h"
+#include "variable_manager.h"
+
+// A native ${name[@]}, ${name[*]}, ${!name[@]}, ${!name[*]}, ${!prefix@}, or ${!prefix*}:
+// one value for each element, key, or matching variable name.
+struct ShellScriptInterpreter::ArrayFields {
+    ArrayFields(std::string parameter, bool use_keys, bool as_star, std::string_view op,
+                bool prefix)
+        : name(std::move(parameter)),
+          operation(op),
+          keys(use_keys),
+          star(as_star),
+          prefix_names(prefix) {
+    }
+
+    std::string name;
+    std::string_view operation;
+    std::string_view quote;
+    std::string split_separator;
+    std::optional<std::string_view> lex;
+    std::optional<std::string> join;
+    bool keys;
+    bool star;
+    bool prefix_names;
+    bool unique = false;
+    char case_transform = '\0';
+    bool split_enabled = false;
+    bool sort = false;
+    bool reverse_sort = false;
+    bool numeric_sort = false;
+    bool ignore_case = false;
+    bool index_order = false;
+    bool keep_matches = false;
+    bool key_values = false;
+    bool preserve_empty = false;
+    bool nested = false;
+    bool indirect_value = false;
+    bool unquote = false;
+};
 
 namespace cjsh::tree_detail {
 
@@ -219,6 +261,37 @@ inline size_t count_lines(std::string_view source, size_t begin, size_t end) {
     }
     return count;
 }
+
+struct JoinedParameterSource {
+    std::string text;
+    std::vector<size_t> raw_offsets;
+    size_t raw_offset(size_t logical_offset) const {
+        return logical_offset < raw_offsets.size() ? raw_offsets[logical_offset]
+                                                   : raw_offsets.back();
+    }
+};
+
+std::optional<JoinedParameterSource> joined_parameter_source(std::string_view text);
+bool posix_parameter_supported(std::string_view expression);
+
+using ArrayFields = ShellScriptInterpreter::ArrayFields;
+
+std::optional<ArrayFields> nameref_array_fields(const VariableManager& variables,
+                                                std::string_view name);
+std::optional<ArrayFields> posix_positional_test_fields(std::string_view text);
+bool is_array_slice(std::string_view operation);
+std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array);
+
+inline constexpr std::string_view kZshPatternCharacters = "*?[]()|\\#~^<>";
+
+std::string expand_zsh_associative_key(std::string_view source_key, std::string expanded_key);
+std::string_view zsh_search_flags(std::string_view key);
+std::vector<std::string> zsh_search(const VariableManager& variables, const PatternMatcher& matcher,
+                                    const ArrayFields& array, std::string_view key);
+bool is_zsh_modifier(std::string_view operation);
+std::string zsh_modifiers(std::string value, std::string_view modifiers);
+void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associative);
+void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values, bool quoted);
 
 }  // namespace cjsh::tree_detail
 

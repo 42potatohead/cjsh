@@ -235,6 +235,27 @@ void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
         counts.check(test_support::expect(rejected, expression));
     }
 
+    counts.check(test_support::expect(evaluator.evaluate(std::string(128, '!') + "1") == 1,
+                                      "arithmetic accepts 128 nested operators"));
+    for (const char* prefix : {"(", "!", "x=", "1**", "0?1:"}) {
+        std::string nested(513, ' ');
+        for (int i = 0; i < 129; ++i) {
+            nested += prefix;
+        }
+        nested += '1';
+        if (prefix[0] == '(') {
+            nested.append(129, ')');
+        }
+        bool limited = false;
+        try {
+            (void)evaluator.evaluate(nested);
+        } catch (const std::runtime_error& error) {
+            limited =
+                std::string_view(error.what()).find("nesting limit") != std::string_view::npos;
+        }
+        counts.check(
+            test_support::expect(limited, "limit arithmetic nesting in the fallback parser"));
+    }
     counts.check(test_support::expect(evaluator.evaluate("-1") == -1,
                                       "a new expression reads its own leading operator"));
     const std::string expression = "(3+4)*5+7";

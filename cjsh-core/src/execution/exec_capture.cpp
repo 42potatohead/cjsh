@@ -662,7 +662,12 @@ CommandOutput execute_command_vector_for_output_with_progress(
 std::vector<std::string> environment_snapshot() {
     std::vector<std::string> result;
     for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
-        result.emplace_back(*entry);
+        const std::string_view value(*entry);
+        if (value.substr(0, 5) == "PATH=") {
+            result.emplace_back("PATH=" + cjsh_filesystem::automatic_helper_path(value.substr(5)));
+        } else {
+            result.emplace_back(value);
+        }
     }
     return result;
 }

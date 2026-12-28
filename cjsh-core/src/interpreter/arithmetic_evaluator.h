@@ -175,13 +175,13 @@ class ArithmeticEvaluator {
     void write(std::string_view name, long long value);
     long long apply(Op op, long long a, long long b);
 
-    Value comma();
-    Value assignment();
-    Value conditional();
-    Value binary(int min_prec);
-    Value unary();
-    Value postfix();
-    Value primary(Op prefix = Op::None);
+    Value comma(unsigned depth);
+    Value assignment(unsigned depth);
+    Value conditional(unsigned depth);
+    Value binary(unsigned depth, int min_prec);
+    Value unary(unsigned depth);
+    Value postfix(unsigned depth);
+    Value primary(unsigned depth, Op prefix = Op::None);
     long long number_literal();
 };
 

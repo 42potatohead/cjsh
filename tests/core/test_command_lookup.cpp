@@ -48,6 +48,7 @@
 #include "command_command.h"
 #include "completion_spec.h"
 #include "double_bracket_command.h"
+#include "exec.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "status_line.h"
@@ -314,6 +315,10 @@ bool test_builtin_resolution(const fs::path& root) {
 bool test_default_path_queries(const fs::path& root) {
     executable(root / "sh");
     bool ok = true;
+    (void)cjsh_env::set_shell_variable_value("PATH", ":.:bin:/usr/bin::/bin:");
+    const auto snapshot = exec_utils::environment_snapshot();
+    ok = expect(std::find(snapshot.begin(), snapshot.end(), "PATH=/usr/bin:/bin") != snapshot.end(),
+                "automatic helpers use only absolute PATH entries");
     for (const auto& original : {std::optional<std::string>(root.string()),
                                  std::optional<std::string>(""), std::optional<std::string>()}) {
         if (original) {

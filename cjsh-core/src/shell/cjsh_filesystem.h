@@ -206,12 +206,14 @@ const std::filesystem::path& g_cjsh_generated_completions_path();
 std::vector<std::string> get_executables_in_path();
 bool file_exists(const std::filesystem::path& path);
 bool initialize_cjsh_directories();
+bool completion_cache_available();
 void initialize_history_storage();
 std::string find_executable_in_path(const std::string& name);
 // Give the absolute form of a path that a command search returned. An empty path stays empty.
 std::string absolute_command_path(const std::string& path);
 // The path of the system that finds each standard utility.
 const std::string& default_utility_path();
+std::string automatic_helper_path(std::string_view path);
 // Search the default path of the system, as `command -p` does. PATH and the hash table do not
 // change.
 std::string find_executable_in_default_path(const std::string& name);

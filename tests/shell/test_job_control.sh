@@ -1190,6 +1190,14 @@ if ! jobname_updates_jobs_output; then
     status=1
 fi
 
+label=$(printf 'one\ttwo')
+output=$(LABEL="$label" "$CJSH_PATH" -i -c 'sleep 2 & pid=$!; jobname "$pid" "$LABEL"; jobs; kill "$pid"; wait "$pid" 2>/dev/null || true' 2>&1)
+case "$output" in
+    *"$label"*) echo "FAIL: jobname printed a literal tab"; status=1 ;;
+    *'one^Itwo'*'one^Itwo'*) : ;;
+    *) echo "FAIL: jobname and jobs must display control characters in caret notation"; status=1 ;;
+esac
+
 if ! jobname_affects_command_matching; then
     status=1
 fi

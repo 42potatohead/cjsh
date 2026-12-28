@@ -1306,6 +1306,26 @@ printf '%s\\n' "$value"
         self.assertTrue(cache.is_dir())
         self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
 
+    def test_shared_cache_disables_persistence(self):
+        cache = self.home / ".cache/cjsh"
+        cache.mkdir(parents=True)
+        cache.chmod(0o770)
+        result = self.run_shell("-i", "-c", ":", input="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("persistence unavailable", result.stderr)
+        self.assertEqual(list(cache.iterdir()), [])
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o770)
+
+    def test_default_history_requires_a_regular_file(self):
+        cache = self.home / ".cache/cjsh"
+        cache.mkdir(parents=True)
+        target = self.home / "other"
+        target.touch()
+        (cache / "history.txt").symlink_to(target)
+        result = self.run_shell("-i", "-c", ":", input="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("persistence unavailable", result.stderr)
+
     def test_unavailable_persistence(self):
         missing = self.home / "missing"
         readonly = self.home / "readonly"

@@ -581,6 +581,32 @@ f""",
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('setopt extendedglob; for word in a b c d; do [[ $word == *~b~c ]]; print -nr -- "$?"; done; print',
+         '0110\n'),
+        ('setopt extendedglob; for word in a b c d; do [[ $word == (*~a~b|d) ]]; print -nr -- "$?"; done; print',
+         '1100\n'),
+        ('setopt extendedglob; for word in a b c d; do [[ $word == ^^a ]]; print -nr -- "$?"; done; print',
+         '0111\n'),
+        ('setopt extendedglob; for word in a b c d; do [[ $word == ^^^a ]]; print -nr -- "$?"; done; print',
+         '1000\n'),
+        ('setopt extendedglob; for word in a b c d; do [[ $word == ^^a~b ]]; print -nr -- "$?"; done; print',
+         '0111\n'),
+        ('setopt extendedglob; for word in a b c d; do [[ $word == (*~a~b|c)~d ]]; print -nr -- "$?"; done; print',
+         '1101\n'),
+        ('setopt extendedglob; for word in a b c d; do [[ $word == ^^^^a~b~c ]]; print -nr -- "$?"; done; print',
+         '0111\n'),
+        ('setopt extendedglob; for w in a b c \'~a\' \'~~a\' \'a~\' \'a~~\' \'a~~b\' \'a~~~b\' \'a~b\'; do [[ $w == a~~b ]] && print -r -- "$w"; done; :',
+         'a~\n'),
+        ('setopt extendedglob; for w in a b c \'~a\' \'~~a\' \'a~\' \'a~~\' \'a~~b\' \'a~~~b\' \'a~b\'; do [[ $w == a~~ ]] && print -r -- "$w"; done; :',
+         'a~~\n'),
+        ('setopt extendedglob; for w in a b c \'~a\' \'~~a\' \'a~\' \'a~~\' \'a~~b\' \'a~~~b\' \'a~b\'; do [[ $w == a~~~b ]] && print -r -- "$w"; done; :',
+         'a~~\n'),
+        ('setopt extendedglob; for w in a b c \'~a\' \'~~a\' \'a~\' \'a~~\' \'a~~b\' \'a~~~b\' \'a~b\'; do [[ $w == (a~~b) ]] && print -r -- "$w"; done; :',
+         'a~\n'),
+        ('setopt extendedglob; for w in a b c \'~a\' \'~~a\' \'a~\' \'a~~\' \'a~~b\' \'a~~~b\' \'a~b\'; do [[ $w == (a~|b) ]] && print -r -- "$w"; done; :',
+         'b\na~\n'),
+        ('setopt extendedglob; for w in a b c \'~a\' \'~~a\' \'a~\' \'a~~\' \'a~~b\' \'a~~~b\' \'a~b\'; do [[ $w == a~~b~c ]] && print -r -- "$w"; done; :',
+         'a~\n'),
         ('setopt extendedglob; cmds=($\'a\\n\\n\' b); print -r -- "${(pj:\\n:)${(@)cmds%%$\'\\n\'#}}"',
          'a\nb\n'),
         ('setopt shglob extendedglob; [[ 123 == <-> ]]; echo number:$?; [[ a == (a|b) ]]; echo alt:$?; [[ aa == a# ]]; echo repeat:$?; [[ a == (#b)(a) ]]; echo capture:$?',
@@ -2384,6 +2410,19 @@ c_c
                "", flags=("--dialect", dialect))
     ksh = ("--dialect", "ksh93")
     zsh = ("--dialect", "zsh")
+    group = "(" * 64 + "a" + ")" * 64
+    for label, word, pattern, status in (
+        ("at the group limit", "a", group, 0),
+        ("above the group limit", "a", f"({group})", 1),
+        ("group limit after negation", "b", f"^({group})", 1),
+        ("group limit in an exclusion", "b", f"*~({group})", 1),
+        ("flat exclusions", "a", "*" + "~b" * 200, 0),
+        ("first exclusion matches", "b", "*~b" + "~a" * 199, 1),
+        ("even negations", "a", "^" * 100 + "a", 0),
+        ("odd negations", "b", "^" * 101 + "a", 0),
+    ):
+        native("Zsh " + label, f"setopt extendedglob; [[ {word} == {pattern} ]]; print $?",
+               f"{status}\n", flags=zsh)
     for dialect, flags, syntax, sourced in (("ksh93", ksh, 3, 3), ("zsh", zsh, 1, 126)):
         for invalid in ("if", "echo >", "echo '", "[[ x == ]]", 'echo "${v^^}"', 'echo "${a[0],}"'):
             native(dialect + " invalid syntax " + invalid, invalid, "", syntax, flags)

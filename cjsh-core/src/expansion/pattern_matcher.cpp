@@ -260,7 +260,7 @@ class GlobPatternParser {
     }
 
     std::vector<std::vector<PatternNode>> parse() {
-        return parse_alternatives(false);
+        return parse_alternatives(0, false);
     }
 
     size_t capture_count() const {
@@ -287,8 +287,17 @@ class GlobPatternParser {
         return ch == '?' || ch == '*' || ch == '+' || ch == '@' || ch == '!';
     }
 
-    std::vector<std::vector<PatternNode>> parse_alternatives(bool stop_at_close,
+    bool starts_exclusion() const {
+        return extended_ && position_ + 1 < pattern_.size() && pattern_[position_] == '~' &&
+               pattern_[position_ + 1] != '~' && pattern_[position_ + 1] != ')' &&
+               pattern_[position_ + 1] != '|';
+    }
+
+    std::vector<std::vector<PatternNode>> parse_alternatives(unsigned depth, bool stop_at_close,
                                                              bool subpattern = false) {
+        if (depth > 64) {
+            return {};
+        }
         const auto initial_case = case_mode_;
         const auto initial_capture = capturing_;
         std::vector<std::vector<PatternNode>> alternatives;
@@ -335,8 +344,7 @@ class GlobPatternParser {
                     continue;
                 }
             }
-            if (extended_ && ch == '~' && position_ + 1 < pattern_.size() &&
-                pattern_[position_ + 1] != ')' && pattern_[position_ + 1] != '|') {
+            if (starts_exclusion()) {
                 if (subpattern) {
                     break;
                 }
@@ -345,18 +353,29 @@ class GlobPatternParser {
                     node.value = '~';
                     node.alternatives.push_back(std::move(alternatives.back()));
                     alternatives.back().clear();
-                    ++position_;
-                    auto excluded = parse_alternatives(stop_at_close, true);
-                    node.alternatives.push_back(std::move(excluded.front()));
+                    do {
+                        ++position_;
+                        auto excluded = parse_alternatives(depth, stop_at_close, true);
+                        if (excluded.empty()) {
+                            return {};
+                        }
+                        node.alternatives.push_back(std::move(excluded.front()));
+                    } while (starts_exclusion());
                     alternatives.back().push_back(std::move(node));
                     continue;
                 }
             }
             if (extended_ && ch == '^') {
+                const auto start = position_;
+                while (position_ < pattern_.size() && pattern_[position_] == '^') {
+                    ++position_;
+                }
                 node.kind = PatternNodeKind::ExtendedGroup;
-                node.value = '!';
-                ++position_;
-                node.alternatives = parse_alternatives(stop_at_close, true);
+                node.value = (position_ - start) % 2 != 0 ? '!' : '@';
+                node.alternatives = parse_alternatives(depth + 1, stop_at_close, true);
+                if (node.alternatives.empty()) {
+                    return {};
+                }
                 alternatives.back().push_back(std::move(node));
                 continue;
             }
@@ -384,7 +403,10 @@ class GlobPatternParser {
                     node.capture = ++captures_;
                 }
                 position_ += bare_zsh_group ? 1 : 2;
-                node.alternatives = parse_alternatives(true);
+                node.alternatives = parse_alternatives(depth + 1, true);
+                if (node.alternatives.empty()) {
+                    return {};
+                }
                 if (position_ < pattern_.size() && pattern_[position_] == ')') {
                     ++position_;
                 } else {
@@ -699,10 +721,11 @@ std::vector<size_t> match_group(const PatternNode& node, const std::string& text
     }
     if (node.value == '~') {
         auto accepted = match_sequence(node.alternatives.front(), 0, text, text_index);
-        const auto excluded = match_sequence(node.alternatives.back(), 0, text, text_index);
         std::vector<bool> skip(text.size() + 1, false);
-        for (const auto offset : excluded) {
-            skip[offset] = true;
+        for (size_t i = 1; i < node.alternatives.size(); ++i) {
+            for (const auto offset : match_sequence(node.alternatives[i], 0, text, text_index)) {
+                skip[offset] = true;
+            }
         }
         accepted.erase(
             std::remove_if(accepted.begin(), accepted.end(), [&](size_t pos) { return skip[pos]; }),

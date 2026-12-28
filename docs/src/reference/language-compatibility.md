@@ -169,6 +169,8 @@ With `set -u`, both dialects report an error when prefix or suffix removal reads
 Arithmetic expansion follows the same rule. A plain assignment such as `$((x = 3))` skips the previous value and can initialize an unset variable.
 In a native string comparison, `[[ $name == "a*" ]]` compares against the two literal characters.
 An unquoted `a*` matches a shell pattern.
+A pattern with more than 64 nested groups does not match.
+The arithmetic parser reports an error if an expression requires more than 128 levels of recursion.
 
 Both dialects expand substitutions inside arithmetic expressions before calculating the result.
 For example, `value=$(( $(printf 6; exit 7) + 1 ))` sets `value` to `7` and returns status 7.
@@ -692,6 +694,7 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `<->` to match one or more digits. Use `<4-9>` to match a number from 4 through 9.
 - With `EXTENDED_GLOB`, `a#` matches zero or more copies of `a`. Use `a##` for one or more copies.
 - With `EXTENDED_GLOB`, use `^pat` to exclude a pattern or `left~right` to remove matches for `right`.
+  Use `*~a~b` to exclude both `a` and `b`. The first tilde in `a~~b` is literal.
   In filename generation, a top-level exclusion tests the entire path.
 - Use `(#i)` to ignore case in literal letters. Use `(#l)` to match lowercase letters in either case. Use `(#I)` to restore case sensitivity.
 - Use `(#s)` and `(#e)` to match the start and end of a value.

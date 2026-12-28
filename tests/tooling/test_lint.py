@@ -32,8 +32,10 @@ from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -300,6 +302,147 @@ with open(sys.argv[-1], encoding="utf-8") as source:
         with self.assertRaises(SystemExit) as result:
             self.run_main("--jobs", "0")
         self.assertEqual(result.exception.code, 2)
+
+    def make_shared_tool(self, directory: Path):
+        log = directory / "checked.log"
+        tool = directory / "fake-tool"
+        tool.write_text(f"""#!{sys.executable} -S
+import sys
+if sys.argv[1:] == ["--version"]:
+    print("fake 1")
+    raise SystemExit(0)
+with open({str(log)!r}, "a", encoding="utf-8") as log:
+    log.write(sys.argv[-1] + "\\n")
+with open(sys.argv[-1], encoding="utf-8") as source:
+    raise SystemExit("BAD" in source.read())
+""", encoding="utf-8")
+        tool.chmod(0o755)
+        return tool, log
+
+    def populate_worktree_build(self, worktree: Path) -> Path:
+        build = worktree / "build/release"
+        gen_dir = build / "generated/include"
+        gen_dir.mkdir(parents=True, exist_ok=True)
+        (gen_dir / "gen.h").write_text("#pragma once\n", encoding="utf-8")
+        cpp = worktree / "cjsh-core/src/example.cpp"
+        c_file = worktree / "cjsh-isocline/src/example.c"
+        entries = [
+            {
+                "directory": str(build),
+                "file": str(cpp),
+                "arguments": [
+                    "clang++", "-DTEST=1",
+                    f"-I{cpp.parent}", f"-I{gen_dir}",
+                    "-o", "example.cpp.o", "-c", str(cpp),
+                ],
+            },
+            {
+                "directory": str(build),
+                "file": str(c_file),
+                "arguments": [
+                    "clang", "-DTEST=1",
+                    f"-I{c_file.parent}", f"-I{gen_dir}",
+                    "-o", "example.c.o", "-c", str(c_file),
+                ],
+            },
+        ]
+        (build / "compile_commands.json").write_text(json.dumps(entries), encoding="utf-8")
+        return build
+
+    def run_lint_in(self, worktree: Path, build: Path, tool: Path, log: Path, *args):
+        log.unlink(missing_ok=True)
+        with patch.object(lint, "ROOT", worktree), patch.object(lint, "add_macos_sdk"), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            status = lint.main([
+                "--build-dir", str(build),
+                "--clang-format", str(tool),
+                "--clang-tidy", str(tool),
+                *args,
+            ])
+        checked = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return status, sorted(checked)
+
+    @unittest.skipUnless(shutil.which("git"), "Git worktree cache test requires git.")
+    def test_shared_cache_reuses_passes_across_worktrees_without_clobbering(self):
+        with tempfile.TemporaryDirectory(prefix="cjsh lint worktrees ") as directory:
+            base = Path(directory).resolve()
+            main_wt = base / "main"
+            linked_wt = base / "linked-worktree"
+            main_wt.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=main_wt, check=True)
+            for rel, content in (
+                (".clang-format", "BasedOnStyle: LLVM\n"),
+                (".clang-tidy", "Checks: '-*'\n"),
+                ("cjsh-core/src/example.cpp", '#include "example.h"\n#include "gen.h"\nint main() { return 0; }\n'),
+                ("cjsh-core/src/example.h", "#pragma once\n"),
+                ("cjsh-isocline/src/example.c", '#include "example.h"\nint example(void) { return 0; }\n'),
+                ("cjsh-isocline/src/example.h", "#pragma once\n"),
+            ):
+                target = main_wt / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=main_wt, check=True)
+            subprocess.run(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "-qm", "initial", "--no-gpg-sign"],
+                cwd=main_wt, check=True,
+            )
+            subprocess.run(
+                ["git", "worktree", "add", "-q", "--detach", str(linked_wt), "HEAD"],
+                cwd=main_wt, check=True,
+            )
+
+            main_build = self.populate_worktree_build(main_wt)
+            linked_build = self.populate_worktree_build(linked_wt)
+            tool, log = self.make_shared_tool(base)
+
+            with patch.dict(os.environ, {"CJSH_LINT_CACHE_DIR": ""}):
+                status, checked = self.run_lint_in(main_wt, main_build, tool, log)
+                self.assertEqual(status, 0)
+                self.assertEqual(len(checked), 8)
+                self.assertTrue((main_wt / "build/lint-cache").is_dir())
+
+                # Linked worktree reuses every cached pass from the common repository cache.
+                self.assertEqual(self.run_lint_in(linked_wt, linked_build, tool, log), (0, []))
+
+                # Divergent edits in the linked worktree recheck only the touched file
+                # and keep the main worktree's cached passes intact.
+                linked_c = linked_wt / "cjsh-isocline/src/example.c"
+                linked_c.write_text('#include "example.h"\nint example(void) { return 1; }\n', encoding="utf-8")
+                self.assertEqual(
+                    self.run_lint_in(linked_wt, linked_build, tool, log),
+                    (0, [str(linked_c), str(linked_c)]),
+                )
+                self.assertEqual(self.run_lint_in(main_wt, main_build, tool, log), (0, []))
+                self.assertEqual(self.run_lint_in(linked_wt, linked_build, tool, log), (0, []))
+
+    def test_cache_dir_option_and_env_override_location(self):
+        with tempfile.TemporaryDirectory(prefix="cjsh lint cache dir ") as directory:
+            base = Path(directory).resolve()
+            wt_a = base / "checkout-a"
+            wt_b = base / "checkout-b"
+            shared_cache = base / "custom-cache"
+            for wt in (wt_a, wt_b):
+                for rel, content in (
+                    ("cjsh-core/src/example.cpp", "int main() { return 0; }\n"),
+                    ("cjsh-core/src/example.h", "#pragma once\n"),
+                    ("cjsh-isocline/src/example.c", "int example(void) { return 0; }\n"),
+                    ("cjsh-isocline/src/example.h", "#pragma once\n"),
+                ):
+                    target = wt / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content, encoding="utf-8")
+            build_a = self.populate_worktree_build(wt_a)
+            build_b = self.populate_worktree_build(wt_b)
+            tool, log = self.make_shared_tool(base)
+
+            status, checked = self.run_lint_in(
+                wt_a, build_a, tool, log, "--cache-dir", str(shared_cache)
+            )
+            self.assertEqual(status, 0)
+            self.assertEqual(len(checked), 8)
+            with patch.dict(os.environ, {"CJSH_LINT_CACHE_DIR": str(shared_cache)}):
+                self.assertEqual(self.run_lint_in(wt_b, build_b, tool, log), (0, []))
 
 
 if __name__ == "__main__":

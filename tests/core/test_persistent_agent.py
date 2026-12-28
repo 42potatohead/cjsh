@@ -634,7 +634,16 @@ def fixture(binary, root, *, flags=(), config="", options="", name="codex", prot
                     raise AssertionError("The server survived shell exit.")
 
 
+def usage_fields(shell, root):
+    shell.run_command(b"cjshopt agent-mode status > stats")
+    # The directory and program can contain words that also occur in the usage fields.
+    stats = (root / "stats").read_text()
+    return stats.partition("  Pending 0  ")[2].partition("\n")[0].partition(" /")[0]
+
+
 def check_live_status(binary, root):
+    root = root / "7d"
+    root.mkdir()
     (root / "limits").touch()
     with fixture(binary, root, name="work", options="--model tiny", color=True) as (shell, gate):
         shell.enter_text(b"@@ observe")
@@ -669,9 +678,8 @@ def check_live_status(binary, root):
         gate.write(b"f")
         shell.wait_for_normalized(b"Turn completed.")
         start = len(shell.output)
-        shell.run_command(b"cjshopt agent-mode status > stats")
-        stats = (root / "stats").read_text()
-        assert "Tokens 12345" in stats and "Quota 5h 0% left" in stats and "7d" not in stats
+        stats = usage_fields(shell, root)
+        assert stats == "Model small · Tokens 12345 · Quota 5h 0% left", stats
         assert b"Running [" not in normalize_terminal_output(bytes(shell.output[start:]))
         assert sum(r.get("method") == "account/rateLimits/read" for r in requests(root)) == 1
         shell.run_command(b"cjshopt agent-mode stop")
@@ -697,6 +705,8 @@ def check_status_toggle(binary, root):
 
 
 def check_acp_status(binary, root):
+    root = root / "Quota"
+    root.mkdir()
     with fixture(binary, root, name="work", protocol="acp") as (shell, gate):
         shell.enter_text(b"@@ observe")
         shell.wait_for_normalized(b"ACP got observe")
@@ -719,10 +729,8 @@ def check_acp_status(binary, root):
         shell.wait_for_normalized(b"Check the report", start=start)
         gate.write(b"f")
         shell.wait_for_normalized(b"Turn completed.")
-        shell.run_command(b"cjshopt agent-mode status > stats")
-        stats = (root / "stats").read_text()
-        assert "Context 400/8000 tokens" in stats and "Cost 0.012 USD" in stats
-        assert "Model fast" in stats and "Quota" not in stats
+        stats = usage_fields(shell, root)
+        assert stats == "Model fast · Context 400/8000 tokens · Cost 0.012 USD", stats
 
 
 def check_exit_guard(binary, root):

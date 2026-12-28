@@ -138,7 +138,7 @@ void VariableManager::pop_scope() {
             if (old_value) {
                 (void)cjsh_env::set_process_env(var_name.c_str(), old_value->c_str(), 1);
             } else {
-                (void)unsetenv(var_name.c_str());
+                (void)cjsh_env::unset_process_env(var_name);
             }
         }
         saved_env_stack.pop_back();
@@ -329,7 +329,7 @@ void VariableManager::record_array_write(const std::string& name, size_t frame) 
     if (frame >= local_variable_stack.size()) {
         record_global_variable_write(name);
     } else if (is_exported_local(name, frame)) {
-        (void)unsetenv(name.c_str());
+        (void)cjsh_env::unset_process_env(name);
     }
 }
 
@@ -344,7 +344,7 @@ void VariableManager::unexport_local(const std::string& name, size_t frame) {
     if (binding->second) {
         (void)cjsh_env::set_process_env(name.c_str(), binding->second->c_str(), 1);
     } else {
-        (void)unsetenv(name.c_str());
+        (void)cjsh_env::unset_process_env(name);
     }
     saved.erase(binding);
     auto& exported = exported_locals_stack[frame];
@@ -936,7 +936,7 @@ void VariableManager::restore_temporary_scalar(const TempScalarSnapshot& snapsho
                 (void)cjsh_env::set_process_env(snapshot.name.c_str(),
                                                 snapshot.old_process_env.c_str(), 1);
             } else {
-                (void)unsetenv(snapshot.name.c_str());
+                (void)cjsh_env::unset_process_env(snapshot.name);
             }
         }
         return;

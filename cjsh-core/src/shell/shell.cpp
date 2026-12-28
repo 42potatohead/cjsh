@@ -1167,7 +1167,8 @@ void Shell::set_shell_option(ShellOption option, bool value) {
     // A child process reads the current options from an exported SHELLOPTS.
     if (interpreter != nullptr && config::uses_bash_variables() &&
         std::getenv("SHELLOPTS") != nullptr) {
-        (void)setenv("SHELLOPTS", interpreter->get_variable_value("SHELLOPTS").c_str(), 1);
+        (void)cjsh_env::set_process_env("SHELLOPTS",
+                                        interpreter->get_variable_value("SHELLOPTS").c_str(), 1);
     }
 }
 

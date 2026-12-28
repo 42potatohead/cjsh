@@ -857,6 +857,67 @@ bool test_prompt_dialects() {
     return ok;
 }
 
+bool test_process_environment_names() {
+    auto& variables = shell->get_interpreter()->get_variable_manager();
+    const auto absent = [&](const std::string& name) {
+        const auto lookup = variables.find_plain_scalar_ptr(name);
+        return lookup.resolved && lookup.value == nullptr && getenv(name.c_str()) == nullptr;
+    };
+    // These names share the length and the first, middle, and last bytes of the Bloom filter key.
+    const std::string saved = "__a_env_collision";
+    const std::string removed = "__b_env_collision";
+    bool ok = expect(cjsh_env::set_process_env(saved.c_str(), "outer", 1) == 0 &&
+                         cjsh_env::set_process_env(removed.c_str(), "temporary", 1) == 0,
+                     "set process variables that share both filter bits");
+    cjsh_env::mirror_unset_from_process_env(removed);
+    ok = expect(absent(removed) && variables.get_variable_value(saved) == "outer",
+                "forget only the removed name after a filter collision") &&
+         ok;
+    {
+        cjsh_env::TemporaryEnvAssignmentScope outer(shell.get(), {{removed, "first"}, {saved, ""}});
+        {
+            cjsh_env::TemporaryEnvAssignmentScope inner(shell.get(), {{removed, "second"}});
+            ok = expect(variables.get_variable_value(removed) == "second",
+                        "read the innermost prefix assignment") &&
+                 ok;
+        }
+        const char* empty = getenv(saved.c_str());
+        ok = expect(variables.get_variable_value(removed) == "first" && empty && *empty == '\0',
+                    "restore a reused prefix name and preserve an empty process value") &&
+             ok;
+    }
+    ok = expect(absent(removed) && variables.get_variable_value(saved) == "outer",
+                "release temporary names and restore existing process values") &&
+         ok;
+    (void)setenv("__external_addition", "external", 1);
+    ok = expect(cjsh_env::set_process_env(saved.c_str(), "outer", 1) == 0 &&
+                    variables.get_variable_value("__external_addition") == "external",
+                "preserve an external addition before a shell assignment") &&
+         ok;
+    (void)unsetenv("__external_addition");
+    ok = expect(cjsh_env::set_process_env("bad=name", "ignored", 1) == -1 &&
+                    !cjsh_env::process_env_may_have("bad=name"),
+                "ignore names that setenv rejects") &&
+         ok;
+    for (int i = 0; i < 4096; ++i) {
+        const auto name = "__cjsh_temporary_export_" + std::to_string(i);
+        if (cjsh_env::set_process_env(name.c_str(), "v", 1) != 0) {
+            return expect(false, "set a temporary process variable");
+        }
+        cjsh_env::mirror_unset_from_process_env(name);
+        if (!absent(name)) {
+            ok = expect(false, "resolve each removed export as absent");
+            break;
+        }
+    }
+    ok = expect(cjsh_env::set_process_env(saved.c_str(), "ignored", 0) == 0 &&
+                    variables.get_variable_value(saved) == "outer",
+                "preserve a live process variable across repeated removals") &&
+         ok;
+    cjsh_env::mirror_unset_from_process_env(saved);
+    return ok;
+}
+
 bool test_fast_variable_and_env_paths() {
     auto& variables = shell->get_interpreter()->get_variable_manager();
     (void)variables.unset_nameref("__lookup_ref");
@@ -1091,13 +1152,14 @@ int main() {
     const bool endpoints_ok = test_pattern_endpoints_and_expansion();
     const bool frontiers_ok = test_extended_pattern_frontiers();
     const bool fast_paths_ok = test_fast_variable_and_env_paths();
+    const bool env_names_ok = test_process_environment_names();
     const bool prompts_ok = test_prompt_dialects();
     shell.reset();
     if (!lookup_ok || !expansion_ok || !replacement_ok || !removal_ok || !import_ok ||
         !pattern_ok || !transitions_ok || !endpoints_ok || !frontiers_ok || !routing_ok ||
-        !literals_ok || !startup_ok || !fast_paths_ok || !prompts_ok) {
+        !literals_ok || !startup_ok || !fast_paths_ok || !env_names_ok || !prompts_ok) {
         return 1;
     }
-    std::puts("All 14 variable lookup and expansion tests passed");
+    std::puts("All 15 variable lookup and expansion tests passed");
     return 0;
 }

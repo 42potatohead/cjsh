@@ -149,11 +149,13 @@ class VariableManager {
         std::optional<std::uint16_t> attributes;
         std::optional<FloatState> precision;
         bool declared_unset = false;
+        bool declared_readonly = false;
         bool from_executor = true;
         bool exported = false;
         std::optional<std::string> process_value;
     };
-    static void swap_dialect_binding(const std::string& name, DialectBinding& binding);
+    static void swap_dialect_binding(const std::string& name, DialectBinding& binding,
+                                     bool restore_caller = false);
     bool pipestatus_from_executor() const {
         return pipestatus_from_executor_;
     }

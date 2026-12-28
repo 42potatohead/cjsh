@@ -34,6 +34,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cwchar>
+#include <forward_list>
 #include <limits>
 #include <locale>
 #include <optional>

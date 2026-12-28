@@ -576,7 +576,8 @@ When the outer session invokes one later, cjsh enters its sticky dialect and res
 - Session interactive options (`vi`, `emacs`, `monitor`, `history`, `hashall`, `noexec`, and `ignoreeof`) stay shared across dialects.
 - Inside a sticky `bash` function called from native `cjsh`, `PIPESTATUS` exposes the last pipeline statuses as an indexed array, and `RANDOM`, `COMP_WORDBREAKS`, and `BASH_VERSINFO` follow Bash rules.
 - After a scope enters or leaves POSIX mode, cjsh restores the caller's `POSIXLY_CORRECT` on return.
-- In `dash`, `ksh93`, and `zsh`, a script can use `PIPESTATUS` as an ordinary variable. A scoped call that uses it for pipeline results restores the caller's variable, including array keys, name references, and export settings.
+- In `dash`, `ksh93`, and `zsh`, a script can use `PIPESTATUS` as an ordinary variable. A scoped call that uses it for pipeline results restores the caller's variable.
+- When cjsh restores either variable, it preserves array keys, name references, numeric attributes, export settings, and readonly declarations.
 - Unstamped native hooks such as `chpwd` run in the session dialect even when a sticky `posix` or `bash` function calls `cd`.
 - Assign a prompt variable outside a scoped dialect (for example, `PS1='\S \p \g'`) to clear its sticky dialect tag.
 - Use `cjshopt dialect functions` to list functions that carry a sticky dialect.

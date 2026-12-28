@@ -42,6 +42,7 @@
 #include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_env.h"
+#include "variable_manager.h"
 
 namespace config {
 namespace detail {
@@ -405,7 +406,8 @@ ScopedDialect::~ScopedDialect() {
         enforce_mode_invariants();
     }
     if (frame.previous_posixly_correct) {
-        VariableManager::swap_dialect_binding("POSIXLY_CORRECT", *frame.previous_posixly_correct);
+        VariableManager::swap_dialect_binding("POSIXLY_CORRECT", *frame.previous_posixly_correct,
+                                              true);
         saved_posixly_correct = std::move(frame.previous_saved_posixly_correct);
     }
     pre_posix_dialect.store(frame.previous_pre_posix, std::memory_order_relaxed);
@@ -413,7 +415,7 @@ ScopedDialect::~ScopedDialect() {
     saved_extglob = frame.previous_saved_extglob;
     detail::current_dialect.store(frame.previous_dialect, std::memory_order_relaxed);
     if (frame.saved_pipestatus) {
-        VariableManager::swap_dialect_binding("PIPESTATUS", *frame.saved_pipestatus);
+        VariableManager::swap_dialect_binding("PIPESTATUS", *frame.saved_pipestatus, true);
     } else {
         sync_pipestatus_for_transition(leaving, frame.previous_dialect);
     }

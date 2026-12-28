@@ -229,7 +229,22 @@ def check_posixly_correct(check):
                   original, session)
         check("a temporary POSIX scope preserves a readonly variable",
               f"readonly POSIXLY_CORRECT=caller; cjshopt dialect eval posix '{FRAME}'; "
-              'echo "$POSIXLY_CORRECT"', "posix\nposix=1\ncaller\n", session)
+              '(POSIXLY_CORRECT=other) 2>/dev/null || echo blocked; echo "$POSIXLY_CORRECT"',
+              "posix\nposix=1\nblocked\ncaller\n", session)
+        check("a readonly declaration applies to the temporary POSIX variable",
+              "POSIXLY_CORRECT=outer; cjshopt dialect eval posix "
+              "'readonly POSIXLY_CORRECT=inside; echo \"$POSIXLY_CORRECT\"'; "
+              'echo "$POSIXLY_CORRECT"; POSIXLY_CORRECT=next; echo "$POSIXLY_CORRECT"',
+              "inside\nouter\nnext\n", session)
+        check("a readonly declaration for an ordinary variable remains global",
+              "cjshopt dialect eval posix 'readonly ordinary=inside'; "
+              '(ordinary=other) 2>/dev/null || echo blocked; echo "$ordinary"',
+              "blocked\ninside\n", session)
+        check("a scoped typeset +r cannot unlock the caller's POSIXLY_CORRECT",
+              "readonly POSIXLY_CORRECT=caller; cjshopt dialect eval posix "
+              "'cjshopt dialect zsh; typeset +r POSIXLY_CORRECT'; "
+              '(POSIXLY_CORRECT=other) 2>/dev/null || echo blocked; echo "$POSIXLY_CORRECT"',
+              "blocked\ncaller\n", session)
         check("repeated switches in one scope restore the exported value",
               "export POSIXLY_CORRECT=caller; cjshopt dialect eval bash "
               "'cjshopt dialect posix; printenv POSIXLY_CORRECT; "
@@ -238,6 +253,18 @@ def check_posixly_correct(check):
               "printenv POSIXLY_CORRECT; POSIXLY_CORRECT=updated; printenv POSIXLY_CORRECT",
               "1\ncaller\n1\ncaller\nupdated\n", session)
 
+    check("restore a floating-point variable and its precision after POSIX evaluation",
+          "typeset -F 3 POSIXLY_CORRECT=3.5; cjshopt dialect eval posix true; "
+          'POSIXLY_CORRECT+=1.25; echo "$POSIXLY_CORRECT"', "4.750\n", "ksh93")
+    check("a local readonly declaration still protects the local variable",
+          "POSIXLY_CORRECT=before; f() { local POSIXLY_CORRECT=localvalue; "
+          "cjshopt dialect eval posix 'readonly POSIXLY_CORRECT'; "
+          '(POSIXLY_CORRECT=other) 2>/dev/null || echo blocked; echo "$POSIXLY_CORRECT"; }; '
+          'f; POSIXLY_CORRECT=after; echo "$POSIXLY_CORRECT"', "blocked\nlocalvalue\nafter\n")
+    check("allexport exports the temporary variable only in POSIX mode",
+          "set -a; cjshopt dialect eval posix 'printenv POSIXLY_CORRECT'; set +a; "
+          'printenv POSIXLY_CORRECT || echo absent; echo "${POSIXLY_CORRECT-hidden}"',
+          "1\nabsent\nhidden\n")
     for session in ("cjsh", "bash", "dash", "zsh"):
         check("a local POSIXLY_CORRECT cannot replace the global value",
               "POSIXLY_CORRECT=global; f() { local POSIXLY_CORRECT=localvalue; "
@@ -265,11 +292,32 @@ def check_posixly_correct(check):
 
 
 def check_pipestatus(check):
+    check("restore the caller's precision after a Bash pipeline",
+          "typeset -F 3 PIPESTATUS=3.5; cjshopt dialect eval bash 'true | false'; "
+          'PIPESTATUS+=1.25; echo "$PIPESTATUS"', "4.750\n", "ksh93")
     for session in ("dash", "ksh93", "zsh"):
+        check("a readonly declaration for the temporary Bash array stays in its scope",
+              "PIPESTATUS=outer; cjshopt dialect eval bash 'readonly PIPESTATUS'; "
+              'echo "$PIPESTATUS"; PIPESTATUS=next; echo "$PIPESTATUS"',
+              "outer\nnext\n", session)
+        check("a Bash callback cannot remove the caller's readonly declaration",
+              "readonly PIPESTATUS=caller; cjshopt dialect eval bash 'f() { true | false; }'; f; "
+              '(PIPESTATUS=other) 2>/dev/null || echo blocked; echo "$PIPESTATUS"',
+              "blocked\ncaller\n", session)
+        check("a scoped typeset +r cannot unlock the caller's PIPESTATUS",
+              "readonly PIPESTATUS=caller; cjshopt dialect eval bash "
+              "'cjshopt dialect zsh; typeset +r PIPESTATUS'; "
+              '(PIPESTATUS=other) 2>/dev/null || echo blocked; echo "$PIPESTATUS"',
+              "blocked\ncaller\n", session)
         check("a scope without pipeline status updates shares an ordinary assignment",
               "PIPESTATUS=before; cjshopt dialect eval zsh 'PIPESTATUS=after'; "
               'echo "$PIPESTATUS"', "after\n", session)
         for target in ("cjsh", "posix", "bash"):
+            local = "function f { typeset" if session == "ksh93" else "f() { local"
+            check(f"a local PIPESTATUS does not replace the global value after {target}",
+                  f"PIPESTATUS=global; {local} PIPESTATUS=localvalue; "
+                  f"cjshopt dialect eval {target} 'true | false'; "
+                  'echo "$PIPESTATUS"; }; f; echo "$PIPESTATUS"', "localvalue\nglobal\n", session)
             check(f"restore exported PIPESTATUS after {target}",
                   f"export PIPESTATUS=caller; cjshopt dialect eval {target} 'true | false'; "
                   "printenv PIPESTATUS; PIPESTATUS=updated; printenv PIPESTATUS",

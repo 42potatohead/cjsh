@@ -1051,7 +1051,8 @@ void VariableManager::clear_prompt_variable_dialect(std::string_view name) {
     (void)prompt_var_dialects_.erase(std::string(name));
 }
 
-void VariableManager::swap_dialect_binding(const std::string& name, DialectBinding& binding) {
+void VariableManager::swap_dialect_binding(const std::string& name, DialectBinding& binding,
+                                           bool restore_caller) {
     // Only move the global binding. A lookup could read a local or evaluate a name reference.
     const auto swap_slot = [&](auto& map, auto& slot) {
         auto node = map.extract(name);
@@ -1079,6 +1080,17 @@ void VariableManager::swap_dialect_binding(const std::string& name, DialectBindi
         if (std::exchange(binding.declared_unset, declared_unset)) {
             vm.global_declared_unset.insert(name);
         }
+        // Only a scope can restore the caller's readonly declaration.
+        const bool readonly = readonly_manager_is_declared(name);
+        if (restore_caller && binding.declared_readonly != readonly &&
+            !vm.is_local_variable(name)) {
+            if (binding.declared_readonly) {
+                readonly_manager_set(name);
+            } else {
+                readonly_manager_clear(name);
+            }
+        }
+        binding.declared_readonly = readonly;
         if (name == "PIPESTATUS") {
             std::swap(vm.pipestatus_from_executor_, binding.from_executor);
             cjsh_env::invalidate_special_var_cache();

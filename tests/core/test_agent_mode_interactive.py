@@ -284,7 +284,9 @@ def main() -> int:
         with open(executor, "w", encoding="utf-8") as script:
             script.write(
                 "#!/bin/sh\n"
-                f"printf '%s|%s' \"$1\" \"$2\" > {shlex.quote(prompt_capture)}\n"
+                "test \"$#\" -eq 1 || exit 8\n"
+                f"printf '%s|' \"$1\" > {shlex.quote(prompt_capture)}\n"
+                f"cat >> {shlex.quote(prompt_capture)}\n"
                 "printf '[executor diagnostic]\\n' >&2\n"
                 "case \"$1\" in\n"
                 "  fail) printf '%s\\n' '{\"error\":\"The request could not be completed.\"}'; "
@@ -626,13 +628,16 @@ def main() -> int:
                 raise AssertionError("typeahead ran after an error reply")
             session.wait_for_quiet_prompt(start=error_wait_start)
 
-            # A request that is too long for the executor argument list is reported.
+            # A large request reaches stdin without entering the executor argument list.
             huge_start = len(session.output)
             session.enter_text(b":huge request")
-            session.wait_for_normalized(
-                b"agent-mode: runtime error: agent request too long", start=huge_start
-            )
+            session.wait_for(b"agent command:", start=huge_start)
+            with open(prompt_capture, encoding="utf-8") as captured:
+                if captured.read(5) != "huge|" or len(captured.read()) < 1_100_000:
+                    raise AssertionError("large agent request did not reach executor stdin")
+            session.write(b"\x1b")
             session.wait_for_quiet_prompt(start=huge_start)
+            session.write(b"\x15")
 
             # Escaping the suggestion menu keeps the original editor text.
             cancel_start = len(session.output)

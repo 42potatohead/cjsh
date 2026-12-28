@@ -323,16 +323,18 @@ cjsh-widget accept
 
 ## Agent-assisted command writing
 
-cjsh can hand the current buffer to any command-line AI executor you configure. It does not pick a
-provider or store credentials. The executor returns JSON; cjsh shows command suggestions in a menu,
+cjsh sends the current buffer to an AI executor that reads standard input. It does not pick a
+provider or store credentials. The executor returns JSON. cjsh shows command suggestions in a menu
 or prints a text answer to a general question.
 
 ```bash
 cjshopt agent-mode set \
   --trigger-prefix '@@ ' \
   --system-prompt 'Prefer portable commands and flag destructive behavior.' \
-  --command 'copilot --reasoning-effort low --prompt'
+  --command '/path/to/agent-executor'
 ```
+
+Replace `/path/to/agent-executor` with a command that reads standard input and writes the JSON response.
 
 Then type:
 
@@ -352,8 +354,9 @@ cjshopt agent-mode clear --all
 cjshopt agent-mode reset
 ```
 
-Start with `--no-agent` to keep agent mode off even when configured. Requests are passed to the
-executor as an argument, so other local users can see them with `ps`.
+Start with `--no-agent` to keep agent mode off even when configured. cjsh sends the protocol,
+configured instructions, and request to the executor's standard input. Existing executors must
+read standard input instead of a final command argument.
 
 ## Open the buffer in a browser
 

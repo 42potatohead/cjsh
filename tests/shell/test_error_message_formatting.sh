@@ -183,6 +183,17 @@ expect_option_success() {
 }
 
 expect_nonempty_output_nonzero "syntax error reports message" "if then; fi"
+log_test "syntax diagnostics escape terminal controls"
+printf 'for item \033[31m\n' > "$WORK_DIR/control-script.cjsh"
+"$SHELL_TO_TEST" --secure -n "$WORK_DIR/control-script.cjsh" 2> "$WORK_DIR/control.stderr"
+control_status=$?
+if [ "$control_status" -ne 0 ] &&
+   grep -Fq '^[[31m' "$WORK_DIR/control.stderr" &&
+   ! grep -Fq "$(printf '\033')" "$WORK_DIR/control.stderr"; then
+    pass
+else
+    fail "Expected escaped control bytes in syntax diagnostics"
+fi
 expect_nonempty_output_nonzero "bad parameter expansion reports message" "unset FOO; echo \${FOO?missing}"
 expect_nonempty_output_nonzero "bad arithmetic expansion reports message" "echo \$((1/0))"
 expect_nonempty_output_nonzero "bad test bracket reports message" "[ 1 -eq 1"

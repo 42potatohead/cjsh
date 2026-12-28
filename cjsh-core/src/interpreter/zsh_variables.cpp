@@ -95,6 +95,28 @@ std::optional<VariableManager::ZshTie> VariableManager::zsh_tie(const std::strin
     return std::nullopt;
 }
 
+bool VariableManager::zsh_readonly_attribute(const std::string& name) const {
+    if (!zsh_hides_special(name)) {
+        if (config::is_zsh_id(name)) {
+            return readonly_manager_is_declared(name);
+        }
+        if (is_line_number(name) || name == "HISTCMD") {
+            return true;
+        }
+    }
+    return readonly_manager_is(name);
+}
+
+bool VariableManager::zsh_hides_special(std::string_view name) const {
+    if (!config::is_zsh_mode() || local_attribute_stack.empty()) {
+        return false;
+    }
+    const std::string key(name);
+    const size_t frame = find_local_frame(key);
+    return frame < local_attribute_stack.size() &&
+           (attributes_for_frame(key, frame) & AttrOrdinary);
+}
+
 bool VariableManager::zsh_parameter_local(const std::string& name) const {
     if (const auto tie = zsh_tie(name); tie && tie->special) {
         return name == tie->scalar ? tie->scalar_local : tie->array_local;
@@ -588,8 +610,7 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
         type = "association";
     } else if ((attrs & (AttrFloat | AttrExponent)) != 0) {
         type = "float";
-    } else if ((attrs & AttrInteger) != 0 || config::is_zsh_dimension(name) ||
-               is_dynamic_bash_scalar(name) || is_line_number(name)) {
+    } else if ((attrs & AttrInteger) != 0 || is_dynamic_bash_scalar(name) || is_line_number(name)) {
         type = "integer";
     }
     if (zsh_parameter_local(name)) {
@@ -610,8 +631,11 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
     if ((attrs & AttrUppercase) != 0) {
         type += "-upper";
     }
-    if (readonly_manager_is(name)) {
+    if (zsh_readonly_attribute(name)) {
         type += "-readonly";
+    }
+    if (attrs & AttrTag) {
+        type += "-tag";
     }
     if (tie || (attrs & AttrTied) != 0) {
         type += "-tied";
@@ -622,11 +646,16 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
     if ((attrs & AttrUnique) != 0) {
         type += "-unique";
     }
+    if (attrs & AttrHide) {
+        type += "-hide";
+    }
     if ((attrs & AttrHideValue) != 0) {
         type += "-hideval";
     }
-    if ((tie && tie->special) || is_dynamic_array(name) || is_dynamic_bash_scalar(name) ||
-        is_line_number(name) || config::is_zsh_dimension(name) || name == "IFS") {
+    if (!zsh_hides_special(name) &&
+        ((tie && tie->special) || is_dynamic_array(name) || is_dynamic_bash_scalar(name) ||
+         is_line_number(name) || config::is_zsh_dimension(name) || config::is_zsh_id(name) ||
+         name == "IFS")) {
         type += "-special";
     }
     return type;

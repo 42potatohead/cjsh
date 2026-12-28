@@ -85,6 +85,10 @@ class VariableManager {
         AttrLeft = 1U << 10U,
         AttrRight = 1U << 11U,
         AttrZeros = 1U << 12U,
+        AttrTag = 1U << 13U,
+        AttrHide = 1U << 14U,
+        // A local can hide a special parameter for longer than it retains -h.
+        AttrOrdinary = 1U << 15U,
         AttrJustify = AttrLeft | AttrRight | AttrZeros,
     };
 
@@ -112,7 +116,7 @@ class VariableManager {
 
     void set_local_variable(const std::string& name, const std::string& value);
     // Declare a local scalar slot without assigning a value, keeping any current-frame value.
-    void declare_local_unset(const std::string& name);
+    void declare_local_unset(const std::string& name, bool hide_special = false);
     // Declare a global scalar slot without assigning a value, keeping any existing value.
     void declare_global_unset(const std::string& name);
     struct ZshTie {
@@ -127,6 +131,8 @@ class VariableManager {
             return special && depth == 0;
         }
     };
+    bool zsh_readonly_attribute(const std::string& name) const;
+    bool zsh_hides_special(std::string_view name) const;
     bool zsh_parameter_local(const std::string& name) const;
     bool declare_zsh_special(const std::string& name);
     std::optional<ZshTie> zsh_tie(const std::string& name) const;
@@ -255,7 +261,7 @@ class VariableManager {
     // Mark a variable readonly. A local variable stays readonly until its function scope ends.
     void mark_readonly(const std::string& name);
     void shadow_readonly(const std::string& name);
-    void declare_zsh_numeric(const std::string& name);
+    void change_zsh_scalar_type(const std::string& name);
     // the variable that a write to target changes, after nameref resolution.
     std::string write_target_name(const std::string& target) const;
     bool writable(const std::string& name, const char* command_name = "assignment") const;

@@ -156,6 +156,10 @@ inline bool uses_bash_variables() {
 inline bool is_zsh_dimension(std::string_view name) {
     return (name == "LINES" || name == "COLUMNS") && is_zsh_mode();
 }
+inline bool is_zsh_id(std::string_view name) {
+    return (name == "UID" || name == "EUID" || name == "GID" || name == "EGID") && is_zsh_mode();
+}
+
 inline bool is_readonly_dialect_variable(std::string_view name) {
     return ((name == "UID" || name == "EUID") && !is_posix_mode()) ||
            ((name == "GID" || name == "EGID" || name == "ZSH_SUBSHELL") && is_zsh_mode()) ||

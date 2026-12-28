@@ -248,7 +248,8 @@ std::string VariableManager::write_target_name(const std::string& target) const 
 // readonly covers every write path (namerefs, declare, loops, arithmetic, builtins),
 // so check it where values are stored.
 bool VariableManager::writable(const std::string& name, const char* command_name) const {
-    if (!readonly_manager_is_declared(name) && !config::is_readonly_dialect_variable(name)) {
+    if (!readonly_manager_is_declared(name) &&
+        (!config::is_readonly_dialect_variable(name) || zsh_hides_special(name))) {
         return true;
     }
     print_error({ErrorType::INVALID_ARGUMENT, command_name, name + ": readonly variable", {}});
@@ -291,11 +292,12 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
     (void)assign_scalar_in_frame(name, value, false, top);
 }
 
-void VariableManager::declare_local_unset(const std::string& name) {
+void VariableManager::declare_local_unset(const std::string& name, bool hide_special) {
     if (local_variable_stack.empty() || !is_valid_identifier(name)) {
         return;
     }
-    if (is_current_local_variable(name) || (config::is_zsh_mode() && declare_zsh_special(name))) {
+    if (is_current_local_variable(name) ||
+        (!hide_special && config::is_zsh_mode() && declare_zsh_special(name))) {
         return;
     }
     local_variable_stack.back().emplace(
@@ -550,7 +552,7 @@ std::uint16_t VariableManager::attributes_for_frame(const std::string& name, siz
                                                                   : global_variable_attributes;
     const auto it = attributes.find(name);
     auto bits = it == attributes.end() ? AttrNone : it->second;
-    if (config::is_zsh_dimension(name)) {
+    if ((config::is_zsh_dimension(name) || config::is_zsh_id(name)) && !(bits & AttrOrdinary)) {
         bits |= AttrInteger;
     }
     return bits;
@@ -698,7 +700,7 @@ bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const 
 
 // unset removes the special meaning of LINENO, as in Bash and yash.
 bool VariableManager::is_line_number(std::string_view name) const {
-    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0;
+    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0 && !zsh_hides_special(name);
 }
 
 void VariableManager::enter_subshell() {
@@ -746,10 +748,12 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
     }
     if (name == "UID" || name == "EUID" ||
         ((name == "GID" || name == "EGID") && config::is_zsh_mode())) {
-        return !has_global_scalar_binding(std::string(name));
+        return !zsh_hides_special(name) && !has_global_scalar_binding(std::string(name));
     }
-    return (name == "ZSH_SUBSHELL" && config::is_zsh_mode()) || name == "HISTCMD" ||
-           ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
+    if ((name == "ZSH_SUBSHELL" && config::is_zsh_mode()) || name == "HISTCMD") {
+        return !zsh_hides_special(name);
+    }
+    return ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
              name == "SHELLOPTS" || name == "BASHOPTS") &&
             config::uses_bash_variables());
 }
@@ -1405,7 +1409,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
     if (resolved_name != name) {
         return assign_array_literal(resolved_name, elements, append, force_global, initializing);
     }
-    if (config::is_zsh_dimension(name)) {
+    if (config::is_zsh_dimension(name) && !zsh_hides_special(name)) {
         throw InterpreterError(name + ": cannot assign an array to this parameter",
                                InterpreterError::Kind::Parameter);
     }
@@ -1499,7 +1503,7 @@ bool VariableManager::set_indexed_array_elements(const std::string& name,
     if (resolved_name != name) {
         return set_indexed_array_elements(resolved_name, elements, force_global);
     }
-    if (config::is_zsh_dimension(name)) {
+    if (config::is_zsh_dimension(name) && !zsh_hides_special(name)) {
         print_error(
             {ErrorType::INVALID_ARGUMENT, name, "cannot assign an array to this parameter", {}});
         if (shell && shell->get_interpreter()) {
@@ -1545,9 +1549,11 @@ bool VariableManager::remove_zsh_array(const std::string& name, size_t frame) {
     return true;
 }
 
-void VariableManager::declare_zsh_numeric(const std::string& name) {
+void VariableManager::change_zsh_scalar_type(const std::string& name) {
     const size_t frame = find_local_frame(name);
-    if (remove_zsh_array(name, frame) && frame < local_variable_stack.size()) {
+    if (!remove_zsh_array(name, frame)) {
+        reset_zsh_attributes(name, frame);
+    } else if (frame < local_variable_stack.size()) {
         local_variable_stack[frame][name] = "";
     }
 }
@@ -1556,8 +1562,10 @@ void VariableManager::reset_zsh_attributes(const std::string& name, size_t frame
                                            bool keep_unique) {
     const bool local = frame < local_variable_stack.size();
     auto& attributes = local ? local_attribute_stack[frame] : global_variable_attributes;
-    if (keep_unique && (attributes_for_frame(name, frame) & AttrUnique)) {
-        attributes[name] = AttrUnique;
+    const auto retain = AttrOrdinary | (keep_unique ? AttrUnique : AttrNone);
+    const auto kept = static_cast<std::uint16_t>(attributes_for_frame(name, frame) & retain);
+    if (kept) {
+        attributes[name] = kept;
     } else {
         attributes.erase(name);
     }

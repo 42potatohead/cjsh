@@ -127,6 +127,9 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                                    "-p prints exported variables in reusable form."})) {
         return 0;
     }
+    if (config::is_zsh_mode()) {
+        return declare_command(args, shell);
+    }
     bool unexport_mode = false;
     bool functions = false;
     bool print_mode = false;
@@ -137,7 +140,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                 print_mode = true;
                 return true;
             }
-            if (option == 'n' && !config::is_posix_mode() && !config::is_zsh_mode()) {
+            if (option == 'n' && !config::is_posix_mode()) {
                 unexport_mode = true;
                 return true;
             }
@@ -148,7 +151,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             return false;
         });
     if (!options_ok) {
-        return config::is_zsh_mode() ? 1 : 2;
+        return 2;
     }
 
     if (functions) {
@@ -196,9 +199,6 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             const std::string message =
                 is_readonly ? name + ": readonly variable" : name + ": invalid identifier";
             print_error({ErrorType::INVALID_ARGUMENT, "export", message, {}});
-            if (is_readonly && config::is_zsh_mode()) {
-                return cjsh_env::readonly_assignment_exit();
-            }
             all_successful = false;
             continue;
         }
@@ -244,12 +244,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         if (interpreter != nullptr) {
             auto& variables = interpreter->get_variable_manager();
             const auto tie = variables.zsh_tie(name);
-            if ((tie && tie->scalar == name) ||
-                (config::is_zsh_mode() &&
-                 (variables.get_variable_attributes(name) &
-                  (VariableManager::AttrUppercase | VariableManager::AttrLowercase |
-                   VariableManager::AttrInteger | VariableManager::AttrJustify)) &&
-                 !variables.is_indexed_array(name) && !variables.is_associative_array(name))) {
+            if (tie && tie->scalar == name) {
                 if (operand.has_assignment &&
                     !variables.assign_variable(name, operand.value, append)) {
                     all_successful = false;

@@ -437,13 +437,14 @@ cjsh reports excess output that it omits.
 
 During a turn, the moving highlight shows the current activity and elapsed time.
 For example, you can see a command, a plan step, a request for review or a partial reply.
-The next line shows the figures that the server supplies. Here is an example.
+The next line shows the model, reasoning effort and usage figures that the server supplies.
 
 ```text
 Running [2s]: git status
-Model small · Tokens 12345 · Quota 5h 75% left, 7d 92% left
+Model small · Effort low · Tokens 12345 · Quota 5h 75% left, 7d 92% left
 ```
 
+- `Effort` shows the current reasoning level. If the server omits the level, cjsh omits this field.
 - Codex can report the token total for the thread and the percentage of quota left for each window.
 - ACP servers can report context use, context capacity and cost.
 - cjsh omits unavailable figures. It keeps the latest figures visible between turns.
@@ -457,7 +458,7 @@ Use `cjshopt status-line off` to hide both lines.
 
 | Action | Effect |
 | --- | --- |
-| `cjshopt agent-mode status` | Show the name, program, protocol, steering setting and controls. An active session also shows its directory, state, ID, pending requests and available usage figures. |
+| `cjshopt agent-mode status` | Show the name, program, protocol, steering setting and controls. An active session also shows its directory, state, ID, pending requests, model, reasoning effort and available usage figures. |
 | `cjshopt agent-mode interrupt` | Request cancellation of the active turn. Wait for confirmation from the server. `Ctrl+C` still controls the editor or foreground job. |
 | `cjshopt agent-mode stop` | End the session. The next message starts a new conversation in the current directory. |
 | `cjshopt agent-mode session off` | End the session and remove its settings. Keep the one-shot executors. |

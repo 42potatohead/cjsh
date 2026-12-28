@@ -188,13 +188,19 @@ std::string quota_window(const Value& window) {
     return duration + std::to_string(100 - used) + "%";
 }
 
-std::string acp_model(const Value& options) {
+void read_acp_options(const Value& options, std::string& model, std::string& effort) {
+    // Each ACP update replaces the complete set of options.
+    effort.clear();
     for (const auto& option : options.items) {
-        if (option["category"].text == "model" || option["id"].text == "model") {
-            return brief(option["currentValue"].text);
+        const auto& category = option["category"].text;
+        const auto& id = option["id"].text;
+        const auto& value = option["currentValue"].text;
+        if ((category == "model" || id == "model") && !value.empty()) {
+            model = brief(value);
+        } else if (category == "thought_level" || id == "thought_level" || id == "effort") {
+            effort = brief(value);
         }
     }
-    return {};
 }
 
 struct Session {
@@ -227,7 +233,7 @@ struct Session {
     std::string query, entry, draft;
     const bool acp;
     const bool steering;
-    std::string model;
+    std::string model, effort;
     std::string restore_method, last_cursor, commands;
     std::deque<std::string> saved_entries;
     std::deque<std::string> lines;
@@ -265,6 +271,9 @@ struct Session {
         };
         if (!model.empty() && !thread.empty() && request != "session/set_model") {
             add((compact ? "" : "Model ") + brief(model));
+        }
+        if (!effort.empty()) {
+            add((compact ? "" : "Effort ") + effort);
         }
         if (!tokens.empty()) {
             if (acp) {
@@ -688,10 +697,8 @@ struct Session {
             notice("Resumed the saved session without replaying its transcript.");
         }
         const auto& models = result["models"];
-        auto current = acp_model(result["configOptions"]);
-        if (current.empty()) {
-            current = models["currentModelId"].text;
-        }
+        auto current = models["currentModelId"].text;
+        read_acp_options(result["configOptions"], current, effort);
         if (model.empty()) {
             model = brief(current);
         } else if (model != current) {
@@ -702,6 +709,7 @@ struct Session {
                 notice("The harness did not offer the requested model.");
                 return fail();
             }
+            effort.clear();
             return rpc("session/set_model",
                        "{\"sessionId\":" + quote(thread) + ",\"modelId\":" + quote(model) + "}");
         }
@@ -730,10 +738,7 @@ struct Session {
             return true;
         }
         if (kind == "config_option_update") {
-            const auto selected = acp_model(update["configOptions"]);
-            if (!selected.empty()) {
-                model = selected;
-            }
+            read_acp_options(update["configOptions"], model, effort);
             return true;
         }
         if (kind == "available_commands_update") {
@@ -866,6 +871,7 @@ struct Session {
                 return fail();
             }
             model = result["model"].text.substr(0, 256);
+            effort = brief(result["reasoningEffort"].text);
             if (request == "thread/resume") {
                 notice("Resumed the saved thread without replaying its transcript.");
             }
@@ -1046,6 +1052,14 @@ struct Session {
             return true;
         }
         if (acp) {
+            return true;
+        }
+        if (method == "thread/settings/updated") {
+            const auto& settings = params["threadSettings"];
+            if (!settings["model"].text.empty()) {
+                model = brief(settings["model"].text);
+            }
+            effort = brief(settings["effort"].text);
             return true;
         }
         if (method == "turn/completed" && !turn.empty() && params["turn"]["id"].text == turn) {

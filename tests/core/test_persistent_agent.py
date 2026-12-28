@@ -130,12 +130,19 @@ def serve():
             elif action == b"P":
                 send(method="item/completed", params=dict(context, item=dict(
                     id="cmd", type="commandExecution", exitCode=0)))
+                send(method="thread/settings/updated", params=dict(
+                    threadId=thread, threadSettings=dict(model="tiny", effort="high")))
+                send(method="thread/settings/updated", params=dict(
+                    threadId="other", threadSettings=dict(model="foreign", effort="wrong")))
                 send(method="model/rerouted", params=dict(context, fromModel="tiny", toModel="small"))
                 send(method="account/rateLimits/updated", params=dict(rateLimits=dict(
                     primary=dict(usedPercent=100, windowDurationMins=300))))
                 send(method="turn/plan/updated", params=dict(context, plan=[
                     dict(step="Ignore this step", status="completed"),
                     dict(step="Check [red]files[/]", status="inProgress")]))
+            elif action == b"E":
+                send(method="thread/settings/updated", params=dict(
+                    threadId=thread, threadSettings=dict(model="auto", effort=None)))
             elif action == b"o":
                 send(method="item/agentMessage/delta", params=dict(context, delta="visible update\n"))
                 send(method="fixture/sync", id="sync", params={})
@@ -288,11 +295,13 @@ def serve():
                 send(id=request["id"], result=dict(thread=dict(id=params["threadId"], cwd=cwd)))
             elif method == "thread/resume":
                 assert params["threadId"] == thread and "cwd" not in params
-                send(id=request["id"], result=dict(thread=dict(id=thread,cwd=os.getcwd())))
+                send(id=request["id"], result=dict(thread=dict(id=thread, cwd=os.getcwd()),
+                                                   model="auto", reasoningEffort="medium"))
             elif method == "thread/start":
                 assert os.path.samefile(params["cwd"], ".")
                 model = "other" if Path("wrong-model").exists() else params.get("model", "auto")
-                send(id=request["id"], result=dict(thread=dict(id=thread, cwd=os.getcwd()), model=model))
+                send(id=request["id"], result=dict(thread=dict(id=thread, cwd=os.getcwd()), model=model,
+                                                   reasoningEffort="low" if model == "tiny" else None))
             elif method == "turn/start":
                 assert params["threadId"] == thread
                 turn += 1
@@ -365,7 +374,8 @@ def acp_server():
                 update("agent_thought_chunk", content=dict(type="text", text="private thought"))
             if action == b"M":
                 update("config_option_update", configOptions=[
-                    dict(category="model", id="model", type="select", currentValue="fast")])
+                    dict(category="model", id="model", type="select", currentValue="fast"),
+                    dict(category="thought_level", id="depth", type="select", currentValue="high")])
                 update("usage_update", used=400, size=8000, cost=dict(amount=0.012, currency="USD"))
                 update("tool_call", toolCallId="list", kind="read", title="Inspect files",
                        status="in_progress")
@@ -380,6 +390,8 @@ def acp_server():
                 chunk("Finished checks")
             if action == b"P":
                 update("tool_call_update", toolCallId="list", status="completed")
+                update("config_option_update", configOptions=[
+                    dict(category="model", id="model", type="select", currentValue="fast")])
                 update("plan", entries=[dict(content="Check the report", status="in_progress")])
             if action == b"d":
                 update("tool_call", toolCallId="edit1", title="Update sample", kind="edit",
@@ -431,6 +443,7 @@ def acp_server():
                 if method == "session/load":
                     chunk("old transcript")
                 result(request, sessionId="different" if Path("wrong-id").exists() else session,
+                       configOptions=[dict(id="effort", type="select", currentValue="default")],
                        models=dict(currentModelId="auto", availableModels=[dict(modelId="small")]))
                 update("available_commands_update", availableCommands=[
                     dict(name="review", description="Review a file"),
@@ -630,8 +643,7 @@ def check_session_options(binary, root):
                 shell.enter_text(b"@@ preserve me")
                 shell.wait_for_normalized(b"busy")
                 shell.write(b"\x15")
-            shell.run_command(b"cjshopt agent-mode status")
-            shell.wait_for_normalized(b"Model small")
+            assert usage_fields(shell, case) == "Model small"
 
 
 def requests(root):
@@ -705,14 +717,14 @@ def check_live_status(binary, root):
         output = bytes(shell.output[start:])
         assert_waiting_shimmer(output, b"printf demo")
         text = normalize_terminal_output(output)
-        assert b"Model tiny" in text and b"Tokens 12345" in text
+        assert "Model tiny · Effort low · Tokens 12345".encode() in text, text[-350:]
         assert b"Quota 5h 75% left" in text and b"7d 92% left" in text
         assert b"99999" not in text
         shell.paste(b"printf intact > draft")
         start = len(shell.output)
-        for width, label in [(48, "tiny · 12345 tok · 5h 75%, 7d 92% left"),
-                             (24, "tiny · 12345 tok · ..."),
-                             (95, "Model tiny · Tokens 12345 · Quota 5h 75% left, 7d 92% left")]:
+        for width, label in [(48, "tiny · low · 12345 tok · 5h 75%, 7d 92% left"),
+                             (24, "tiny · low · 12345 ..."),
+                             (95, "Model tiny · Effort low · Tokens 12345 · Quota 5h 75% left, 7d 92% left")]:
             fcntl.ioctl(shell.master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, width, 0, 0))
             os.kill(shell.process.pid, signal.SIGWINCH)
             shell.wait_for_normalized(label.encode(), start=start)
@@ -720,7 +732,7 @@ def check_live_status(binary, root):
         gate.write(b"P")
         shell.wait_for_normalized(b"Check [red]files[/]", start=start)
         shell.wait_for_normalized(b"Quota 5h 0% left", start=start)
-        shell.wait_for_normalized(b"Model small", start=start)
+        shell.wait_for_normalized("Model small · Effort high".encode(), start=start)
         shell.write(b"\r")
         shell.wait_for_next_prompt(start)
         assert (root / "draft").read_text() == "intact"
@@ -729,9 +741,13 @@ def check_live_status(binary, root):
         complete_turn(shell, gate)
         start = len(shell.output)
         stats = usage_fields(shell, root)
-        assert stats == "Model small · Tokens 12345 · Quota 5h 0% left", stats
+        assert stats == "Model small · Effort high · Tokens 12345 · Quota 5h 0% left", stats
         assert b"Running [" not in normalize_terminal_output(bytes(shell.output[start:]))
         assert sum(r.get("method") == "account/rateLimits/read" for r in requests(root)) == 1
+        start = len(shell.output)
+        gate.write(b"E")
+        shell.wait_for_normalized("Model auto · Tokens 12345".encode(), start=start)
+        assert usage_fields(shell, root) == "Model auto · Tokens 12345 · Quota 5h 0% left"
         shell.run_command(b"cjshopt agent-mode stop")
         start = len(shell.output)
         shell.run_command(b"true")
@@ -751,7 +767,7 @@ def check_status_toggle(binary, root):
         shell.run_command(b"cjshopt status-line on")
         shell.wait_for_normalized(b"Tokens 12345", start=start)
         text = normalize_terminal_output(bytes(shell.output[start:]))
-        assert b"Model auto" in text and b"Quota" not in text
+        assert b"Model auto" in text and b"Quota" not in text and b"Effort" not in text
 
 
 def check_acp_status(binary, root):
@@ -760,6 +776,7 @@ def check_acp_status(binary, root):
     with fixture(binary, root, name="work", protocol="acp") as (shell, gate):
         shell.enter_text(b"@@ observe")
         shell.wait_for_normalized(b"ACP got observe")
+        assert usage_fields(shell, root) == "Model auto · Effort default"
         text = normalize_terminal_output(bytes(shell.output))
         assert re.search(rb"\d\d:\d\d:\d\d  ACP got observe\n", text), text[-300:]
         assert b"[work] ACP got" not in text
@@ -771,7 +788,7 @@ def check_acp_status(binary, root):
         shell.wait_for_normalized(b"Inspect files", start=start)
         shell.wait_for_normalized(b"Context 400/8000 tokens", start=start)
         shell.wait_for_normalized(b"Cost 0.012 USD", start=start)
-        shell.wait_for_normalized(b"Model fast", start=start)
+        shell.wait_for_normalized("Model fast · Effort high".encode(), start=start)
         shell.wait_for_normalized(b"[1s]: Inspect files", start=start)
         output = bytes(shell.output[start:])
         assert b"Quota" not in output and b"38;2;" not in output
@@ -1060,6 +1077,7 @@ def check_resume(binary, root):
     with fixture(binary, root, options="--resume fixture-thread") as (shell, gate):
         shell.enter_text(b"@@ resume explicitly")
         shell.wait_for_normalized(b"received turn 1")
+        assert usage_fields(shell, root) == "Model auto · Effort medium"
         assert [r["method"] for r in requests(root)] == [
             "initialize", "initialized", "thread/read", "thread/resume",
             "account/rateLimits/read", "turn/start"]

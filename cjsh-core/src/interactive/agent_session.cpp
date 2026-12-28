@@ -66,8 +66,8 @@ std::string request_key(const Value& id) {
 
 struct Stream {
     std::string fragment;
-    size_t received{0};
-    bool published{false};
+    size_t published{0};
+    std::uint64_t checksum{0};
     enum class Escape : std::uint8_t {
         Text,
         Start,
@@ -76,6 +76,14 @@ struct Stream {
         EndString
     };
     Escape escape{Escape::Text};
+
+    // Compare the final item with the printed prefix without retaining the transcript.
+    static std::uint64_t digest(std::string_view text, std::uint64_t value = 0) {
+        for (unsigned char byte : text) {
+            value = value * 131 + byte;
+        }
+        return value;
+    }
 
     // Keep escape state across deltas so an OSC payload never becomes visible text.
     std::string clean(std::string_view input) {
@@ -194,10 +202,17 @@ struct Session {
         }
     }
 
-    void append(Stream& stream, std::string_view raw) {
-        stream.received += raw.size();
-        const std::string clean = stream.clean(raw);
-        std::string_view text(clean);
+    void publish(Stream& stream, bool newline) {
+        line(stream.fragment);
+        if (newline) {
+            stream.fragment.push_back('\n');
+        }
+        stream.published += stream.fragment.size();
+        stream.checksum = Stream::digest(stream.fragment, stream.checksum);
+        stream.fragment.clear();
+    }
+
+    void append_text(Stream& stream, std::string_view text) {
         while (!text.empty()) {
             const size_t end = text.find('\n');
             auto part = text.substr(0, end);
@@ -207,18 +222,14 @@ struct Session {
                     --cut;
                 }
                 stream.fragment.append(part.substr(0, cut));
-                line(stream.fragment);
-                stream.published = true;
-                stream.fragment.clear();
+                publish(stream, false);
                 part.remove_prefix(cut);
             }
             stream.fragment.append(part);
             if (end == std::string_view::npos) {
                 break;
             }
-            line(stream.fragment);
-            stream.published = true;
-            stream.fragment.clear();
+            publish(stream, true);
             text.remove_prefix(end + 1);
         }
         const auto& fragment = stream.fragment;
@@ -229,13 +240,25 @@ struct Session {
         preview = fragment.empty() ? "" : label + fragment.substr(start);
     }
 
+    void append(Stream& stream, std::string_view raw) {
+        append_text(stream, stream.clean(raw));
+    }
+
     void finish(Stream& stream, std::string_view final_text = {}) {
-        // A final item can revise text that still occupies only the status preview.
-        if (!stream.published && !final_text.empty()) {
-            stream = {};
-        }
-        if (final_text.size() > stream.received) {
-            append(stream, final_text.substr(stream.received));
+        if (!final_text.empty()) {
+            auto clean = Stream{}.clean(final_text);
+            if (!clean.empty() && clean.back() != '\n') {
+                clean.push_back('\n');
+            }
+            std::string_view remaining(clean);
+            if (remaining.size() >= stream.published &&
+                Stream::digest(remaining.substr(0, stream.published)) == stream.checksum) {
+                remaining.remove_prefix(stream.published);
+            } else {
+                line("The server revised earlier output.");
+            }
+            stream.fragment.clear();
+            append_text(stream, remaining);
         }
         if (!stream.fragment.empty()) {
             line(stream.fragment);

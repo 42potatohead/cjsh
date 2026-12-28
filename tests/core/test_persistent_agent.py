@@ -150,6 +150,14 @@ def serve():
                     context, itemId="corrected", delta="preliminary"))
                 send(method="item/completed", params=dict(context, item=dict(
                     type="agentMessage", id="corrected", text="revised answer")))
+                send(method="item/agentMessage/delta", params=dict(
+                    context, itemId="multiline", delta="first version kept\nold tail"))
+                send(method="item/completed", params=dict(context, item=dict(
+                    type="agentMessage", id="multiline", text="first version kept\nnew tail")))
+                send(method="item/agentMessage/delta", params=dict(
+                    context, itemId="update", delta="earlier line\npartial"))
+                send(method="item/completed", params=dict(context, item=dict(
+                    type="agentMessage", id="update", text="corrected line\nfinal text")))
                 send(method="item/completed", params=dict(context, item=dict(
                     type="agentMessage", id="whole", text="begin-" + "猫" * 7000 + "-end")))
                 send(method="turn/completed", params=dict(
@@ -812,6 +820,10 @@ def check_stream(binary, root):
         shell.wait_for_normalized(b"Turn completed", start=start)
         output = normalize_terminal_output(bytes(shell.output[start:]))
         assert b"[codex] revised answer\n" in output
+        for text in (b"first version kept", b"new tail", b"earlier line", b"corrected line",
+                     b"final text"):
+            assert output.count(b"[codex] " + text + b"\n") == 1, text
+        assert b"[codex] old tail\n" not in output
         assert b"begin-" in output and b"-end" in output
         assert output.decode().count("猫") == 7000
 
@@ -884,8 +896,9 @@ def check_pressure(binary, root):
         shell.wait_for_file(str(root / "flooded"))
         assert b"after-load" not in shell.output[start:]
         shell.write(b"resume\n")
-        shell.wait_for_normalized(b"omitted", start=start)
-        shell.wait_for_normalized(b"after-load", start=start)
+        # Allow the PTY to drain a full backlog without parsing every prefix as ANSI.
+        shell.wait_for(b"after-load", timeout=15, start=start)
+        assert b"omitted" in shell.output[start:]
         assert b"private-diagnostic" not in shell.output
         assert len(shell.output) - start < 600000
         shell.write(REVIEW + DOWN + b"\r")
@@ -897,7 +910,8 @@ def check_pressure(binary, root):
         gate.write(b"t")
         shell.wait_for_file(str(root / "long-done"))
         shell.write(b"ok\n")
-        shell.wait_for_normalized(b"Turn completed", start=start)
+        shell.wait_for(b"[codex] Turn completed.", timeout=15, start=start)
+        assert b"unbroken" in shell.output[start:] and b"omitted" in shell.output[start:]
         assert len(shell.output) - start < 600000
 
 

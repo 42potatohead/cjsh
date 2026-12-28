@@ -185,7 +185,7 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
             return cached;
         }
     }
-    const Value result = comma();
+    const Value result = comma(0);
     skip_spaces();
     if (pos_ < text_.size()) {
         fail("syntax error in expression");
@@ -739,17 +739,17 @@ void ArithmeticEvaluator::store(std::string_view name, const Value& value) {
     }
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::comma() {
-    Value value = assignment();
+ArithmeticEvaluator::Value ArithmeticEvaluator::comma(unsigned depth) {
+    Value value = assignment(depth);
     while (accept(Op::Comma)) {
-        value = assignment();
+        value = assignment(depth);
         value.name = {};
     }
     return value;
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::assignment() {
-    Value target = conditional();
+ArithmeticEvaluator::Value ArithmeticEvaluator::assignment(unsigned depth) {
+    Value target = conditional(depth);
     const OpToken tok = peek_op();
     if (tok.op < Op::Assign || tok.op > Op::OrAssign) {
         return target;
@@ -758,7 +758,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::assignment() {
         fail("attempted assignment to non-variable");
     }
     pos_ += tok.len;
-    Value result = assignment();
+    Value result = assignment(depth + 1);
     if (tok.op != Op::Assign) {
         result = combine(tok.op, target, result);
     }
@@ -767,27 +767,27 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::assignment() {
     return result;
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::conditional() {
-    Value condition = binary(4);
+ArithmeticEvaluator::Value ArithmeticEvaluator::conditional(unsigned depth) {
+    Value condition = binary(depth, 4);
     if (!accept(Op::Question)) {
         return condition;
     }
     const bool take_first = condition.truth();
     skip_ += take_first ? 0 : 1;
-    Value first = floating_ && floating_->zsh ? conditional() : comma();
+    Value first = floating_ && floating_->zsh ? conditional(depth + 1) : comma(depth + 1);
     skip_ -= take_first ? 0 : 1;
     if (!accept(Op::Colon)) {
         fail("`:' expected for conditional expression");
     }
     skip_ += take_first ? 1 : 0;
-    Value second = floating_ && !floating_->zsh ? assignment() : conditional();
+    Value second = floating_ && !floating_->zsh ? assignment(depth + 1) : conditional(depth + 1);
     skip_ -= take_first ? 1 : 0;
     Value result = take_first ? first : second;
     result.name = {};
     return result;
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::binary(int min_prec) {
+ArithmeticEvaluator::Value ArithmeticEvaluator::binary(unsigned depth, int min_prec) {
     static constexpr auto kBinaryPrec = [] {
         std::array<std::uint8_t, 44> prec{};
         prec[static_cast<size_t>(Op::LogOr)] = 4;
@@ -811,10 +811,10 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(int min_prec) {
         prec[static_cast<size_t>(Op::Pow)] = 14;
         return prec;
     }();
-    Value left = unary();
+    Value left = unary(depth);
     for (;;) {
         OpToken tok = peek_op();
-        // postfix() takes ++ and -- after a variable. After another operand, bash and dash
+        // postfix(depth) takes ++ and -- after a variable. After another operand, bash and dash
         // read a binary sign and a unary sign, so 7--3 is 10. bash does not do this before
         // a variable.
         if (!floating_ && (tok.op == Op::Inc || tok.op == Op::Dec)) {
@@ -839,24 +839,27 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(int min_prec) {
         if (tok.op == Op::LogOr) {
             const bool known = left.truth();
             skip_ += known ? 1 : 0;
-            const bool right = binary(5).truth();
+            const bool right = binary(depth + 1, 5).truth();
             skip_ -= known ? 1 : 0;
             left = {(known || right) ? 1 : 0, {}};
         } else if (tok.op == Op::LogAnd) {
             const bool known = !left.truth();
             skip_ += known ? 1 : 0;
-            const bool right = binary(6).truth();
+            const bool right = binary(depth + 1, 6).truth();
             skip_ -= known ? 1 : 0;
             left = {(!known && right) ? 1 : 0, {}};
         } else {
             // ** groups from the right: 2**3**2 is 2**9.
             const int next_prec = tok.op == Op::Pow ? prec : prec + 1;
-            left = combine(tok.op, left, binary(next_prec));
+            left = combine(tok.op, left, binary(depth + 1, next_prec));
         }
     }
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::unary() {
+ArithmeticEvaluator::Value ArithmeticEvaluator::unary(unsigned depth) {
+    if (depth > 64) {
+        throw ArithmeticError("arithmetic expression exceeds the nesting limit");
+    }
     const OpToken tok = peek_op();
     if (tok.op == Op::Inc || tok.op == Op::Dec) {
         pos_ += tok.len;
@@ -864,7 +867,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary() {
         // ++ and -- before a variable change it. Before anything else, bash reads
         // them as two signs, so ++5 is 5.
         if (floating_ || (pos_ < text_.size() && is_valid_identifier_start(text_[pos_]))) {
-            const Value target = primary(tok.op);
+            const Value target = primary(depth, tok.op);
             if (target.name.empty()) {
                 fail("attempted assignment to non-variable");
             }
@@ -875,13 +878,13 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary() {
             store(target.name, result);
             return result;
         }
-        Value value = unary();
+        Value value = unary(depth + 1);
         value.name = {};
         return value;
     }
     if (tok.op == Op::Sub || tok.op == Op::Add || tok.op == Op::Bang || tok.op == Op::Tilde) {
         pos_ += tok.len;
-        Value operand = unary();
+        Value operand = unary(depth + 1);
         operand.name = {};
         if (tok.op == Op::Sub) {
             return combine(Op::Sub, {}, operand);
@@ -900,11 +903,11 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::unary() {
         }
         return operand;
     }
-    return postfix();
+    return postfix(depth);
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::postfix() {
-    Value value = primary();
+ArithmeticEvaluator::Value ArithmeticEvaluator::postfix(unsigned depth) {
+    Value value = primary(depth);
     if (value.name.empty()) {
         return value;
     }
@@ -920,7 +923,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::postfix() {
     return value;
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::primary(Op prefix) {
+ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefix) {
     skip_spaces();
     if (pos_ >= text_.size()) {
         fail("syntax error: operand expected");
@@ -928,7 +931,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(Op prefix) {
     const char c = text_[pos_];
     if (c == '(') {
         ++pos_;
-        Value value = comma();
+        Value value = comma(depth + 1);
         if (!accept(Op::RParen)) {
             fail("missing `)'");
         }

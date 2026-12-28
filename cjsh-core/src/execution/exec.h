@@ -210,7 +210,7 @@ int exception_exit_status() noexcept;
 [[noreturn]] void exit_child_after_exception() noexcept;
 [[noreturn]] void exit_child_with_status(int status) noexcept;
 
-// The process environment as NAME=value strings. Take it on the main thread.
+// Capture the environment for automatic helpers on the main thread. Omit relative PATH entries.
 std::vector<std::string> environment_snapshot();
 
 struct SpawnedOutput {

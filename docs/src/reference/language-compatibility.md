@@ -367,6 +367,10 @@ A path that the system cannot resolve gives status 127. Examples are a path thro
 `exec` gives the same status as a simple command for each of these errors.
 `wait` handles its operands in order, and the last operand sets the status.
 Without operands, `wait` in a subshell ignores the jobs of the parent shell and returns status 0.
+In native, POSIX and Bash modes, `(wait "$pid")` returns 127 for a job of the parent.
+The same rule applies to a job ID.
+The parent keeps the exit status, even if the child finished before the subshell started.
+Zsh mode and Bash command substitutions can read a copy of a completed job's status.
 `fg` and `bg` in a subshell fail for a job of the parent shell.
 A command substitution reports the `monitor` option of the shell in `$-`, `set -o`, and `set +o`.
 A bad operand gives status 2, or 1 in the `bash` dialect, and `wait` continues with the next operand.

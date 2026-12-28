@@ -342,6 +342,7 @@ An interactive POSIX shell ignores untrapped TERM. An interactive native shell e
 When untrapped TERM or HUP terminates the shell, it also cancels active command and process substitutions.
 Without a controlling terminal, the shell also signals the substitution's process group, including background jobs and external grandchildren.
 With a controlling terminal, foreground commands share terminal input and Ctrl-C with the surrounding pipeline.
+A foreground command substitution can read from the terminal even when `set -m` enables job control.
 With job control, the terminal sends Ctrl-C to the foreground job only.
 A script with `set -m` that does not trap or ignore `SIGINT` then ends too.
 For a pipeline, the last command counts. Bash also ends the script when `SIGINT` ends a different command of the pipeline.

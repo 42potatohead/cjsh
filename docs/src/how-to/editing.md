@@ -375,7 +375,7 @@ Install and authenticate the CLI you want to use. Choose a display name and supp
 | `--key` | Send the current buffer. |
 | `--review-key` | Review a request or recover a rejected message. |
 
-cjsh uses the name to label tools, requests and notices. The name selects no program, protocol or settings.
+cjsh uses the name to label requests and notices. The name selects no program, protocol or settings.
 Use up to 64 bytes for the name. Avoid square brackets and an initial `-`. The word `off` removes the configuration.
 Use one of these examples in your shell or adapt it for `~/.cjshrc`.
 
@@ -411,7 +411,19 @@ git status --short
 ```
 
 cjsh sends the message as text. The intervening shell command and its output stay in the terminal.
-Replies appear above the editor. Each reply line starts with the local time in `HH:MM:SS` format.
+Replies appear above the editor. Only the first line of each reply shows the local time.
+The remaining lines align with the reply text. When a tool finishes, cjsh prints one short summary.
+
+```text
+10:42:08  I found the alias test.
+          I will check the assertion.
+  • Read test_alias.sh
+10:42:10  The assertion checks the expanded command.
+```
+
+cjsh omits raw tool output and completed patches from the transcript.
+A failed command shows its exit code when the server supplies one.
+Review requests still show the action and scope. When a turn succeeds, the activity line clears.
 During a foreground command, cjsh reads the server pipes and waits to display replies.
 cjsh reports excess output that it omits.
 
@@ -505,7 +517,7 @@ cjsh displays single-choice questions separately and declines unsupported forms,
 | [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/) 1.6.4 | Enable `--steer` to send a message to the current turn. | Resume a listed CLI session. The test server ran workspace commands without an approval request. |
 | Other [ACP servers](https://agentclientprotocol.com/protocol/v1/prompt-turn) | Check the server before you enable `--steer`. | Require ACP v1 over standard input and output. Resume requires a directory listing and load or resume support. |
 
-cjsh displays the text, tool events and file changes that the server supplies. The native CLI retains its full-screen panels and pickers.
+cjsh summarizes tools and file changes from the events that the server supplies. The native CLI retains its full-screen panels and pickers.
 Use the native CLI for attachments and other interactive forms. cjsh offers no ACP client file or terminal services.
 
 ## Open the buffer in a browser

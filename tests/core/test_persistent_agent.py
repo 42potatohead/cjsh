@@ -157,8 +157,13 @@ def serve():
                 send(method="item/completed", params=dict(context, item=dict(
                     type="commandExecution", id="cmd",
                     aggregatedOutput="output once\ntrailing line\n", exitCode=4)))
-                send(method="item/started", params=dict(context, item=dict(
-                    type="webSearch", id="search", query="fixture docs")))
+                for method in ("item/started", "item/completed"):
+                    send(method=method, params=dict(context, item=dict(
+                        type="webSearch", id="search", query="fixture docs")))
+                send(method="item/completed", params=dict(context, item=dict(
+                    type="commandExecution", id="read", command="cat notes.txt", exitCode=0,
+                    commandActions=[dict(type="read", name="notes.txt", path="notes.txt")],
+                    aggregatedOutput="raw file contents")))
                 for method, status in (("item/started", "inProgress"), ("item/completed", "completed")):
                     send(method=method, params=dict(context, item=dict(
                         type="mcpToolCall", id="tool", tool="list_files", status=status)))
@@ -168,6 +173,24 @@ def serve():
                 send(method="item/agentMessage/delta", params=dict(context,
                      delta="\x1b[2Ksafe\x1b]52;c;hidden-data\x07\x9b2K text\n"))
                 send(method="item/agentMessage/delta", params=dict(context, delta="done streaming\n"))
+            elif action == b"C":
+                for item in [
+                    dict(type="commandExecution", id="one", status="failed", exitCode=5,
+                         command="python3 - <<'PY'\nprint('private script')\nPY"),
+                    dict(type="commandExecution", id="two", status="declined", command="touch x"),
+                    dict(type="commandExecution", id="three", status="completed", exitCode=0,
+                         commandActions=[dict(type="listFiles", path="src")]),
+                    dict(type="commandExecution", id="four", status="completed", exitCode=0,
+                         commandActions=[dict(type="search", query="needle")]),
+                    dict(type="collabAgentToolCall", id="five", tool="review", status="interrupted"),
+                    dict(type="dynamicToolCall", id="six", tool="test\x1b]52;c;secret\x07", success=False),
+                    dict(type="fileChange", id="seven", status="completed", changes=[
+                        dict(path="a.txt", kind=dict(type="add"), diff="+private edit"),
+                        dict(path="b.txt", kind=dict(type="add"), diff="+another edit")]),
+                ]:
+                    send(method="item/completed", params=dict(context, item=item))
+                send(method="item/completed", params=dict(context, item=dict(
+                    type="agentMessage", id="summary", text="Finished tools")))
             elif action == b"t":
                 for _ in range(1024):
                     send(method="item/agentMessage/delta",
@@ -346,13 +369,27 @@ def acp_server():
                 update("usage_update", used=400, size=8000, cost=dict(amount=0.012, currency="USD"))
                 update("tool_call", toolCallId="list", kind="read", title="Inspect files",
                        status="in_progress")
+            if action == b"R":
+                update("tool_call", toolCallId="one", title="read", kind="read", status="pending")
+                update("tool_call_update", toolCallId="one", status="in_progress",
+                       locations=[dict(path=os.path.join(os.getcwd(), "notes.txt"))])
+                update("tool_call", toolCallId="two", title="compile", status="pending")
+                update("tool_call_update", toolCallId="one", status="completed",
+                       content=[dict(type="content", content=dict(type="text", text="private file"))])
+                update("tool_call_update", toolCallId="two", status="failed")
+                chunk("Finished checks")
             if action == b"P":
                 update("tool_call_update", toolCallId="list", status="completed")
                 update("plan", entries=[dict(content="Check the report", status="in_progress")])
             if action == b"d":
+                update("tool_call", toolCallId="edit1", title="Update sample", kind="edit",
+                       status="pending")
+                update("tool_call_update", toolCallId="edit1", status="in_progress")
                 update("tool_call_update", toolCallId="edit1", status="completed", content=[
                     dict(type="content", content=dict(type="text", text="edit succeeded")),
                     dict(type="diff", path="sample.txt", oldText="before", newText="after")])
+                chunk("After the edit")
+                chunk("Next step\n\n    Keep this indent")
         if 0 not in ready:
             continue
         data = os.read(0, 65536)
@@ -430,6 +467,14 @@ def acp_server():
                 chunk("permission reply")
 
 
+def complete_turn(shell, gate):
+    start = len(shell.output)
+    gate.write(b"f")
+    # The idle prompt shows the model directly below the input.
+    shell.wait_for_normalized(b"cjsh> \nModel ", start=start)
+    assert b"Turn completed" not in shell.output[start:]
+
+
 def check_acp(binary, root):
     for app in ("opencode", "agy"):
         case = root / app
@@ -459,11 +504,16 @@ def check_acp(binary, root):
             shell.wait_for_normalized(b"permission reply")
             assert responses(case)["perm:1"] == {
                 "outcome": {"outcome": "selected", "optionId": "once"}}
+            start = len(shell.output)
             gate.write(b"d")
-            shell.wait_for_normalized(b"+after")
-            assert b"edit succeeded" in shell.output
-            gate.write(b"f")
-            shell.wait_for_normalized(b"Turn completed")
+            shell.wait_for_normalized(b"Keep this indent", start=start)
+            text = normalize_terminal_output(bytes(shell.output[start:]))
+            assert text.count("• Edited sample.txt\n".encode()) == 1, text[-420:]
+            assert re.search(rb"\d\d:\d\d:\d\d  After the edit\n", text), text[-420:]
+            assert b"          Next step\n\n              Keep this indent\n" in text
+            for noise in (b"edit1", b"edit succeeded", b"+after", b"-before", b"in_progress"):
+                assert noise not in text, noise
+            complete_turn(shell, gate)
             shell.run_command(b"cjshopt agent-mode status > status")
             status = (case / "status").read_text()
             assert "idle in" in status and " /review /test" in status, status
@@ -513,7 +563,8 @@ def check_steering_order(binary, root):
         shell.write(b"\x15")
         shell.enter_text(b"steer it", SEND)
         shell.wait_for_normalized(b"ACP steered")
-        assert b"Turn completed." not in shell.output
+        shell.run_command(b"cjshopt agent-mode status > state")
+        assert "running in" in (root / "state").read_text()
         shell.run_command(b"cjshopt agent-mode interrupt")
         shell.wait_for_normalized(b"Turn interrupted.")
         assert requests(root)[-1]["method"] == "session/cancel"
@@ -675,8 +726,7 @@ def check_live_status(binary, root):
         assert (root / "draft").read_text() == "intact"
         gate.write(b"a")
         shell.wait_for_normalized(b"alt-v (2 pending)")
-        gate.write(b"f")
-        shell.wait_for_normalized(b"Turn completed.")
+        complete_turn(shell, gate)
         start = len(shell.output)
         stats = usage_fields(shell, root)
         assert stats == "Model small · Tokens 12345 · Quota 5h 0% left", stats
@@ -727,8 +777,17 @@ def check_acp_status(binary, root):
         assert b"Quota" not in output and b"38;2;" not in output
         gate.write(b"P")
         shell.wait_for_normalized(b"Check the report", start=start)
-        gate.write(b"f")
-        shell.wait_for_normalized(b"Turn completed.")
+        output = normalize_terminal_output(bytes(shell.output[start:]))
+        assert output.count("• Inspect files\n".encode()) == 1
+        assert b"Tool list" not in output and b"in_progress" not in output
+        start = len(shell.output)
+        gate.write(b"R")
+        shell.wait_for_normalized(b"Finished checks", start=start)
+        output = normalize_terminal_output(bytes(shell.output[start:]))
+        assert output.count("• Read notes.txt\n".encode()) == 1, output[-500:]
+        assert output.count("• Failed compile\n".encode()) == 1, output[-500:]
+        assert b"private file" not in output
+        complete_turn(shell, gate)
         stats = usage_fields(shell, root)
         assert stats == "Model fast · Context 400/8000 tokens · Cost 0.012 USD", stats
 
@@ -767,8 +826,7 @@ def check_exit_guard(binary, root):
                 shell.enter_text(b"exit")
             else:
                 if action == "idle":
-                    gate.write(b"f")
-                    shell.wait_for_normalized(b"Turn completed.")
+                    complete_turn(shell, gate)
                 elif action == "never":
                     shell.run_command(b"cjshopt exit-confirmation never")
                 shell.enter_text(b"exit --force 23" if action == "force" else b"exit 23")
@@ -796,13 +854,14 @@ def check_conversation(binary: str, root: Path):
         shell.wait_for_normalized(b"printf 'ac\\n'", start=start)
         gate.write(b"u")
         shell.wait_for_normalized(b"  second line", start=start)
+        lines = normalize_terminal_output(bytes(shell.output[start:]))
+        assert b"          first line\n          second line\n" in lines, lines[-320:]
         shell.write(b"b\r")
         shell.wait_for_normalized(b"\nabc\n", start=start)
         output = normalize_terminal_output(bytes(shell.output[start:]))
         assert output.index(b"\nshell-ready\n") < output.index(b"  first line")
         assert output.index(b"  second line") < output.index(b"\nabc\n")
-        gate.write(b"f")
-        shell.wait_for_normalized(b"[codex] Turn completed", start=start)
+        complete_turn(shell, gate)
         shell.enter_text(b"continue here", b"\x1bg")
         shell.wait_for_normalized(b"  received turn 2", start=start)
         log = requests(root)
@@ -842,13 +901,11 @@ def check_history(binary, root):
         shell.wait_for_normalized(b"  received turn 1")
         shell.enter_text(b"by key", SEND)
         shell.wait_for_normalized(b"  steered")
-        gate.write(b"f")
-        shell.wait_for_normalized(b"[codex] Turn completed")
+        complete_turn(shell, gate)
         shell.enter_text(b"@@ no duplicate", SEND)
         shell.wait_for_normalized(b"  received turn 2")
         start = len(shell.output)
-        gate.write(b"f")
-        shell.wait_for_normalized(b"[codex] Turn completed", start=start)
+        complete_turn(shell, gate)
         shell.write(b"\x1b[A\r")
         shell.wait_for_normalized(b"  received turn 3", start=start)
         shell.enter_text(b"reject me", SEND)
@@ -897,6 +954,7 @@ def check_decisions(binary, root):
         shell.wait_for_normalized(b"\ndraft\n")
         gate.write(b"p")
         shell.wait_for_normalized(b"sample.txt")
+        shell.wait_for_normalized(b"+approved")
         shell.write(REVIEW + DOWN + b"\r")
         shell.wait_for_normalized(b"reply to 74")
         assert responses(root)[74] == {"decision": "decline"}
@@ -1114,8 +1172,7 @@ def check_search_recall(binary, root):
     with fixture(binary, root) as (shell, gate):
         shell.enter_text(b"@@ recall $(touch should-not-exist)")
         shell.wait_for_normalized(b"received turn 1")
-        gate.write(b"f")
-        shell.wait_for_normalized(b"Turn completed")
+        complete_turn(shell, gate)
         start = len(shell.output)
         shell.write(b"\x12")
         shell.wait_for_normalized(b"history search:", start=start)
@@ -1147,23 +1204,40 @@ def check_stream(binary, root):
         shell.wait_for_normalized(b"done streaming")
         output = normalize_terminal_output(bytes(shell.output))
         assert output.count("π🙂 partial-visible and final".encode()) == 1, output[-500:]
-        for text in (b"Command printf check", b"output once", b"trailing line", b"Command exit 4",
-                     b"Search fixture docs", b"Tool list_files", b"Tool list_files completed",
-                     b'File "report.txt"', b"-old record", b"+new record"):
-            assert output.count(b"[codex] " + text + b"\n") == 1, (text, output[-500:])
+        for summary in ("Ran printf check (exit 4)", "Searched for fixture docs", "Read notes.txt",
+                        "Ran list_files", "Edited report.txt"):
+            assert output.count(f"• {summary}\n".encode()) == 1, (summary, output[-660:])
+        for noise in (b"[codex]", b"output once", b"trailing line", b"Command exit",
+                      b"raw file contents", b"-old record", b"+new record", b"inProgress"):
+            assert noise not in output, noise
+        assert re.search(rb"\d\d:\d\d:\d\d  safe text\n", output), output[-500:]
+        assert b"          done streaming\n" in output
         assert b"hidden-data" not in shell.output and b"\xc2\x9b" not in shell.output
         assert b"safe text" in output
         start = len(shell.output)
+        gate.write(b"C")
+        shell.wait_for_normalized(b"Finished tools", start=start)
+        text = normalize_terminal_output(bytes(shell.output[start:])).decode()
+        summaries = re.findall(r"• (.*)\n", text)
+        assert summaries == [
+            "Failed python3 - <<'PY' ... (exit 5)", "Declined touch x", "Listed src",
+            "Searched for needle", "Interrupted review", "Failed test", "Added a.txt (+1 more)"
+        ], summaries
+        assert "secret" not in text and "private" not in text
+        start = len(shell.output)
         gate.write(b"w")
-        shell.wait_for_normalized(b"Turn completed", start=start)
+        shell.wait_for(b"-end", start=start)
         output = normalize_terminal_output(bytes(shell.output[start:]))
-        assert b"  revised answer\n" in output
+        assert re.search(rb"\d\d:\d\d:\d\d  revised answer\n", output)
+        assert re.search(rb"\d\d:\d\d:\d\d  first version kept\n", output)
+        assert b"          new tail\n" in output
         for text in (b"first version kept", b"new tail", b"earlier line", b"corrected line",
                      b"final text"):
             assert output.count(b"  " + text + b"\n") == 1, text
         assert b"  old tail\n" not in output
         assert b"begin-" in output and b"-end" in output
         assert output.decode().count("猫") == 7000
+        assert not re.search(rb"\d\d:\d\d:\d\d  " + "猫".encode(), output)
 
 
 def check_ownership(binary, root):
@@ -1251,7 +1325,8 @@ def check_pressure(binary, root):
         gate.write(b"t")
         shell.wait_for_file(str(root / "long-done"))
         shell.write(b"ok\n")
-        shell.wait_for(b"[codex] Turn completed.", timeout=15, start=start)
+        shell.wait_for(b"omitted", timeout=15, start=start)
+        shell.wait_for_normalized(b"cjsh> \nModel ", timeout=15, start=start)
         assert b"unbroken" in shell.output[start:] and b"omitted" in shell.output[start:]
         assert len(shell.output) - start < 600000
 

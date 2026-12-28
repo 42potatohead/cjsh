@@ -67,7 +67,7 @@ std::string request_key(const Value& id) {
 }
 
 struct Stream {
-    bool reply{false};
+    std::string prefix;
     std::string fragment;
     size_t published{0};
     std::uint64_t checksum{0};
@@ -150,6 +150,20 @@ std::string brief(std::string_view text) {
     return Stream{}.clean(text.substr(0, end)) + "...";
 }
 
+std::string tool_text(std::string_view title) {
+    auto name = brief(title);
+    // Keep script bodies out of the activity row and the transcript.
+    if (const auto end = name.find('\n'); end != std::string::npos) {
+        const bool more = name.find_first_not_of(" \t\n", end) != std::string::npos;
+        name.resize(end);
+        if (more) {
+            name += " ...";
+        }
+    }
+    std::replace(name.begin(), name.end(), '\t', ' ');
+    return name;
+}
+
 std::string count_text(const Value& value) {
     const auto raw = value.raw;
     return raw.size() <= 20 && raw.find_first_not_of("0123456789") == std::string_view::npos
@@ -221,6 +235,10 @@ struct Session {
     bool omitted{false};
     bool wake_pending{false};
     std::map<std::string, Stream> streams;
+    struct Tool {
+        std::string title, kind, path;
+    };
+    std::map<std::string, Tool> tools;
     std::string preview;
     std::chrono::steady_clock::time_point started;
     std::string action, detail, active_item, plan;
@@ -322,13 +340,13 @@ struct Session {
         secondary = quota_window(limits["secondary"]);
     }
 
-    void notice(std::string_view text, bool reply = false) {
-        lines.push_back((reply ? prompt::format_time("%H:%M:%S  ") : label) +
-                        prompt::caret_notation(text, true));
+    void notice(std::string_view text, std::string_view prefix = {}) {
+        lines.emplace_back(prefix.empty() ? std::string_view(label) : prefix);
+        lines.back() += prompt::caret_notation(text, true);
         queued += lines.back().size();
     }
 
-    void line(std::string_view text, bool reply = false) {
+    void line(std::string_view text, std::string_view prefix = {}) {
         if (omitted) {
             return;
         }
@@ -337,12 +355,77 @@ struct Session {
             omitted = true;
             notice("cjsh omitted excess output.");
         } else {
-            notice(text, reply);
+            notice(text, prefix);
         }
     }
 
+    void start_tool(const std::string& id, std::string_view action_name, std::string_view title) {
+        if (title.empty() && active_item == id) {
+            return;
+        }
+        activity(id, action_name, tool_text(title));
+        // A later update can omit the title, even when several tools run together.
+        if (!detail.empty() && (tools.size() < 64 || tools.count(id))) {
+            tools[id].title = detail;
+        }
+    }
+
+    std::string tool_path(std::string_view path) const {
+        if (path.size() > directory.size() && path[directory.size()] == '/' &&
+            path.substr(0, directory.size()) == directory) {
+            path.remove_prefix(directory.size() + 1);
+        }
+        return brief(path);
+    }
+
+    void tool_result(const std::string& id, const Value& result, std::string verb,
+                     std::string_view title) {
+        auto saved = tools.extract(id);
+        if (!saved.empty()) {
+            const auto& tool = saved.mapped();
+            if (title.empty()) {
+                title = tool.title;
+            }
+            if (verb.empty() && !tool.path.empty()) {
+                if (tool.kind == "read") {
+                    verb = "Read";
+                } else if (tool.kind == "edit") {
+                    verb = "Edited";
+                } else if (tool.kind == "delete") {
+                    verb = "Deleted";
+                }
+                if (!verb.empty()) {
+                    title = tool.path;
+                }
+            }
+        }
+        const auto& status = result["status"].text;
+        if (status == "declined") {
+            verb = "Declined";
+        } else if (status == "interrupted") {
+            verb = "Interrupted";
+        } else if (status == "failed" || result["success"].raw == "false") {
+            verb = "Failed";
+        }
+        auto name = tool_text(title);
+        if (name.empty()) {
+            name = "tool";
+        }
+        std::string summary = verb.empty() ? name : verb + " " + name;
+        long code;
+        if (numeric_utils::parse_long_strict(result["exitCode"].raw, code) && code != 0) {
+            summary += " (exit " + std::to_string(code) + ")";
+        }
+        line(summary, "  • ");
+    }
+
     void publish(Stream& stream, bool newline) {
-        line(stream.fragment, stream.reply);
+        if (stream.fragment.empty()) {
+            line({}, "\n");
+        } else {
+            line(stream.fragment, stream.prefix);
+            std::fill(stream.prefix.begin(), stream.prefix.end(), ' ');
+        }
         if (newline) {
             stream.fragment.push_back('\n');
         }
@@ -352,6 +435,9 @@ struct Session {
     }
 
     void append_text(Stream& stream, std::string_view text) {
+        if (stream.prefix.empty()) {
+            stream.prefix = prompt::format_time("%H:%M:%S  ");
+        }
         while (!text.empty()) {
             const size_t end = text.find('\n');
             auto part = text.substr(0, end);
@@ -395,12 +481,13 @@ struct Session {
                 remaining.remove_prefix(stream.published);
             } else {
                 line("The server revised earlier output.");
+                stream.prefix.clear();
             }
             stream.fragment.clear();
             append_text(stream, remaining);
         }
         if (!stream.fragment.empty()) {
-            line(stream.fragment, stream.reply);
+            publish(stream, false);
         }
         preview.clear();
     }
@@ -410,6 +497,7 @@ struct Session {
             finish(stream);
         }
         streams.clear();
+        tools.clear();
         activity({}, {});
         plan.clear();
         changes.clear();
@@ -493,9 +581,9 @@ struct Session {
 
     void finish_turn(const std::string& status) {
         flush();
-        notice(status == "completed"     ? "Turn completed."
-               : status == "interrupted" ? "Turn interrupted."
-                                         : "Turn failed.");
+        if (status != "completed") {
+            notice(status == "interrupted" ? "Turn interrupted." : "Turn failed.");
+        }
         turn.clear();
         cancelling = false;
         interrupt_id.clear();
@@ -667,53 +755,49 @@ struct Session {
         const auto& content = update["content"];
         if (kind == "plan") {
             update_plan(update["entries"]);
-        } else if (kind == "agent_thought_chunk") {
-            activity({}, {});
         } else if (kind == "agent_message_chunk" && content["type"].text == "text") {
             activity("reply", "Writing reply");
-            auto& stream = streams["reply"];
-            stream.reply = true;
-            append(stream, content["text"].text);
-        } else if (kind == "tool_call" || kind == "tool_call_update") {
-            if (streams.count("reply")) {
-                finish(streams["reply"]);
-                streams.erase("reply");
+            append(streams["reply"], content["text"].text);
+        } else if (kind == "agent_thought_chunk" || kind == "tool_call" ||
+                   kind == "tool_call_update") {
+            if (auto reply = streams.extract("reply"); !reply.empty()) {
+                finish(reply.mapped());
+            }
+            if (kind == "agent_thought_chunk") {
+                activity({}, {});
+                return true;
             }
             const auto& title = update["title"].text;
             const auto& status = update["status"].text;
             const auto& id = update["toolCallId"].text;
-            if (id.size() > 256) {
+            if (id.empty() || id.size() > 256) {
                 return fail();
             }
-            if (status == "completed" || status == "failed") {
-                if (active_item == id) {
-                    activity({}, {});
+            // ACP can send the kind, location and outcome in three different updates.
+            if (tools.size() < 64 || tools.count(id)) {
+                auto& tool = tools[id];
+                if (!update["kind"].text.empty()) {
+                    tool.kind = brief(update["kind"].text);
                 }
-            } else if (!title.empty() || id != active_item) {
-                activity(id, "Running", title);
-            }
-            if (!title.empty() || !status.empty()) {
-                line("Tool " + (title.empty() ? update["toolCallId"].text : title) + " " + status);
-            }
-            for (const auto& block : content.items) {
-                const auto& type = block["type"].text;
-                if (type == "content" && block["content"]["type"].text == "text") {
-                    Stream output;
-                    append(output, block["content"]["text"].text);
-                    finish(output);
-                } else if (type == "diff") {
-                    line("File " + quote(block["path"].text));
-                    for (const auto* field : {"oldText", "newText"}) {
-                        std::string_view text = block[field].text;
-                        while (!text.empty() && !omitted) {
-                            const size_t end = text.find('\n');
-                            line(std::string(field[0] == 'o' ? "-" : "+") +
-                                 std::string(text.substr(0, end)));
-                            text.remove_prefix(end == std::string_view::npos ? text.size()
-                                                                             : end + 1);
-                        }
+                const auto& locations = update["locations"].items;
+                if (!locations.empty()) {
+                    tool.path = tool_path(locations.front()["path"].text);
+                }
+                for (const auto& block : content.items) {
+                    if (block["type"].text == "diff" && !block["path"].text.empty()) {
+                        tool.kind = "edit";
+                        tool.path = tool_path(block["path"].text);
+                        break;
                     }
                 }
+            }
+            if (status == "completed" || status == "failed") {
+                if (active_item == id || active_item == "reply") {
+                    activity({}, {});
+                }
+                tool_result(id, update, "", title);
+            } else {
+                start_tool(id, "Running", title);
             }
         }
         return true;
@@ -860,7 +944,7 @@ struct Session {
         return true;
     }
 
-    bool patch(const std::string& id, const Value& records, bool complete) {
+    bool patch(const std::string& id, const Value& records, const Value* completed = nullptr) {
         if (changes.size() >= 64 && !changes.count(id)) {
             return fail();
         }
@@ -887,12 +971,7 @@ struct Session {
             if (paths.size() > max_line / 2) {
                 return fail();
             }
-            if (complete) {
-                line("File " + quote(change["path"].text));
-                Stream diff;
-                append(diff, change["diff"].text);
-                finish(diff);
-            } else if (show_preview) {
+            if (!completed && show_preview) {
                 const auto& diff = change["diff"].text;
                 show_preview = !diff.empty() && diff.size() < 4096;
                 if (show_preview) {
@@ -901,7 +980,20 @@ struct Session {
                 }
             }
         }
-        if (complete) {
+        if (completed) {
+            if (!records.items.empty()) {
+                const auto& first = records.items.front();
+                const auto& kind = first["kind"]["type"].text;
+                std::string target = tool_path(first["path"].text);
+                if (records.items.size() > 1) {
+                    target += " (+" + std::to_string(records.items.size() - 1) + " more)";
+                }
+                tool_result(id, *completed,
+                            kind == "add"      ? "Added"
+                            : kind == "delete" ? "Deleted"
+                                               : "Edited",
+                            target);
+            }
             changes.erase(id);
         } else {
             if (!paths.empty()) {
@@ -910,6 +1002,27 @@ struct Session {
             changes[id] = std::move(paths);
         }
         return true;
+    }
+
+    void command_result(const std::string& id, const Value& item) {
+        const auto& actions = item["commandActions"].items;
+        if (actions.size() == 1) {
+            const auto& entry = actions.front();
+            const auto& kind = entry["type"].text;
+            if (kind == "read" && !entry["name"].text.empty()) {
+                return tool_result(id, item, "Read", entry["name"].text);
+            }
+            if (kind == "listFiles" && !entry["path"].text.empty()) {
+                return tool_result(id, item, "Listed", entry["path"].text);
+            }
+            if (kind == "search" && !entry["query"].text.empty()) {
+                return tool_result(id, item, "Searched for", entry["query"].text);
+            }
+            if (!entry["command"].text.empty()) {
+                return tool_result(id, item, "Ran", entry["command"].text);
+            }
+        }
+        tool_result(id, item, "Ran", item["command"].text);
     }
 
     bool event(const std::string& method, const Value& params) {
@@ -966,7 +1079,7 @@ struct Session {
         }
         const auto& type = item["type"].text;
         if (method == "item/fileChange/patchUpdated") {
-            return patch(id, params["changes"], false);
+            return patch(id, params["changes"]);
         }
         if (method == "item/completed" && active_item == id) {
             activity({}, {});
@@ -975,47 +1088,40 @@ struct Session {
             if (method == "item/started" && !item["changes"].items.empty()) {
                 activity(id, "Editing", item["changes"].items.front()["path"].text);
             }
-            return patch(id, item["changes"], method == "item/completed");
+            return patch(id, item["changes"], method == "item/completed" ? &item : nullptr);
         }
         if (method == "item/started") {
             if (type == "commandExecution") {
-                activity(id, "Running", item["command"].text);
-                line("Command " + item["command"].text);
+                start_tool(id, "Running", item["command"].text);
             } else if (type == "mcpToolCall" || type == "dynamicToolCall" ||
                        type == "collabAgentToolCall") {
-                activity(id, "Running", item["tool"].text);
-                line("Tool " + item["tool"].text);
+                start_tool(id, "Running", item["tool"].text);
             } else if (type == "webSearch") {
-                activity(id, "Searching", item["query"].text);
-                line("Search " + item["query"].text);
+                start_tool(id, "Searching", item["query"].text);
             } else if (type == "reasoning") {
                 activity({}, {});
             }
-        } else if (method == "item/agentMessage/delta" ||
-                   method == "item/commandExecution/outputDelta") {
+        } else if (method == "item/agentMessage/delta") {
             if (streams.size() >= 64 && !streams.count(id)) {
                 return fail();
             }
             auto& stream = streams[id];
-            if (method == "item/agentMessage/delta") {
-                stream.reply = true;
-                activity(id, "Writing reply");
-            } else if (id != active_item) {
-                activity(id, "Running");
+            if (active_item != id) {
+                stream.prefix.clear();
             }
+            activity(id, "Writing reply");
             append(stream, params["delta"].text);
         } else if (method == "item/completed") {
-            if (type == "agentMessage" || type == "commandExecution") {
-                auto& stream = streams[id];
-                stream.reply = type == "agentMessage";
-                finish(stream, item[stream.reply ? "text" : "aggregatedOutput"].text);
+            if (type == "agentMessage") {
+                finish(streams[id], item["text"].text);
                 streams.erase(id);
-                if (type == "commandExecution" && !item["exitCode"].raw.empty()) {
-                    line("Command exit " + std::string(item["exitCode"].raw));
-                }
+            } else if (type == "commandExecution") {
+                command_result(id, item);
+            } else if (type == "webSearch") {
+                tool_result(id, item, "Searched for", item["query"].text);
             } else if (type == "mcpToolCall" || type == "dynamicToolCall" ||
                        type == "collabAgentToolCall") {
-                line("Tool " + item["tool"].text + " " + item["status"].text);
+                tool_result(id, item, "Ran", item["tool"].text);
             }
         }
         return true;

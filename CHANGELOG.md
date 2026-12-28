@@ -48,6 +48,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 - Keep the outer quotes of an `alias` or `abbr` value, as Bash does. Previously, cjsh removed one pair of quotes around the whole value.
 - Expand a nameref target such as `map["$name" suffix]` to the same key as Bash.
+- Build on macOS with linkers that do not support the `-adhoc_codesign` option.
 
 ### Security
 

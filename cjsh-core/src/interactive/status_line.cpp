@@ -205,7 +205,7 @@ std::string sanitize_for_status(const std::string& text) {
 // Status content is parsed as BBCode. Show commands, paths, and messages as literal
 // text. A value with only control bytes shows them in caret notation.
 std::string literal_status_text(const std::string& text) {
-    std::string sanitized = sanitize_for_status(prompt::caret_notation(text, true));
+    std::string sanitized = prompt::caret_notation(sanitize_for_status(text), false);
     if (sanitized.empty()) {
         sanitized = prompt::caret_notation(text, false);
     }

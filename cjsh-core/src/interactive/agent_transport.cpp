@@ -56,7 +56,9 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 
+#if !defined(__GLIBC__) || !defined(_GNU_SOURCE)
 extern "C" char** environ;
+#endif
 
 namespace agent_session {
 namespace {
@@ -247,7 +249,10 @@ void Transport::run(const Receiver& receive) {
             break;
         }
         if (fds[0].revents) {
-            (void)read(wake_pipe_[0], buffer, sizeof(buffer));
+            const auto n = read(wake_pipe_[0], buffer, sizeof(buffer));
+            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+                break;
+            }
             if (stopping_) {
                 continue;
             }

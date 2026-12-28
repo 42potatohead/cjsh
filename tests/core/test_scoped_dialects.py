@@ -404,6 +404,27 @@ def check_options(check):
           "nes*\nnested\nnes*\nnested\nnested\n")
 
 
+def check_zsh_emulation(check):
+    probe = ('emulate; set -- $words; echo "$#:${POSIXLY_CORRECT-unset}"; '
+             '[[ photo.jpg == (photo|snap)*.jpg ]] && echo group || echo literal; '
+             '[[ photo.jpg == ph*.jpg ]] && echo matched')
+    for session, inner in product(PROBES, repeat=2):
+        for mode, result in (("sh", "sh\n2:unset\nliteral\nmatched\n"),
+                             ("zsh", "zsh\n1:unset\ngroup\nmatched\n")):
+            definition = (f'probe() {{ emulate -L {mode}; words="two fields"; {probe}; '
+                          f'cjshopt dialect eval {inner} {quote(FRAME)}; {probe}; }}')
+            check(f"restore Zsh {mode} emulation after a nested {inner} call",
+                  f"cjshopt dialect eval zsh {quote(definition)}; probe; {FRAME}",
+                  result + frame(inner) + result + frame(session), session)
+
+        trap = f'trap "{STATUS}" EXIT'
+        local = f"leave() {{ emulate -L zsh; {trap}; return 9; }}"
+        check(f"restore a sticky {inner} trap after a local Zsh EXIT trap",
+              f"cjshopt dialect eval {inner} {quote(trap)}; "
+              f"cjshopt dialect eval zsh {quote(local)}; leave; {RESULT}",
+              f"zsh\nrc=9\n{session}\n{inner}\n", session)
+
+
 def check_definitions(check):
     # Grow the stack, unwind it, and call the same definitions again.
     modes = list(PROBES) * 4
@@ -463,6 +484,7 @@ def main(binary):
     check_posixly_correct(check)
     check_pipestatus(check)
     check_options(check)
+    check_zsh_emulation(check)
     check_definitions(check)
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)

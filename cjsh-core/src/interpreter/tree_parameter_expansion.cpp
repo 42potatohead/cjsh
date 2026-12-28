@@ -508,6 +508,11 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
     if (!array.operation.empty() && array.operation.front() == '[') {
         return {};  // A Zsh subscript reads only the selected range.
     }
+    if (array.parameter_type) {
+        auto type = variables.zsh_parameter_type(array.name);
+        return type.empty() ? std::vector<std::string>{}
+                            : std::vector<std::string>{std::move(type)};
+    }
     if (array.prefix_names) {
         std::vector<std::string> matches;
         auto names = variables.get_variable_names();
@@ -1327,8 +1332,18 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
                         source_subscript != "*" &&
                         source_subscript.find(',') == std::string_view::npos;
         const bool length = parameter_name(text).front() == '#';
-        if (config::is_zsh_mode() && !zsh_search_flags(source_subscript).empty() &&
-            !zsh_search_flags(key).empty()) {
+        if (array.parameter_type) {
+            const auto type = variable_manager.zsh_parameter_type(array.name);
+            const auto size = static_cast<long long>(type.size());
+            const auto [begin, end] = zsh_subscript(key, size, false, type);
+            const auto first = std::max(0LL, begin);
+            const auto last = std::min(end, size - 1);
+            if (first <= last) {
+                values.push_back(
+                    type.substr(static_cast<size_t>(first), static_cast<size_t>(last - first + 1)));
+            }
+        } else if (config::is_zsh_mode() && !zsh_search_flags(source_subscript).empty() &&
+                   !zsh_search_flags(key).empty()) {
             values = zsh_search(variable_manager, pattern_matcher, array, key);
         } else if (variable_manager.is_associative_array(array.name) ||
                    (variable_manager.is_indexed_array(array.name) &&

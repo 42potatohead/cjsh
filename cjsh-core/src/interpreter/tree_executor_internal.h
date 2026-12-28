@@ -81,6 +81,7 @@ struct ShellScriptInterpreter::ArrayFields {
     bool preserve_empty = false;
     bool nested = false;
     bool indirect_value = false;
+    bool parameter_type = false;
     bool unquote = false;
 };
 

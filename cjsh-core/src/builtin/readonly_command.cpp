@@ -68,7 +68,9 @@ bool is_builtin_readonly_var(const std::string& name) {
         return false;
     }
     return (name == "PIPESTATUS" && config::uses_bash_variables()) || name == "CJSH_VERSION" ||
-           config::is_readonly_dialect_variable(name);
+           (config::is_readonly_dialect_variable(name) &&
+            !(shell && shell->get_interpreter() &&
+              shell->get_interpreter()->get_variable_manager().zsh_hides_special(name)));
 }
 
 ReadonlyState& readonly_state() {
@@ -214,6 +216,9 @@ int readonly_command(const std::vector<std::string>& args) {
                                    "-f operates on shell functions instead of variables."})) {
         return 0;
     }
+    if (config::is_zsh_mode()) {
+        return declare_command(args, shell.get());
+    }
     const auto list_as_declare = [](const char* options) {
         return declare_command({"declare", options}, shell.get());
     };
@@ -328,7 +333,7 @@ int readonly_command(const std::vector<std::string>& args) {
             }
 
             if (!readonly_manager_can_assign(target_name, "readonly")) {
-                return config::is_zsh_mode() ? cjsh_env::readonly_assignment_exit() : 1;
+                return 1;
             }
 
             std::string value = operand.value;

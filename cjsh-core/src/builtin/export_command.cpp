@@ -127,6 +127,9 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                                    "-p prints exported variables in reusable form."})) {
         return 0;
     }
+    if (config::is_zsh_mode()) {
+        return declare_command(args, shell);
+    }
     bool unexport_mode = false;
     bool functions = false;
     bool print_mode = false;
@@ -137,7 +140,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                 print_mode = true;
                 return true;
             }
-            if (option == 'n' && !config::is_posix_mode() && !config::is_zsh_mode()) {
+            if (option == 'n' && !config::is_posix_mode()) {
                 unexport_mode = true;
                 return true;
             }
@@ -148,7 +151,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             return false;
         });
     if (!options_ok) {
-        return config::is_zsh_mode() ? 1 : 2;
+        return 2;
     }
 
     if (functions) {
@@ -196,9 +199,6 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
             const std::string message =
                 is_readonly ? name + ": readonly variable" : name + ": invalid identifier";
             print_error({ErrorType::INVALID_ARGUMENT, "export", message, {}});
-            if (is_readonly && config::is_zsh_mode()) {
-                return cjsh_env::readonly_assignment_exit();
-            }
             all_successful = false;
             continue;
         }
@@ -214,7 +214,8 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                     current.append(value);
                     value = std::move(current);
                 }
-                if (interpreter != nullptr && interpreter->is_local_variable(name)) {
+                if (interpreter != nullptr && (interpreter->is_local_variable(name) ||
+                                               interpreter->get_variable_manager().zsh_tie(name))) {
                     (void)interpreter->get_variable_manager().assign_variable(name, value, false);
                 } else {
                     env_vars[name] = value;
@@ -242,6 +243,18 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         }
         if (interpreter != nullptr) {
             auto& variables = interpreter->get_variable_manager();
+            const auto tie = variables.zsh_tie(name);
+            if (tie && tie->scalar == name) {
+                if (operand.has_assignment &&
+                    !variables.assign_variable(name, operand.value, append)) {
+                    all_successful = false;
+                    continue;
+                }
+                interpreter->mark_local_as_exported(name);
+                (void)cjsh_env::set_process_env(name.c_str(), variables.export_value(name).c_str(),
+                                                1);
+                continue;
+            }
             // The process environment holds scalars only.
             if (variables.is_indexed_array(name) || variables.is_associative_array(name)) {
                 interpreter->mark_local_as_exported(name);

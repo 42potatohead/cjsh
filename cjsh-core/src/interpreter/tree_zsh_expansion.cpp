@@ -627,6 +627,8 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
                 ++i;
             }
             array.quote = flags.substr(begin, i + 1 - begin);
+        } else if (ch == 't') {
+            array.parameter_type = true;
         } else if (ch == 'k' && associative) {
             array.key_values = flags.find('v') != std::string_view::npos;
             array.keys = !array.key_values;

@@ -44,6 +44,7 @@
 #include <vector>
 
 #include <termios.h>
+#include <unistd.h>
 
 #include "error_out.h"
 #include "parser.h"
@@ -139,6 +140,7 @@ enum class ShellOption : std::uint8_t {
     LocalPatterns,
     LocalTraps,
     PosixBuiltins,
+    GlobalExport,
     ShGlob,
     PromptSubst,
     PromptPercent,
@@ -158,6 +160,26 @@ class ZshTrapScope;
 struct ZshState {
     config::ZshOptionState options;
     ZshTrapScope* trap_scope = nullptr;
+    // Simple commands trace to the caller's descriptor. Functions use their own stderr.
+    struct Trace {
+        int output = STDERR_FILENO;
+        const std::string* assignment = nullptr;
+    } trace;
+    class TraceScope {
+       public:
+        TraceScope(Trace& active, Trace next)
+            : current(active), saved(std::exchange(active, next)) {
+        }
+        ~TraceScope() {
+            current = saved;
+        }
+        TraceScope(const TraceScope&) = delete;
+        TraceScope& operator=(const TraceScope&) = delete;
+
+       private:
+        Trace& current;
+        Trace saved;
+    };
     std::string substitution_pattern;
     std::string substitution_replacement;
 };

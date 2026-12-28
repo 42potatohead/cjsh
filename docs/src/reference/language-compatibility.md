@@ -657,8 +657,43 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   Use `${=text-one two}` to split the default value too. Use `${==text}` to suppress shell word splitting.
 - Use `${(s.:.)text}` to split on colons. Use `${(s::)text}` to split into characters.
 - Use `${(P)name}` to expand the parameter that `name` identifies.
+- With `set -x`, Zsh traces a declaration and its assignments on one line.
+  For `typeset x=3`, the trace shows `x=3`. For `typeset "x=3"`, it shows `'x=3'`.
+- Use `${(t)name}` to read the parameter type and attributes. For example, a local indexed array gives `array-local`.
+- A scalar assignment replaces an array. An arithmetic assignment creates an integer if the parameter has no previous scalar value.
+- Zsh expands all operands before it applies a declaration. It then applies them in order.
+  For `x=old; typeset x=(a b) y=$x`, the array contains `a` and `b`. The value of `y` is `old`.
+- If you replace an exported scalar with `x=(a b)`, the new array loses the export attribute.
+  Use `typeset -a x=(a b)` to keep that attribute. External commands receive no array value.
+- A local declaration can hide a read-only parameter until the function returns.
+  Use `typeset -g` to change a visible parameter in an enclosing scope.
+- Use `typeset -T joined items` to tie a scalar to an indexed array.
+  Assigning `joined=a:b` sets `items=(a b)`. Assigning `items=(x y)` sets `joined=x:y`.
+  Supply a third argument to change the separator. Unset either name to remove the tie.
+  A caller in another dialect can update the pair. A local declaration can hide either name without changing the other scope.
+  When a Zsh command prefix names only one side, a builtin or function restores that side and removes its partner.
+  An external command leaves both names intact.
+- Use `path` to read and change the directories in `PATH`. Use `cdpath` for `CDPATH` and `fpath` for `FPATH`.
 - Use `${(U)text}`, `${(L)text}`, and `${(C)text}` to change case.
 - Use `${(u)a}` to omit duplicate elements in one expansion. Use `typeset -U a` to keep the array unique after assignments.
+- Use `typeset -u` or `typeset -l` to change the case of a scalar on expansion and export.
+  `typeset -p` shows the stored spelling. Remove the attribute to read that spelling again.
+- Use `typeset -L5 name` to align a value to the left. Use `-R5` to align it to the right.
+  Use `-Z5` to pad a value that starts with a digit with zeros. These flags affect expansion. Exports omit the padding.
+  If you omit the width, the first nonempty assignment sets it.
+- Use `typeset -i16 n=31` to display `16#1F`. The base can range from 2 to 36.
+  Arithmetic uses the numeric value. `typeset -p` shows the decimal value and the base.
+- A Zsh local variable hides an exported variable of the same name. Use `local -x` to export the local value.
+  With `GLOBAL_EXPORT`, `typeset -x` uses the nearest variable or creates a global one.
+  Use `typeset -g` to select this scope explicitly.
+- Use `export` or `readonly` with scalar or array declarations. Use `typeset +g` to cancel the global scope option.
+- Use `local -h path` to declare an ordinary local variable without the special link to `PATH`.
+  The variable stays ordinary if you clear the attribute with `typeset +h path`.
+- Use `typeset -t name` to tag a parameter. The type string includes `tag` until you clear it with `typeset +t name`.
+- Use `typeset -f name` to print a function definition. Use `typeset +f name` to print only its name.
+  Use `typeset -ft name` to trace calls to the function. Use `typeset -f +t name` to stop the trace.
+- Use `typeset -H name` to omit a value from `typeset -p` output.
+  Use `typeset +H name` to show the value again. This attribute does not restrict access to the value.
 - Use `${(o)a}` for ascending order or `${(O)a}` for descending order.
 - Use `typeset -E 3 amount=12.345` to display `1.23e+01` in scientific notation.
 - Read `$pipestatus` for the exit status of each pipeline command.

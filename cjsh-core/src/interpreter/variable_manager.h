@@ -141,6 +141,19 @@ class VariableManager {
     void restore_temporary_scalar(const TempScalarSnapshot& snapshot);
     void set_environment_variable(const std::string& name, const std::string& value);
     void set_pipeline_status_array(const std::vector<int>& statuses);
+    struct DialectBinding {
+        std::optional<std::string> scalar;
+        std::optional<IndexedArray> indexed;
+        std::optional<AssociativeArray> associative;
+        std::optional<std::string> nameref;
+        std::optional<std::uint16_t> attributes;
+        std::optional<FloatState> precision;
+        bool declared_unset = false;
+        bool from_executor = true;
+        bool exported = false;
+        std::optional<std::string> process_value;
+    };
+    static void swap_dialect_binding(const std::string& name, DialectBinding& binding);
     bool pipestatus_from_executor() const {
         return pipestatus_from_executor_;
     }

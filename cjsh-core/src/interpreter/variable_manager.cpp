@@ -1051,6 +1051,53 @@ void VariableManager::clear_prompt_variable_dialect(std::string_view name) {
     (void)prompt_var_dialects_.erase(std::string(name));
 }
 
+void VariableManager::swap_dialect_binding(const std::string& name, DialectBinding& binding) {
+    // Only move the global binding. A lookup could read a local or evaluate a name reference.
+    const auto swap_slot = [&](auto& map, auto& slot) {
+        auto node = map.extract(name);
+        if (slot) {
+            map.emplace(name, std::move(*slot));
+            slot.reset();
+        }
+        if (node) {
+            slot.emplace(std::move(node.mapped()));
+        }
+    };
+    std::optional<std::string> previous_value;
+    if (const char* value = std::getenv(name.c_str())) {
+        previous_value = value;
+    }
+    if (shell && shell->get_interpreter()) {
+        auto& vm = shell->get_interpreter()->get_variable_manager();
+        swap_slot(cjsh_env::env_vars(), binding.scalar);
+        swap_slot(vm.global_array_variables, binding.indexed);
+        swap_slot(vm.global_associative_array_variables, binding.associative);
+        swap_slot(vm.global_nameref_variables, binding.nameref);
+        swap_slot(vm.global_variable_attributes, binding.attributes);
+        swap_slot(vm.global_float_precision, binding.precision);
+        const bool declared_unset = vm.global_declared_unset.erase(name) != 0;
+        if (std::exchange(binding.declared_unset, declared_unset)) {
+            vm.global_declared_unset.insert(name);
+        }
+        if (name == "PIPESTATUS") {
+            std::swap(vm.pipestatus_from_executor_, binding.from_executor);
+            cjsh_env::invalidate_special_var_cache();
+        }
+    } else {
+        // Startup selects the dialect before it imports the process environment.
+        binding.scalar = previous_value;
+    }
+    const bool exported = cjsh_env::is_marked_exported(name);
+    cjsh_env::mirror_unset_from_process_env(name);
+    if (binding.process_value) {
+        (void)cjsh_env::set_process_env(name.c_str(), binding.process_value->c_str(), 1);
+    }
+    binding.process_value = std::move(previous_value);
+    if (std::exchange(binding.exported, exported)) {
+        cjsh_env::mark_exported(name);
+    }
+}
+
 void VariableManager::set_pipeline_status_array(const std::vector<int>& statuses) {
     // Internal status updates must never follow a user nameref.
     static const std::string name = "PIPESTATUS";

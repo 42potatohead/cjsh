@@ -170,6 +170,33 @@ else:
         command = f"{shlex.quote(sys.executable)} reader.py"
         cases = [f"$({command})", f"`{command}`", f"$({command} | cat)",
                  f'$(echo "$({command})")', f"$(:; {command})", f"$({command} </dev/tty)"]
+
+        def reply(session: IdleHookSession, start: int, index: int) -> int:
+            marker = b"INPUT-REQUEST"
+            end = session.wait_for(marker, start) + len(marker)
+            if b"background:INPUT-REQUEST" not in session.output[start:end]:
+                session.write(f"selection{index}\n".encode())
+            return end
+
+        expected = [f"selection{i}\n" for i in range(len(cases))]
+        for dialect, options in (("bash", ["--noprofile", "--norc"]), ("zsh", ["-f"])):
+            if not (binary := os.environ.get(f"CJSH_{dialect.upper()}_REFERENCE")):
+                continue
+            with self.subTest(reference=dialect), tempfile.TemporaryDirectory() as home:
+                (Path(home) / "reader.py").write_text(reader)
+                lines = [f"cd {shlex.quote(home)} || exit 1", "set -m"]
+                lines.extend(f'x={item}; echo "$x" >> result' for item in cases)
+                argv = [binary, *options, "-i", "-c", "\n".join(lines)]
+                session = IdleHookSession(binary, home, argv=argv)
+                try:
+                    start = 0
+                    for index in range(len(cases)):
+                        start = reply(session, start, index)
+                    self.assertEqual(self.wait_for_exit(session), 0)
+                    self.assertEqual((Path(home) / "result").read_text(), "".join(expected))
+                finally:
+                    session.close()
+
         for dialect in ("cjsh", "posix", "bash", "zsh"):
             with self.subTest(dialect=dialect):
                 session, home = self.start(None, dialect)
@@ -181,11 +208,9 @@ else:
                         start = len(session.output)
                         line = f'x={substitution}; echo "$x" > result'.encode()
                         session.write(b"\x1b[200~" + line + b"\x1b[201~\r")
-                        session.wait_for(b"INPUT-REQUEST", start)
-                        if b"background:INPUT-REQUEST" not in session.output[start:]:
-                            session.write(f"selection{index}\n".encode())
+                        reply(session, start, index)
                         session.wait_for_prompt(start, command_completed=True)
-                        self.assertEqual((home / "result").read_text(), f"selection{index}\n")
+                        self.assertEqual((home / "result").read_text(), expected[index])
                 session.write(b"exit 0\r")
                 self.assertEqual(self.wait_for_exit(session), 0)
 

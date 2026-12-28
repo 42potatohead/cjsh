@@ -1013,10 +1013,13 @@ bool Parser::is_assignment(const Word& word) const {
     }
     if (text.find("\\\n") != std::string_view::npos) {
         return assignment_equals(join_word_prefix(word, source_, word.span.end),
-                                 rules_.array_assignment)
+                                 rules_.array_assignment,
+                                 rules_.dialect == config::ShellDialect::Zsh)
             .has_value();
     }
-    return assignment_equals(text, rules_.array_assignment).has_value();
+    return assignment_equals(text, rules_.array_assignment,
+                             rules_.dialect == config::ShellDialect::Zsh)
+        .has_value();
 }
 
 Redirection Parser::parse_redirection() {

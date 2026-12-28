@@ -89,7 +89,8 @@ struct Command {
     std::string original_text;
     // A simple command as the user gave it, for the jobs list.
     std::string job_text;
-    std::function<int()> tree_action;
+    // The action sees the command after the executor resolves process substitutions.
+    std::function<int(Command&)> tree_action;
     // Expand a downstream stage after its child connects the pipeline input.
     std::function<int(Command&)> prepare_in_child;
     bool zsh_simple_command = false;
@@ -105,6 +106,13 @@ struct Command {
     bool tail_exec = false;
     // A declaration can consume assignment operands before dispatch.
     bool traced = false;
+    // A Zsh prefix can contain numbered assignments that do not enter the environment.
+    struct ZshTrace {
+        std::string prefix;
+        std::string declaration;
+        size_t program = 0;
+    };
+    std::shared_ptr<ZshTrace> zsh_trace;
 
     std::vector<CommandRedirection> redirection_order;
     std::vector<ProcessSubstitution> process_substitutions;

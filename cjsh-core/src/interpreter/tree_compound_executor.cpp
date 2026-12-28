@@ -860,8 +860,14 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             definition->header_lines = count_lines(source, command.span.begin, begin);
             definition->tree_line = line + definition->header_lines;
-            definition->defined_source =
-                !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
+            if (config::is_zsh_mode()) {
+                auto location = shell->zsh.definition_location(error_source, line);
+                definition->defined_source = std::move(location.file);
+                definition->tree_line = location.line - 1 + definition->header_lines;
+            } else {
+                definition->defined_source =
+                    !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
+            }
             definition->sticky_dialect = config::sticky_dialect_for_definitions();
             if (command.name.empty()) {
                 std::vector<std::string> parameters;

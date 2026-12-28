@@ -208,6 +208,7 @@ constexpr ZshOption zsh_options[] = {
     {"interactivecomments", ShellOption::InteractiveComments},
     {"ksharrays", ShellOption::KshArrays},
     {"kshglob", ShellOption::KshGlob},
+    {"kshzerosubscript", ShellOption::KshZeroSubscript},
     {"listtypes", ShellOption::ListTypes, 'X', true},
     {"localoptions", ShellOption::LocalOptions},
     {"localpatterns", ShellOption::LocalPatterns},

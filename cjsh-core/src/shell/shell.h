@@ -256,7 +256,8 @@ class Shell {
     }
     // True when monitor mode gives a command substitution its own process group.
     bool monitor_groups_substitutions() const {
-        return shell_options[static_cast<size_t>(ShellOption::Monitor)] && !job_control_suspended;
+        return shell_options[static_cast<size_t>(ShellOption::Monitor)] && !job_control_suspended &&
+               !SignalHandler::has_controlling_terminal();
     }
     void inherit_job_process_group();
     void suspend_job_control();

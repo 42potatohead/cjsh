@@ -128,7 +128,13 @@ std::string quote_shell_value(const std::string& value);
 // The value formats that bash prints. Each one gives $'...' text when the value
 // has a character that is not printable.
 bool value_needs_ansi_quote(std::string_view value);
-std::string quote_ansi_value(std::string_view value);
+enum class AnsiQuoteStyle : std::uint8_t {
+    Default,
+    Zsh,
+    ZshReadable
+};
+std::string quote_ansi_value(std::string_view value,
+                             AnsiQuoteStyle style = AnsiQuoteStyle::Default);
 // "..." text, as in the declare -p output.
 std::string quote_declared_value(std::string_view value);
 // The bare value when no character is special, or '...' text, as in the set output.

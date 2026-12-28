@@ -1555,10 +1555,10 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         pos_ = after;
         return scan_single_quoted(begin, WordPartKind::DollarSingleQuoted);
     }
-    const bool zsh_length = rules_.dialect == config::ShellDialect::Zsh && ch == '#' &&
-                            after + 1 < source_.size() &&
+    const bool zsh_prefix = rules_.dialect == config::ShellDialect::Zsh &&
+                            (ch == '#' || ch == '+') && after + 1 < source_.size() &&
                             is_valid_identifier_start(source_[after + 1]);
-    if (is_valid_identifier_start(ch) || zsh_length) {
+    if (is_valid_identifier_start(ch) || zsh_prefix) {
         pos_ = after + 1;
         while (pos_ < source_.size() && is_valid_identifier_char(source_[pos_])) {
             ++pos_;
@@ -1625,6 +1625,13 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
     part.kind = WordPartKind::Parameter;
     pos_ = body;
     size_t op = skip_continuations(body);
+    if (rules_.dialect == config::ShellDialect::Zsh) {
+        auto rest = source_.substr(op);
+        if (!zsh_parameter_flags(rest).empty()) {
+            pos_ = op = source_.size() - rest.size();
+        }
+        op += zsh_split_prefix(rest);
+    }
     if (op < source_.size() && is_valid_identifier_char(source_[op])) {
         const auto name_char = is_digit(source_[op]) ? is_digit : is_valid_identifier_char;
         while (op < source_.size() && name_char(source_[op])) {

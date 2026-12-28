@@ -650,10 +650,28 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 
 - Array indexes start at one. Use `$a[1]` for the first element, `$a[-1]` for the last, and `$#a` for the element count.
 - Use `$a[2,4]` to select elements two through four. For a scalar, an index selects a character.
+- `${+name}` gives 1 for a set parameter, including an empty value. It gives 0 for an unset parameter.
+- Test an array element with `${+a[2]}`. Test a function with `${+functions[compdef]}`.
+- `${a[(i)pat]}` finds the first matching index. `${a[(I)pat]}` finds the last. Add `e` for a literal search, as in `[(Ie)text]`.
+- With one-based indexes, a failed forward search gives the array length plus one. A failed reverse search gives zero.
+- Use `${a[(r)pat]}` for the first matching value or `${a[(R)pat]}` for the last.
+- `"${(@)a:#pat}"` removes matching elements and keeps each remaining element as a separate argument.
+- Use `${(q)v}` for backslash quoting, `${(q-)v}` for minimal quoting, `${(qq)v}` for single quotes, or `${(qqq)v}` for double quotes.
+- Use `${(b)v}` to quote pattern characters. Use `${(qqqq)v}` for ANSI C quoting or `${(q+)v}` to display control characters.
+- `"${(@M)a:#pat}"` keeps only matching elements.
+- Use `${(on)a}` to sort by number or `${(oi)a}` to ignore case. Use `${(Oa)a}` to reverse the index order.
+- `${(z)line}` separates shell tokens and keeps quotes. `${(Z+n+)line}` treats newlines as spaces.
+  Use `${(Q)word}` to remove one level of quoting. These flags do not evaluate commands in the text.
+- Use `${(pj:\n:)a}` to join elements with newlines. Use `${(ps:\n:)text}` to split at newlines.
+- Use `$text[(w)2]` for the second word. Use `$text[(s: :w)2]` to separate words with spaces.
+- Use `"${(@)files%.txt}"` to remove a suffix from each element.
+  Use `"${(j:,:)${(@)files%.txt}}"` to join the results with commas.
+- `${(f)v}` splits a value at newlines. `"${(@f)v}"` keeps empty lines. `${(kv)map[@]}` gives each key followed by its value.
 - Use `a[2,4]=(x y)` to replace three elements with two. Use `a[2,4]=()` to remove the three elements.
 - Use `text[2,4]=x` to replace three characters with one.
 - Use `"${(@)a}"` to keep separate arguments. Use `"${(j:,:)a}"` to join the elements with commas.
 - Use `${=text}` to split a scalar on `IFS` for one expansion.
+  Use `${=text-one two}` to split the default value too. Use `${==text}` to suppress shell word splitting.
 - Use `${(s.:.)text}` to split on colons. Use `${(s::)text}` to split into characters.
 - Use `${(P)name}` to expand the parameter that `name` identifies.
 - Use `${(U)text}`, `${(L)text}`, and `${(C)text}` to change case.

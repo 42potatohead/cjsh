@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_PARSING_GRAMMAR_RULES_H
 #define CJSH_CORE_SRC_PARSING_GRAMMAR_RULES_H
 
+#include <cstddef>
 #include <string_view>
 
 #include "shell_dialect.h"
@@ -92,6 +93,14 @@ GrammarRules with_runtime_extensions(GrammarRules rules);
 
 // The rules for the current dialect and extglob option.
 GrammarRules current_grammar_rules();
+// Read a parenthesized flag list. Leave the parameter name at the start of expr.
+std::string_view zsh_parameter_flags(std::string_view& expr);
+inline size_t zsh_split_prefix(std::string_view expr) {
+    if (expr.size() < 2 || expr.front() != '=') {
+        return 0;
+    }
+    return expr[1] == '=' ? 2 : 1;
+}
 bool is_zsh_glob_qualifier(std::string_view suffix);
 bool has_zsh_ksh_glob_operator(std::string_view text);
 bool has_zsh_unclosed_glob_bracket(std::string_view text);

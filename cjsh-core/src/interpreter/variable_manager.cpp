@@ -2587,7 +2587,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             const auto offsets = string_utils::character_offsets(result.value);
             const auto size = static_cast<long long>(offsets.size() - 1);
             const auto [begin, end] =
-                shell->get_interpreter()->zsh_subscript(parsed_index, size, false);
+                shell->get_interpreter()->zsh_subscript(parsed_index, size, false, result.value);
             const auto first = std::max(0LL, begin);
             const auto last = std::min(end, size - 1);
             if (first > last) {
@@ -3359,7 +3359,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
             const auto offsets = string_utils::character_offsets(*scalar);
             const auto size = static_cast<long long>(offsets.size() - 1);
             const auto [first, last] =
-                shell->get_interpreter()->zsh_subscript(index_expr, size, true);
+                shell->get_interpreter()->zsh_subscript(index_expr, size, true, *scalar);
             const auto end = offsets[static_cast<size_t>(std::clamp(last, -1LL, size - 1) + 1)];
             const auto pos =
                 append ? end : offsets[static_cast<size_t>(std::clamp(first, 0LL, size))];

@@ -738,14 +738,31 @@ bool value_needs_ansi_quote(std::string_view value) {
     return false;
 }
 
-std::string quote_ansi_value(std::string_view value) {
+std::string quote_ansi_value(std::string_view value, AnsiQuoteStyle style) {
     std::string result = "$'";
     for (size_t i = 0; i < value.size();) {
         const auto byte = static_cast<unsigned char>(value[i]);
+        if (style == AnsiQuoteStyle::ZshReadable && (byte < 32 || byte == 127) && byte != '\n' &&
+            byte != '\t') {
+            result += "\\C-";
+            result += static_cast<char>(byte ^ 64);
+            ++i;
+            continue;
+        }
         const char* escape = nullptr;
         switch (byte) {
+            case 0:
+                if (style == AnsiQuoteStyle::Zsh) {
+                    escape = "\\0";
+                }
+                break;
+            case '!':
+                if (style == AnsiQuoteStyle::Zsh) {
+                    escape = "\\!";
+                }
+                break;
             case 0x1b:
-                escape = "\\E";
+                escape = style == AnsiQuoteStyle::Zsh ? "\\033" : "\\E";
                 break;
             case '\a':
                 escape = "\\a";

@@ -178,8 +178,9 @@ class ShellScriptInterpreter {
     // Evaluate the subscript of an indexed array. Errors throw SubscriptError.
     long long evaluate_subscript(std::string_view expr);
     long long evaluate_value_subscript(std::string_view expr);
-    std::pair<long long, long long> zsh_subscript(std::string_view expr, long long size,
-                                                  bool assignment);
+    std::pair<long long, long long> zsh_subscript(
+        std::string_view expr, long long size, bool assignment,
+        std::optional<std::string_view> scalar = std::nullopt);
     // Report an error of a command and return its status.
     int handle_runtime_exception(const std::runtime_error& error);
 

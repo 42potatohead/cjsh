@@ -124,6 +124,7 @@ enum class CommandKind : std::uint8_t {
     While,          // lists: condition, body
     Until,          // lists: condition, body
     For,            // name, words, lists: body
+    Repeat,         // repetition count and body
     ArithmeticFor,  // arithmetic, lists: body
     Select,         // name, words, lists: body
     Case,           // words: subject, items
@@ -142,6 +143,7 @@ struct Command {
     CommandKind kind = CommandKind::Simple;
     Span span;
     std::string name;  // loop variable or function name
+    std::vector<std::string> additional_loop_names;
     bool function_keyword = false;
     bool has_in = false;  // for and select: the words come from an in clause
     std::vector<Word> assignments;

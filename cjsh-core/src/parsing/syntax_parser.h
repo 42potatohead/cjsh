@@ -247,6 +247,7 @@ class Parser {
     size_t paren_at(size_t pos) const;
     std::string_view match_operator(size_t& end);
     Word scan_word();
+    size_t compact_literal_end(size_t begin, size_t& braces) const;
     void scan_word_discard_ast(Token& token);
     bool at_zsh_qualifier(size_t begin) const;
     size_t skip_expansion_group(size_t begin) const;
@@ -289,11 +290,14 @@ class Parser {
     bool is_assignment(const Word& word) const;
     void reject_array_literal(const Word& word) const;
     Redirection parse_redirection();
-    Command parse_function(size_t begin, const Token& name, bool keyword);
+    Command parse_function(size_t begin, const Token* name, bool keyword);
     Command parse_subshell();
-    Command parse_group();
+    Command parse_group(bool allow_always = true);
+    bool at_zsh_group();
     Command begin_keyword_command(CommandKind kind);
     Command parse_if();
+    void parse_short_body(Command& command);
+    Command parse_repeat();
     void parse_do_group(Command& command);
     Command parse_loop(CommandKind kind);
     Command parse_for(CommandKind kind);

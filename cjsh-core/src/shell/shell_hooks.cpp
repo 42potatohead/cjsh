@@ -114,7 +114,12 @@ void Shell::clear_hooks(HookType hook_type) {
 // or prompt. other shell side effects, including exit requests, are not rolled back.
 void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& arguments) {
     // a hook may add or remove hooks, so iterate over a copy.
-    const auto hook_list = hooks[to_index(hook_type)];
+    auto hook_list = hooks[to_index(hook_type)];
+    if (config::is_zsh_mode() && hook_type == HookType::Chpwd && interpreter &&
+        interpreter->has_function("chpwd")) {
+        hook_list.insert(hook_list.begin(),
+                         HookEntry{"chpwd", config::sticky_dialect_for_definitions()});
+    }
     if (hook_list.empty()) {
         return;
     }

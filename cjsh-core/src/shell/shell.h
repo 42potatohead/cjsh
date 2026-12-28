@@ -158,6 +158,8 @@ class ZshTrapScope;
 struct ZshState {
     config::ZshOptionState options;
     ZshTrapScope* trap_scope = nullptr;
+    std::string substitution_pattern;
+    std::string substitution_replacement;
 };
 
 struct ShellOptionDescriptor {

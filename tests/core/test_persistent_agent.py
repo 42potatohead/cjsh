@@ -44,7 +44,12 @@ import termios
 import time
 
 from pty_support import cjsh_binary_argument, normalize_terminal_output
-from test_agent_mode_interactive import PROMPT_INPUT_START, Session, assert_waiting_shimmer
+from test_agent_mode_interactive import (
+    COMMAND_OUTPUT_END,
+    PROMPT_INPUT_START,
+    Session,
+    assert_waiting_shimmer,
+)
 
 
 def send(**message):
@@ -733,6 +738,9 @@ def check_live_status(binary, root):
         shell.wait_for_normalized(b"Check [red]files[/]", start=start)
         shell.wait_for_normalized(b"Quota 5h 0% left", start=start)
         shell.wait_for_normalized("Model small · Effort high".encode(), start=start)
+        shell.wait_for_normalized("• Ran printf demo\n".encode(), start=start)
+        # A tool summary redraws the prompt before the shell executes the draft.
+        assert COMMAND_OUTPUT_END not in shell.output[start:]
         shell.write(b"\r")
         shell.wait_for_next_prompt(start)
         assert (root / "draft").read_text() == "intact"

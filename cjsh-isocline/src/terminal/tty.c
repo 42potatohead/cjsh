@@ -103,6 +103,7 @@ struct tty_s {
     volatile sig_atomic_t redraw_request;
     bool paste_cr_pending;
     bool focus_lost;  // the last focus report was focus-out
+    bool delivered_readline;
 };
 
 static bool tty_setup_wakeup_channel(tty_t* tty) {
@@ -289,9 +290,14 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
     while (true) {
         tty_clear_last_mouse_event(tty);
 
-        if (!tty->paste_mode && tty->readline_event != 0 &&
+        // Check for a key or resize between consecutive notifications.
+        const bool try_input = tty->delivered_readline && tty->readline_event != 0;
+        const bool can_notify = !tty->paste_mode && !try_input;
+        tty->delivered_readline = false;
+        if (can_notify && tty->readline_event != 0 &&
             atomic_exchange(&tty->readline_event, 0) != 0) {
             tty_drain_wakeup_pipe(tty);
+            tty->delivered_readline = true;
             *code = KEY_EVENT_READLINE;
             return true;
         }
@@ -304,25 +310,26 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
 
         // A wakeup may interrupt the wait for a key, but never the remaining
         // bytes of an escape/UTF-8 sequence or a terminal query response.
-        tty->readline_wakeup_enabled = 1;
-        if (!tty->paste_mode && tty->readline_event != 0) {
+        tty->readline_wakeup_enabled = !try_input;
+        if (can_notify && tty->readline_event != 0) {
             tty->readline_wakeup_enabled = 0;
             continue;
         }
-        const bool have_char = !tty->term_resize_event && tty_readc_noblock(tty, &c, timeout_ms);
+        const bool have_char =
+            !tty->term_resize_event && tty_readc_noblock(tty, &c, try_input ? 0 : timeout_ms);
         tty->readline_wakeup_enabled = 0;
         if (tty->readline_event != 0) {
             tty_drain_wakeup_pipe(tty);
         }
         if (!have_char) {
-            if (!tty->paste_mode && tty->readline_event != 0) {
-                continue;
-            }
             if (tty->term_resize_event) {
                 *code = KEY_EVENT_RESIZE;
                 tty->term_resize_event = false;
                 tty_drain_wakeup_pipe(tty);
                 return true;
+            }
+            if (!tty->paste_mode && tty->readline_event != 0) {
+                continue;
             }
             if (timeout_ms < 0) {
                 // tty_readc_noblock can return false on wake-up notifications used

@@ -316,7 +316,7 @@ expect_output "A local expression keeps the array target after its value changes
     'f() { local x="  a[1] += (x=12345) + 2  "; echo "$((x)):$x:${a[*]}"; }; a=(2 3); f' \
     "12350:12345:2 12350"
 
-# x and y use the same cache slot. The inner y compiles at a nesting depth of 256 x runs.
+# The innermost call reads y before the 256 calls to x return.
 expect_output "Arithmetic cache keeps an expression that runs 256 levels deep" \
     'ww=5; n=256; x="((n-=1) > 0 ? x : (y)) + ww"; y="((m-=1) > 0 ? q : (r)) + vw"; echo $((x))' \
     "1280"

@@ -130,6 +130,15 @@ class ArithmeticEvaluator {
     struct OpToken {
         Op op = Op::None;
         std::uint8_t len = 0;
+
+        int precedence() const;
+        bool apply_dash_rules() {
+            if (op == Op::Inc || op == Op::Dec) {
+                op = op == Op::Inc ? Op::Add : Op::Sub;
+                len = 1;
+            }
+            return op != Op::Pow && op != Op::Comma;
+        }
     };
 
     // A result and, for a plain variable reference, the name that can take an assignment.

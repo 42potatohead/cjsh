@@ -455,6 +455,29 @@ void test_nested_arithmetic(test_support::Counts& counts) {
             recursive.evaluate(text, nullptr, dash) == 17 && saved == (dash ? 5 : 11),
             "nested dialects share text and isolate their operators"));
     }
+
+    // The final callback compiles the same text in dash while 256 native calls use it.
+    const std::string repeated = "next + ++x * 2";
+    int remaining = 0;
+    int writes = 0;
+    ArithmeticEvaluator deep(
+        [&](const std::string& name) -> long long {
+            if (name == "x") {
+                return 1;
+            }
+            if (remaining == 0) {
+                return 0;
+            }
+            --remaining;
+            return deep.evaluate(repeated, nullptr, remaining == 0);
+        },
+        [&](const std::string&, long long) { ++writes; });
+    (void)deep.evaluate(repeated);
+    (void)deep.evaluate(repeated);
+    remaining = 256;
+    writes = 0;
+    counts.check(test_support::expect(deep.evaluate(repeated) == 1026 && writes == 256,
+                                      "an active native program survives a nested dash compile"));
 }
 
 void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {

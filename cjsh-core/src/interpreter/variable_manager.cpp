@@ -36,7 +36,6 @@
 #include <cstdlib>
 #include <optional>
 #include <set>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -44,7 +43,6 @@
 #include <utility>
 #include <vector>
 
-#include "arithmetic_evaluator.h"
 #include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "error_out.h"
@@ -89,7 +87,7 @@ void VariableManager::push_scope() {
     (void)local_associative_array_stack.emplace_back();
     (void)local_nameref_stack.emplace_back();
     (void)local_attribute_stack.emplace_back();
-    (void)local_float_precision_stack.emplace_back();
+    (void)local_display_stack.emplace_back();
     (void)local_readonly_stack.emplace_back();
     (void)exported_locals_stack.emplace_back();
     (void)saved_env_stack.emplace_back();
@@ -110,6 +108,14 @@ void VariableManager::save_local_options() {
 }
 
 void VariableManager::pop_scope() {
+    if (!zsh_ties_.empty()) {
+        const size_t depth = local_variable_stack.size();
+        zsh_ties_.erase(std::remove_if(zsh_ties_.begin(), zsh_ties_.end(),
+                                       [depth](const auto& tie) {
+                                           return tie.depth != 0 && tie.depth == depth;
+                                       }),
+                        zsh_ties_.end());
+    }
     if (!saved_env_stack.empty()) {
         for (const auto& [var_name, old_value] : saved_env_stack.back()) {
             if (old_value) {
@@ -144,14 +150,19 @@ void VariableManager::pop_scope() {
     if (!local_attribute_stack.empty()) {
         local_attribute_stack.pop_back();
     }
-    if (!local_float_precision_stack.empty()) {
-        local_float_precision_stack.pop_back();
+    if (!local_display_stack.empty()) {
+        local_display_stack.pop_back();
     }
     if (!local_readonly_stack.empty()) {
         for (const auto& name : local_readonly_stack.back()) {
             readonly_manager_clear(name);
         }
         local_readonly_stack.pop_back();
+    }
+    while (!hidden_readonly_.empty() &&
+           hidden_readonly_.back().first > local_variable_stack.size()) {
+        readonly_manager_set(hidden_readonly_.back().second);
+        hidden_readonly_.pop_back();
     }
     if (!local_options_.empty() && local_options_.back().depth > function_scope_depth()) {
         // The local builtin can save options only outside POSIX mode.
@@ -189,6 +200,11 @@ void VariableManager::apply_local_effect(const std::string& name) {
     }
 }
 
+void VariableManager::shadow_readonly(const std::string& name) {
+    hidden_readonly_.emplace_back(local_variable_stack.size(), name);
+    readonly_manager_clear(name);
+}
+
 void VariableManager::mark_readonly(const std::string& name) {
     const size_t frame = find_local_frame(name);
     if (frame < local_readonly_stack.size() && !readonly_manager_is_declared(name)) {
@@ -206,7 +222,8 @@ std::string VariableManager::write_target_name(const std::string& target) const 
 // readonly covers every write path (namerefs, declare, loops, arithmetic, builtins),
 // so check it where values are stored.
 bool VariableManager::writable(const std::string& name, const char* command_name) const {
-    if (!readonly_manager_is_declared(name) && !config::is_readonly_dialect_variable(name)) {
+    if (!readonly_manager_is_declared(name) &&
+        (!config::is_readonly_dialect_variable(name) || zsh_hides_special(name))) {
         return true;
     }
     print_error({ErrorType::INVALID_ARGUMENT, command_name, name + ": readonly variable", {}});
@@ -220,7 +237,8 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
     }
 
     const size_t top = local_variable_stack.size() - 1;
-    if (!local_nameref_stack[top].empty() && local_nameref_stack[top].count(name) != 0) {
+    if ((!local_nameref_stack[top].empty() && local_nameref_stack[top].count(name) != 0) ||
+        zsh_tie(name, top)) {
         (void)assign_variable(name, value);
         return;
     }
@@ -242,21 +260,23 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
         if (shell && shell->get_shell_option(ShellOption::Allexport)) {
             mark_local_as_exported(name);
         }
-        const auto& exported = exported_locals_stack[top];
-        if (!exported.empty() &&
-            std::find(exported.begin(), exported.end(), name) != exported.end()) {
-            (void)cjsh_env::set_process_env(name.c_str(), slot->c_str(), 1);
-        }
+        export_local_value(name, top, *slot);
         return;
     }
     (void)assign_scalar_in_frame(name, value, false, top);
 }
 
-void VariableManager::declare_local_unset(const std::string& name) {
+void VariableManager::declare_local_unset(const std::string& name, bool hide_special) {
     if (local_variable_stack.empty() || !is_valid_identifier(name)) {
         return;
     }
-    if (is_current_local_variable(name)) {
+    if (is_current_local_variable(name) ||
+        (!hide_special && config::is_zsh_mode() && declare_zsh_special(name))) {
+        return;
+    }
+    if (config::dialect_policy().zsh_dynamic_vars && name == "argv") {
+        local_array_stack.back().try_emplace(name);
+        flags::set_positional_parameters({});
         return;
     }
     local_variable_stack.back().emplace(
@@ -280,21 +300,39 @@ void VariableManager::save_local_getopts_pos(const std::string& name) {
     saved_getopts_pos_stack_.emplace_back(depth, current_pos);
 }
 
-// A new local has the export attribute of the variable that it hides, as in Bash. The
-// environment has no entry for a hidden array.
+// Bash inherits the export attribute. Zsh hides the outer environment entry until return.
 void VariableManager::inherit_export(const std::string& name) {
     const size_t frame = local_variable_stack.size() - 1;
     const size_t outer = find_local_frame(name, frame);
     if (outer < local_variable_stack.size()
             ? is_exported_local(name, outer)
             : cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr) {
-        mark_local_as_exported(name, frame);
+        if (config::is_zsh_mode()) {
+            if (const auto* value = std::getenv(name.c_str())) {
+                saved_env_stack[frame].emplace_back(name, std::string(value));
+                (void)unsetenv(name.c_str());
+            }
+        } else {
+            mark_local_as_exported(name, frame);
+        }
     }
 }
 
 bool VariableManager::is_exported_local(const std::string& name, size_t frame) const {
     const auto& exported = exported_locals_stack[frame];
     return std::find(exported.begin(), exported.end(), name) != exported.end();
+}
+
+void VariableManager::export_local_value(const std::string& name, size_t frame,
+                                         const std::string& value) const {
+    if (is_exported_local(name, frame)) {
+        if (config::is_zsh_mode()) {
+            (void)cjsh_env::set_process_env(name.c_str(),
+                                            format_zsh_value(name, frame, value, false).c_str(), 1);
+        } else {
+            (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
+        }
+    }
 }
 
 // Remove the export attribute of a local and restore the environment that it hides.
@@ -305,18 +343,23 @@ void VariableManager::unexport_local(const std::string& name, size_t frame) {
     if (binding == saved.end()) {
         return;
     }
-    if (binding->second) {
+    const bool keep_hidden = config::is_zsh_mode();
+    if (!keep_hidden && binding->second) {
         (void)cjsh_env::set_process_env(name.c_str(), binding->second->c_str(), 1);
     } else {
         (void)cjsh_env::unset_process_env(name);
     }
-    saved.erase(binding);
+    if (!keep_hidden) {
+        saved.erase(binding);
+    }
     auto& exported = exported_locals_stack[frame];
     exported.erase(std::remove(exported.begin(), exported.end(), name), exported.end());
 }
 
 void VariableManager::declare_global_unset(const std::string& name) {
-    if (!is_valid_identifier(name)) {
+    if (!is_valid_identifier(name) ||
+        (config::dialect_policy().zsh_dynamic_vars &&
+         (name == "argv" || is_dynamic_array(name) || is_dynamic_bash_scalar(name)))) {
         return;
     }
     if (!has_global_value(name) && get_global_array(name) == nullptr &&
@@ -340,221 +383,6 @@ bool VariableManager::is_declared_unset(const std::string& name, bool force_glob
         }
     }
     return global_declared_unset.count(name) != 0;
-}
-
-void VariableManager::set_variable_attribute(const std::string& name, std::uint16_t mask,
-                                             bool enable, bool local_scope, bool force_global) {
-    if (!is_valid_identifier(name) || mask == AttrNone) {
-        return;
-    }
-    AttributeMap* attrs_map = nullptr;
-    if (local_scope && !force_global && !local_attribute_stack.empty()) {
-        const size_t frame = find_local_frame(name);
-        attrs_map = frame < local_attribute_stack.size() ? &local_attribute_stack[frame]
-                                                         : &local_attribute_stack.back();
-    } else {
-        attrs_map = &global_variable_attributes;
-    }
-    std::uint16_t& bits = (*attrs_map)[name];
-    const auto old_float = bits & (AttrFloat | AttrExponent);
-    if (enable) {
-        if ((mask & AttrInteger) != 0) {
-            bits = static_cast<std::uint16_t>(bits & ~(AttrFloat | AttrExponent));
-        }
-        if ((mask & (AttrFloat | AttrExponent)) != 0) {
-            bits = static_cast<std::uint16_t>(bits & ~(AttrInteger | AttrExponent));
-        }
-        if ((mask & AttrExponent) != 0) {
-            bits = static_cast<std::uint16_t>(bits & ~(AttrInteger | AttrFloat));
-        }
-        if ((mask & AttrLowercase) != 0) {
-            bits = static_cast<std::uint16_t>(bits & ~(AttrUppercase | AttrCapitalize));
-        }
-        if ((mask & AttrUppercase) != 0) {
-            bits = static_cast<std::uint16_t>(bits & ~(AttrLowercase | AttrCapitalize));
-        }
-        if ((mask & AttrCapitalize) != 0) {
-            bits = static_cast<std::uint16_t>(bits & ~(AttrLowercase | AttrUppercase));
-        }
-        bits = static_cast<std::uint16_t>(bits | mask);
-    } else {
-        bits = static_cast<std::uint16_t>(bits & ~mask);
-    }
-    const auto new_float = bits & (AttrFloat | AttrExponent);
-    if (bits == AttrNone) {
-        attrs_map->erase(name);
-    }
-    if (old_float && !new_float) {
-        const size_t frame =
-            local_scope && !force_global ? find_local_frame(name) : local_variable_stack.size();
-        auto& values = frame < local_float_precision_stack.size()
-                           ? local_float_precision_stack[frame]
-                           : global_float_precision;
-        values.erase(name);
-    }
-    if (enable && config::is_zsh_mode() && (mask & AttrUnique) != 0) {
-        const size_t frame =
-            local_scope && !force_global ? find_local_frame(name) : local_variable_stack.size();
-        IndexedArray* array =
-            frame < local_variable_stack.size() ? get_local_array(name) : get_global_array(name);
-        if (array != nullptr) {
-            normalize_unique_indexed_array(name, frame, *array);
-        }
-    }
-}
-
-void VariableManager::set_float_precision(const std::string& name, int precision, bool local_scope,
-                                          bool force_global) {
-    if (!is_valid_identifier(name)) {
-        return;
-    }
-    if (local_scope && !force_global && !local_float_precision_stack.empty()) {
-        const size_t frame = find_local_frame(name);
-        auto& values = frame < local_float_precision_stack.size()
-                           ? local_float_precision_stack[frame]
-                           : local_float_precision_stack.back();
-        values[name].precision = precision;
-    } else {
-        global_float_precision[name].precision = precision;
-    }
-}
-
-VariableManager::FloatState VariableManager::float_state(const std::string& name,
-                                                         size_t frame) const {
-    const auto& values = frame < local_float_precision_stack.size()
-                             ? local_float_precision_stack[frame]
-                             : global_float_precision;
-    const auto it = values.find(name);
-    return it == values.end() ? FloatState{} : it->second;
-}
-
-int VariableManager::get_float_precision(const std::string& name) const {
-    return float_state(name, find_local_frame(name)).precision;
-}
-
-std::optional<double> VariableManager::get_float_value(const std::string& name) const {
-    if (global_float_precision.empty() && local_float_precision_stack.empty()) {
-        return std::nullopt;
-    }
-    const auto frame = find_local_frame(name);
-    if ((attributes_for_frame(name, frame) & (AttrFloat | AttrExponent)) == 0) {
-        return std::nullopt;
-    }
-    return float_state(name, frame).number;
-}
-
-std::uint16_t VariableManager::get_variable_attributes(const std::string& name) const {
-    return attributes_for_frame(name, find_local_frame(name));
-}
-
-std::uint16_t VariableManager::attributes_for_frame(const std::string& name, size_t frame) const {
-    const auto& attributes = frame < local_attribute_stack.size() ? local_attribute_stack[frame]
-                                                                  : global_variable_attributes;
-    const auto it = attributes.find(name);
-    auto bits = it == attributes.end() ? AttrNone : it->second;
-    if (config::is_zsh_dimension(name)) {
-        bits |= AttrInteger;
-    }
-    return bits;
-}
-
-std::string VariableManager::transform_scalar(const std::string& name, size_t frame,
-                                              const std::string& current, const std::string& value,
-                                              bool append) {
-    std::optional<double> number;
-    auto text = transform_assigned_value(name, frame, current, value, append, &number);
-    // Arithmetic reads the full number. Only parameter expansion uses the display precision.
-    if (number) {
-        auto& values = frame < local_float_precision_stack.size()
-                           ? local_float_precision_stack[frame]
-                           : global_float_precision;
-        values[name].number = number;
-    }
-    return text;
-}
-
-std::string VariableManager::transform_assigned_value(const std::string& name, size_t frame,
-                                                      const std::string& current,
-                                                      const std::string& value, bool append,
-                                                      std::optional<double>* scalar) const {
-    const std::uint16_t attrs = attributes_for_frame(name, frame);
-    if (attrs == AttrNone) {
-        return append ? (current + value) : value;
-    }
-    std::string out;
-    if ((attrs & (AttrFloat | AttrExponent)) != 0 && shell && shell->get_interpreter()) {
-        const auto number = [](const std::string& text) {
-            std::optional<double> real;
-            const auto integer =
-                shell->get_interpreter()->evaluate_arithmetic_expression(text, &real);
-            return real.value_or(static_cast<double>(integer));
-        };
-        const auto state = float_state(name, frame);
-        double result = number(value);
-        if (append) {
-            result += state.number ? *state.number : number(current);
-        }
-        if (scalar) {
-            *scalar = result;
-        }
-        out = ShellScriptInterpreter::format_decimal(result, (attrs & AttrFloat) != 0,
-                                                     state.precision);
-    } else if ((attrs & AttrInteger) != 0 && shell != nullptr &&
-               shell->get_interpreter() != nullptr) {
-        const auto evaluate = [](const std::string& text) -> long long {
-            if (text.empty()) {
-                return 0;
-            }
-            const auto describe = [&](const std::runtime_error& error) {
-                return std::string(error.what()) + " while evaluating $((" + text + "))";
-            };
-            try {
-                return shell->get_interpreter()->evaluate_arithmetic_expression(text);
-            } catch (const ArithmeticError& error) {
-                throw ArithmeticError(describe(error));
-            } catch (const SubscriptError& error) {
-                throw SubscriptError(describe(error));
-            } catch (const InterpreterError& error) {
-                if (error.kind == InterpreterError::Kind::SignalExit) {
-                    throw;
-                }
-                if (error.kind == InterpreterError::Kind::Runtime) {
-                    // The type tells the interpreter to drop the rest of the line, as in Bash.
-                    throw ArithmeticError(describe(error));
-                }
-                throw InterpreterError(describe(error), error.kind);
-            } catch (const std::runtime_error& error) {
-                // The type tells the interpreter to drop the rest of the line, as in Bash.
-                throw ArithmeticError(describe(error));
-            }
-        };
-        const long long rhs = evaluate(value);
-        // Arithmetic wraps on overflow, as in $(( )).
-        out = std::to_string(
-            append ? static_cast<long long>(static_cast<unsigned long long>(evaluate(current)) +
-                                            static_cast<unsigned long long>(rhs))
-                   : rhs);
-    } else {
-        out = append ? (current + value) : value;
-    }
-    if ((attrs & AttrLowercase) != 0) {
-        out = string_utils::to_lower_copy(out);
-    } else if ((attrs & AttrUppercase) != 0) {
-        out = string_utils::to_upper_copy(out);
-    } else if ((attrs & AttrCapitalize) != 0) {
-        out = string_utils::to_lower_copy(out);
-        if (!out.empty()) {
-            out.replace(0, 1, string_utils::to_upper_copy(out.substr(0, 1)));
-        }
-    }
-    return out;
-}
-
-std::string VariableManager::appended_value(const std::string& name,
-                                            const std::string& suffix) const {
-    const std::string resolved = resolve_nameref_reference(name);
-    return transform_assigned_value(resolved, find_local_frame(resolved),
-                                    get_variable_value(resolved), suffix, true);
 }
 
 bool VariableManager::has_global_value(const std::string& name) const {
@@ -694,6 +522,10 @@ void VariableManager::restore_temporary_scalar(const TempScalarSnapshot& snapsho
 }
 
 void VariableManager::set_environment_variable(const std::string& name, const std::string& value) {
+    if (const auto tie = zsh_tie(name, local_variable_stack.size())) {
+        assign_zsh_tie(*tie, local_variable_stack.size(), name, value, false);
+        return;
+    }
     if (is_assignable_dynamic_scalar(name)) {
         long long parsed = 0;
         if (!value.empty() && shell != nullptr && shell->get_interpreter() != nullptr) {
@@ -724,6 +556,19 @@ void VariableManager::set_environment_variable(const std::string& name, const st
     }
 }
 
+// A shadowing local saves the exported value that it must restore on return.
+std::optional<std::string>* VariableManager::hidden_export(const std::string& name, size_t frame) {
+    const auto depth = saved_env_stack.size();
+    for (size_t i = frame < depth ? frame + 1 : 0; i < depth; ++i) {
+        for (auto& [key, value] : saved_env_stack[i]) {
+            if (key == name) {
+                return &value;
+            }
+        }
+    }
+    return nullptr;
+}
+
 void VariableManager::store_global_scalar(const std::string& name, const std::string& stored) {
     if (shell) {
         (void)global_declared_unset.erase(name);
@@ -736,7 +581,21 @@ void VariableManager::store_global_scalar(const std::string& name, const std::st
         if (name == "PIPESTATUS" || name == "_") {
             cjsh_env::invalidate_special_var_cache();
         }
-        cjsh_env::mirror_set_to_process_env(name, stored);
+        const auto attrs = config::is_zsh_mode()
+                               ? attributes_for_frame(name, local_variable_stack.size())
+                               : AttrNone;
+        if (auto* hidden = hidden_export(name, local_variable_stack.size())) {
+            if (*hidden || cjsh_env::is_marked_exported(name)) {
+                *hidden = config::is_zsh_mode()
+                              ? format_zsh_value(name, local_variable_stack.size(), stored, false)
+                              : stored;
+            }
+        } else if (attrs & (AttrLowercase | AttrUppercase | AttrInteger)) {
+            cjsh_env::mirror_set_to_process_env(
+                name, format_zsh_value(name, local_variable_stack.size(), stored, false));
+        } else {
+            cjsh_env::mirror_set_to_process_env(name, stored);
+        }
 
         // A scalar replaces any array or nameref of the same name. Most scripts have none.
         if (!global_array_variables.empty()) {
@@ -775,6 +634,14 @@ void VariableManager::record_global_variable_write(std::string_view name) {
 
 bool VariableManager::assign_variable(const std::string& target, const std::string& value,
                                       bool append, bool expand_subscript) {
+    if (config::is_zsh_positional(target)) {
+        if (target.find_first_not_of('0') == std::string::npos) {
+            auto& zero = cjsh_env::env_vars()["0"];
+            zero = append ? zero + value : value;
+            return true;
+        }
+        return assign_zsh_range(target, target, {{value, std::nullopt, append}}, false, false);
+    }
     if (config::is_zsh_mode() && append && is_indexed_array(target)) {
         return assign_array_literal(target, {{value, std::nullopt, false}}, true);
     }
@@ -817,6 +684,9 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
 }
 
 bool VariableManager::append_to_variable(const std::string& target, std::string_view suffix) {
+    if (config::is_zsh_mode() || !zsh_ties_.empty()) {
+        return assign_variable(target, std::string(suffix), true);
+    }
     if (!has_any_nameref() && is_valid_identifier(target) && shell &&
         local_variable_stack.empty() && global_associative_array_variables.empty() &&
         global_array_variables.empty() && global_variable_attributes.empty() &&
@@ -950,8 +820,8 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
     if (attributes != AttrNone) {
         local_attribute_stack.back()[name] = attributes;
     }
-    if ((attributes & (AttrFloat | AttrExponent)) != 0) {
-        local_float_precision_stack.back()[name] = float_state(name, frame);
+    if ((attributes & (AttrFloat | AttrExponent | AttrInteger | AttrJustify)) != 0) {
+        local_display_stack.back()[name] = display_state(name, frame);
     }
 }
 
@@ -961,7 +831,14 @@ bool VariableManager::unset_local_variable(const std::string& name) {
         return false;
     }
 
-    if (frame == local_variable_stack.size() - 1 ||
+    return unset_binding(name, frame);
+}
+
+bool VariableManager::unset_binding(const std::string& name, size_t frame) {
+    if (frame == local_variable_stack.size()) {
+        return unset_global_binding(name);
+    }
+    if (config::is_zsh_mode() || frame == local_variable_stack.size() - 1 ||
         (config::is_bash_mode() && shell && shell->get_shell_option(ShellOption::LocalvarUnset))) {
         local_variable_stack[frame][name] = std::nullopt;
     } else {
@@ -972,7 +849,7 @@ bool VariableManager::unset_local_variable(const std::string& name) {
     (void)local_associative_array_stack[frame].erase(name);
     (void)local_nameref_stack[frame].erase(name);
     (void)local_attribute_stack[frame].erase(name);
-    (void)local_float_precision_stack[frame].erase(name);
+    (void)local_display_stack[frame].erase(name);
     reset_getopts_pos_if_optind(name, std::string_view{});
     return true;
 }
@@ -1029,9 +906,33 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         }
         IndexedArray* array =
             local_scope ? get_local_array(parsed.name) : get_global_array(parsed.name);
+        if (config::is_zsh_mode()) {
+            try {
+                if (array != nullptr || parsed.name == "argv") {
+                    return assign_zsh_range(parsed.name, parsed.index, {{"", std::nullopt, false}},
+                                            false, local_scope, true);
+                }
+                if (!is_dynamic_array(parsed.name) && variable_is_set(parsed.name)) {
+                    return assign_array_element_value(parsed.name, parsed.index, "", false,
+                                                      local_scope, false);
+                }
+            } catch (const InterpreterError& error) {
+                if (error.kind != InterpreterError::Kind::InputAbort) {
+                    throw;
+                }
+                print_error(
+                    {ErrorType::INVALID_ARGUMENT, "unset", parsed.name + ": " + error.what(), {}});
+                if (invalid_subscript != nullptr) {
+                    *invalid_subscript = true;
+                }
+                return false;
+            }
+            return true;
+        }
         const bool join = is_array_join_index(parsed.index);
         if (array != nullptr && join) {
             array->clear();
+            finish_indexed_assignment(parsed.name, find_local_frame(parsed.name), *array);
             return true;
         }
         if (array == nullptr && config::is_bash_mode() &&
@@ -1054,7 +955,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         }
         bool out_of_bounds = false;
         const auto index = evaluate_array_index_expression(parsed.index, array, &out_of_bounds);
-        if (out_of_bounds && !config::is_posix_mode() && !config::is_zsh_mode()) {
+        if (out_of_bounds && config::dialect_policy().reports_bad_subscripts) {
             const std::string message = "[" + parsed.index + "]: bad array subscript";
             print_error({ErrorType::INVALID_ARGUMENT, "unset", message, {}});
             if (invalid_subscript != nullptr) {
@@ -1062,46 +963,101 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
             }
             return false;
         }
-        if (config::is_zsh_mode() && array && index) {
+        if (array && index && zsh_tie(parsed.name)) {
             if (auto it = array->find(*index); it != array->end()) {
                 it->second.clear();
+                finish_indexed_assignment(parsed.name, find_local_frame(parsed.name), *array);
             }
             return true;
         }
         return array != nullptr && index && array->erase(*index) > 0;
     }
 
-    if (local_scope) {
-        return unset_local_variable(parsed.name);
+    if (config::dialect_policy().zsh_dynamic_vars && parsed.name == "argv") {
+        flags::set_positional_parameters({});
+        if (local_scope) {
+            return unset_local_variable(parsed.name);
+        }
+        unset_dynamic_scalars_.insert(parsed.name);
+        return true;
     }
+    if (const auto tie = zsh_tie(parsed.name)) {
+        const auto& other = parsed.name == tie->array ? tie->scalar : tie->array;
+        if (config::is_zsh_mode() && readonly_manager_is(other)) {
+            const size_t frame = find_local_frame(parsed.name);
+            auto& array = tie->global_special() ? *zsh_special_array(tie->array, true)
+                                                : (frame < local_array_stack.size()
+                                                       ? local_array_stack[frame]
+                                                       : global_array_variables)[tie->array];
+            array.clear();
+            update_tied_scalar(*tie, frame, array);
+            (void)unset_binding(parsed.name, frame);
+            if (!config::execute_command || shell->get_interpreter()->trace_indirection_depth()) {
+                throw InterpreterError(other + ": readonly variable",
+                                       InterpreterError::Kind::InputAbort);
+            }
+            shell->get_interpreter()->abandon_line();
+            print_error({ErrorType::INVALID_ARGUMENT, "unset", other + ": readonly variable", {}});
+            return true;
+        }
+        if (!writable(other, "unset")) {
+            if (invalid_subscript != nullptr) {
+                *invalid_subscript = true;
+            }
+            return false;
+        }
+        if (tie->global_special()) {
+            (void)unset_dynamic_scalars_.insert(tie->scalar);
+            (void)zsh_special_arrays_.erase(tie->array);
+            remove_global_scalar_binding(tie->scalar);
+            return true;
+        }
+        const size_t frame = find_local_frame(parsed.name);
+        if (tie->special && !tie->array_local) {
+            // The outer array had no local declaration to restore after the unset.
+            zsh_special_arrays_[tie->array].detached = true;
+        }
+        export_shadowed_tie(*tie, frame, {});
+        remove_zsh_tie(*tie);
+        (void)unset_binding(other, frame);
+        if (local_scope && config::is_zsh_mode() && !tie->special && parsed.name == tie->array) {
+            // Unsetting the array side of a local tie leaves an empty local array.
+            (void)unset_binding(parsed.name, frame);
+            local_array_stack[frame].try_emplace(parsed.name);
+            return true;
+        }
+    }
+    return unset_binding(parsed.name, find_local_frame(parsed.name));
+}
 
+bool VariableManager::unset_global_binding(const std::string& name) {
     bool removed = false;
-    if (is_assignable_dynamic_scalar(parsed.name) || is_line_number(parsed.name) ||
-        parsed.name == "COMP_WORDBREAKS" || is_zsh_try_flag(parsed.name)) {
-        (void)unset_dynamic_scalars_.insert(parsed.name);
+    if (is_assignable_dynamic_scalar(name) || is_line_number(name) || name == "COMP_WORDBREAKS" ||
+        is_zsh_try_flag(name)) {
+        (void)unset_dynamic_scalars_.insert(name);
         removed = true;
     }
-    if (parsed.name == "PIPESTATUS") {
+    if (name == "PIPESTATUS") {
         pipestatus_from_executor_ = false;
     }
-    clear_prompt_variable_dialect(parsed.name);
-    if (global_declared_unset.erase(parsed.name) > 0) {
+    clear_prompt_variable_dialect(name);
+    if (global_declared_unset.erase(name) > 0) {
         removed = true;
     }
-    (void)global_variable_attributes.erase(parsed.name);
-    (void)global_float_precision.erase(parsed.name);
-    if (global_array_variables.erase(parsed.name) > 0) {
+    (void)global_variable_attributes.erase(name);
+    (void)global_display.erase(name);
+    if (global_array_variables.erase(name) > 0) {
         removed = true;
     }
-    if (global_associative_array_variables.erase(parsed.name) > 0) {
+    if (global_associative_array_variables.erase(name) > 0) {
         removed = true;
     }
-    if (global_nameref_variables.erase(parsed.name) > 0) {
+    if (global_nameref_variables.erase(name) > 0) {
         removed = true;
     }
-    removed = has_global_scalar_binding(parsed.name) || removed;
-    remove_global_scalar_binding(parsed.name);
-    reset_getopts_pos_if_optind(parsed.name, std::string_view{});
+    removed = has_global_scalar_binding(name) || removed;
+    remove_global_scalar_binding(name);
+    reset_getopts_pos_if_optind(name, std::string_view{});
     return removed;
 }
 
@@ -1117,9 +1073,14 @@ void VariableManager::mark_local_as_exported(const std::string& name, size_t fra
         return;
     }
     // Raw getenv here: variable manager mirrors process env.
-    const char* old_value = getenv(name.c_str());
-    (void)saved_env_stack[frame].emplace_back(
-        name, old_value == nullptr ? std::nullopt : std::optional<std::string>{old_value});
+    auto& saved = saved_env_stack[frame];
+    if (!config::is_zsh_mode() || std::none_of(saved.begin(), saved.end(), [&](const auto& entry) {
+            return entry.first == name;
+        })) {
+        const char* old_value = getenv(name.c_str());
+        saved.emplace_back(
+            name, old_value == nullptr ? std::nullopt : std::optional<std::string>{old_value});
+    }
     exported_locals_stack[frame].push_back(name);
 }
 
@@ -1156,15 +1117,10 @@ void VariableManager::clear_export(const std::string& name, bool force_global) {
         unexport_local(name, frame);
         return;
     }
-    // The first exported local that hides the global saved the environment value of the global.
-    for (auto& saved : saved_env_stack) {
-        const auto binding = std::find_if(saved.begin(), saved.end(),
-                                          [&](const auto& entry) { return entry.first == name; });
-        if (binding != saved.end()) {
-            binding->second = std::nullopt;
-            cjsh_env::forget_exported(name);
-            return;
-        }
+    if (auto* hidden = hidden_export(name, frame)) {
+        hidden->reset();
+        cjsh_env::forget_exported(name);
+        return;
     }
     cjsh_env::unmark_exported(name);
 }
@@ -1177,7 +1133,10 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     const std::string& name) const {
     if (is_line_number(name) || is_dynamic_bash_scalar(name) || is_dynamic_array(name) ||
         has_any_nameref() ||
-        (config::is_zsh_mode() && (is_indexed_array(name) || is_associative_array(name)))) {
+        (config::is_zsh_mode() &&
+         (is_indexed_array(name) || is_associative_array(name) ||
+          (get_variable_attributes(name) &
+           (AttrLowercase | AttrUppercase | AttrInteger | AttrJustify)) != 0))) {
         return {};
     }
     for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
@@ -1230,8 +1189,21 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
 }
 
 bool VariableManager::assign_numeric_variable(const std::string& name, long long value) {
-    if (config::is_zsh_mode() &&
-        (get_variable_attributes(name) & (AttrFloat | AttrExponent)) != 0) {
+    if (zsh_tie(name)) {
+        return assign_variable(name, std::to_string(value));
+    }
+    if (config::is_zsh_mode() && is_valid_identifier(name) &&
+        (is_indexed_array(name) || is_associative_array(name) ||
+         (!variable_is_set(name) && !is_declared_unset(name)))) {
+        if (!assign_variable(name, std::to_string(value))) {
+            return false;
+        }
+        const bool local = is_local_variable(name);
+        set_variable_attribute(name, AttrInteger, true, local, !local);
+        return true;
+    }
+    if (config::is_zsh_mode() && (get_variable_attributes(name) &
+                                  (AttrFloat | AttrExponent | AttrInteger | AttrJustify)) != 0) {
         return assign_variable(name, std::to_string(value));
     }
     char buffer[32];
@@ -1267,11 +1239,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
                 }
                 scalar->assign(buffer, length);
                 reset_getopts_pos_if_optind(name, value <= 1 ? "1" : "2");
-                const auto& exported = exported_locals_stack[frame];
-                if (!exported.empty() &&
-                    std::find(exported.begin(), exported.end(), name) != exported.end()) {
-                    (void)cjsh_env::set_process_env(name.c_str(), scalar->c_str(), 1);
-                }
+                export_local_value(name, frame, *scalar);
                 return true;
             }
         }
@@ -1325,7 +1293,8 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
 }
 
 VariableManager::VariableLookup VariableManager::lookup_variable(const std::string& name,
-                                                                 bool include_value) const {
+                                                                 bool include_value,
+                                                                 bool format) const {
     // a subscript such as A[$r], where r names A[$r], looks itself up again.
     struct DepthGuard {
         size_t& depth;
@@ -1340,8 +1309,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     if (lookup_depth_ > 64) {
         return {};
     }
-    const bool zsh_scalar_arrays =
-        config::is_zsh_mode() && (!shell || !shell->get_shell_option(ShellOption::KshArrays));
+    const bool zsh_scalar_arrays = config::uses_one_based_arrays();
     // LINENO is the line of the command that runs now, as POSIX requires.
     if (is_line_number(name)) {
         auto line = ActiveLineScope::current_line();
@@ -1451,8 +1419,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             indexed ? evaluate_array_index_expression(parsed_index, &array, &out_of_bounds)
                     : std::optional<long long>{0};
         if (!index) {
-            if (out_of_bounds && include_value && !config::is_posix_mode() &&
-                !config::is_zsh_mode()) {
+            if (out_of_bounds && include_value && config::dialect_policy().reports_bad_subscripts) {
                 print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
             }
             return {};
@@ -1481,15 +1448,19 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         return value_result(value);
     };
+    const size_t frame = find_local_frame(key);
     auto scalar_element = [&](VariableLookup result) -> VariableLookup {
-        if (!result.is_set || join) {
+        if (include_value && format && config::is_zsh_mode() && result.is_set) {
+            result.value = format_zsh_value(key, frame, std::move(result.value), true);
+        }
+        if (!indexed || !result.is_set || join) {
             return result;
         }
         if (scalar_slice && shell && shell->get_interpreter()) {
             const auto offsets = string_utils::character_offsets(result.value);
             const auto size = static_cast<long long>(offsets.size() - 1);
             const auto [begin, end] =
-                shell->get_interpreter()->zsh_subscript(parsed_index, size, false, result.value);
+                shell->get_interpreter()->zsh_subscript(parsed_index, size, {}, result.value);
             const auto first = std::max(0LL, begin);
             const auto last = std::min(end, size - 1);
             if (first > last) {
@@ -1505,7 +1476,9 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         return index && *index == 0 ? result : VariableLookup{};
     };
 
-    const size_t frame = find_local_frame(key);
+    if (key == "argv" && config::dialect_policy().zsh_dynamic_vars && is_dynamic_array(key)) {
+        return indexed_value(zsh_arguments());
+    }
     if (frame < local_variable_stack.size()) {
         const auto& associative = local_associative_array_stack[frame];
         if (const auto binding = associative.find(key); binding != associative.end()) {
@@ -1519,7 +1492,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         const auto binding = scalars.find(key);
         auto result = value_result(
             binding == scalars.end() || !binding->second ? nullptr : &*binding->second);
-        return indexed ? scalar_element(std::move(result)) : result;
+        return scalar_element(std::move(result));
     }
     if (is_dynamic_array(key)) {
         const auto dyn = read_dynamic_array(key);
@@ -1554,8 +1527,9 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         VariableLookup positional;
         // Parameter zero is the invocation name. Other numeric parameters have
         // one authoritative store, including after set/shift inside functions.
-        if (key == "0") {
-            positional = lookup_global_scalar(key, include_value);
+        if (key == "0" || (config::dialect_policy().zsh_dynamic_vars &&
+                           key.find_first_not_of('0') == std::string::npos)) {
+            positional = lookup_global_scalar("0", include_value);
         } else {
             int number = 0;
             if (numeric_utils::parse_int_strict(key, number) && number > 0 &&
@@ -1586,7 +1560,11 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             return result;
         }
     }
-    return lookup_global_scalar(key, include_value);
+    return scalar_element(lookup_global_scalar(key, include_value));
+}
+
+std::string VariableManager::get_declared_value(const std::string& name) const {
+    return lookup_variable(name, true, false).value;
 }
 
 std::string VariableManager::get_variable_value(const std::string& var_name) const {
@@ -1607,6 +1585,14 @@ bool VariableManager::variable_is_set(const std::string& var_name) const {
 
 std::vector<std::string> VariableManager::get_variable_names() const {
     std::unordered_set<std::string> name_set;
+    if (config::dialect_policy().zsh_dynamic_vars) {
+        for (const auto* name :
+             {"argv", "ARGC", "status", "zsh_eval_context", "ZSH_EVAL_CONTEXT"}) {
+            if (variable_is_set(name)) {
+                (void)name_set.insert(name);
+            }
+        }
+    }
 
     for (const auto& scope : local_variable_stack) {
         for (const auto& entry : scope) {
@@ -1698,7 +1684,20 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
     if (!writable(name)) {
         return false;
     }
-
+    if (config::dialect_policy().zsh_dynamic_vars && name == "argv") {
+        return assign_array_literal(name, {{value, std::nullopt, false}}, append);
+    }
+    if (const auto tie = zsh_tie(name, frame)) {
+        assign_zsh_tie(*tie, frame, name, value, append);
+        return true;
+    }
+    if (config::is_zsh_mode() && !append && remove_zsh_array(name, frame)) {
+        if (frame < local_variable_stack.size()) {
+            unexport_local(name, frame);
+        } else {
+            clear_export(name, true);
+        }
+    }
     if (frame >= local_variable_stack.size() && is_assignable_dynamic_scalar(name)) {
         const std::string current = append ? *read_dynamic_bash_scalar(name) : std::string{};
         const std::string final_val = transform_assigned_value(name, frame, current, value, append);
@@ -1717,11 +1716,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
             if (shell && shell->get_shell_option(ShellOption::Allexport)) {
                 mark_local_as_exported(name);
             }
-            const auto& exported = exported_locals_stack[frame];
-            if (!exported.empty() &&
-                std::find(exported.begin(), exported.end(), name) != exported.end()) {
-                (void)cjsh_env::set_process_env(name.c_str(), it->second->c_str(), 1);
-            }
+            export_local_value(name, frame, *it->second);
             return true;
         }
         auto* local_associative = find_array_binding(local_associative_array_stack[frame], name);
@@ -1751,11 +1746,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
             cjsh_filesystem::reset_path_hash();
         }
         reset_getopts_pos_if_optind(name, *scalar);
-        const auto& exported = exported_locals_stack[frame];
-        if (!exported.empty() &&
-            std::find(exported.begin(), exported.end(), name) != exported.end()) {
-            (void)cjsh_env::set_process_env(name.c_str(), scalar->c_str(), 1);
-        }
+        export_local_value(name, frame, *scalar);
         return true;
     }
 
@@ -1812,6 +1803,12 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
     if (value == nullptr && is_zsh_try_flag(name) && unset_dynamic_scalars_.count(name) == 0) {
         value = "-1";
     }
+    if (config::is_zsh_mode() && value == nullptr) {
+        if (const auto tie = zsh_tie(name, local_variable_stack.size());
+            tie && tie->special && tie->scalar == name && unset_dynamic_scalars_.count(name) == 0) {
+            return {{}, true};
+        }
+    }
     return {include_value && value != nullptr ? value : "", value != nullptr};
 }
 
@@ -1832,5 +1829,10 @@ void VariableManager::remove_global_scalar_binding(const std::string& name) {
         }
     }
 
-    cjsh_env::mirror_unset_from_process_env(name);
+    if (auto* hidden = hidden_export(name, local_variable_stack.size())) {
+        hidden->reset();
+        cjsh_env::forget_exported(name);
+    } else {
+        cjsh_env::mirror_unset_from_process_env(name);
+    }
 }

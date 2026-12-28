@@ -979,10 +979,11 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         !is_background_command_job(commands[0])) {
         Command cmd = commands[0];
         if (cmd.tree_action) {
-            const int status =
-                requires_fork(cmd)
-                    ? run_with_command_redirections(cmd, cmd.tree_action, cmd.original_text, false)
-                    : cmd.tree_action();
+            const auto action = [&] { return cmd.tree_action(cmd); };
+            const bool persist = config::is_zsh_mode() && exec_keeps_redirections(cmd.args);
+            const int status = requires_fork(cmd) ? run_with_command_redirections(
+                                                        cmd, action, cmd.original_text, persist)
+                                                  : action();
             set_last_single_pipeline_status(status);
             return finalize_exit(status);
         }
@@ -1115,8 +1116,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         pid_t pid = -1;
 #if defined(__APPLE__) || defined(__linux__)
         if (!monitor_mode && !shell_is_interactive && !commands.back().background &&
-            !has_temporary_env && cmd.process_substitutions.empty() && !output_pty.has_value() &&
-            !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
+            !has_temporary_env && !cmd.zsh_trace && cmd.process_substitutions.empty() &&
+            !output_pty.has_value() && !cached_exec_path.empty() &&
+            !SignalHandler::in_substitution() &&
             !script_dispatch::build_extension_interpreter_args(cmd.args, cached_exec_path.c_str())
                  .has_value()) {
             pid = exec_internal::spawn_external_command_with_actions(cmd.args, cached_exec_path, -1,
@@ -1549,7 +1551,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     if (!cmd.tree_action && !has_temporary_env && prefix == cmd.args.size()) {
                         // The words expand to nothing. The redirections still apply.
                         cmd.args.clear();
-                        cmd.tree_action = [status = cmd.empty_command_status] { return status; };
+                        cmd.tree_action = [status = cmd.empty_command_status](Command&) {
+                            return status;
+                        };
                     }
                     if (!cjsh_env::remove_readonly_assignments(env_assignments, true)) {
                         _exit(1);
@@ -1581,7 +1585,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         if (cmd.subshell_stage && interpreter) {
                             interpreter->run_next_subshell_in_place();
                         }
-                        finish_shell_child(cmd.tree_action());
+                        finish_shell_child(cmd.tree_action(cmd));
                     }
                     if (interpreter && interpreter->resolves_to_function(cmd.args[0])) {
                         SignalHandler::enter_subshell();
@@ -1847,7 +1851,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     if (job->background) {
         put_job_in_background(job_id);
         if (!job->suppress_notifications && prints_job_notices()) {
-            if (config::is_posix_mode() || config::is_bash_mode()) {
+            if (config::dialect_policy().posix_job_notices) {
                 // POSIX: the format is "[%d] %d\n". Like Bash, the process ID is the value of $!.
                 std::cerr << "[" << new_job_id << "] " << (pids.empty() ? pgid : pids.back())
                           << '\n';

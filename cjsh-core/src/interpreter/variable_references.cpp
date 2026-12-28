@@ -47,6 +47,7 @@
 #include "builtin.h"
 #include "error_out.h"
 #include "exec.h"
+#include "flags.h"
 #include "interpreter.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
@@ -55,21 +56,22 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "string_utils.h"
 
 bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const {
-    if (config::is_posix_mode()) {
+    const auto policy = config::dialect_policy();
+    if (!policy.extended_dynamic_vars) {
         return false;
     }
-    return (name == "SECONDS" || (name == "SRANDOM" && config::uses_bash_variables()) ||
-            ((name == "BASH_SUBSHELL" || name == "BASH_COMMAND") &&
-             config::uses_bash_variables()) ||
-            (name == "RANDOM" && config::shell_dialect() != config::ShellDialect::Cjsh)) &&
+    return (name == "SECONDS" || (name == "SRANDOM" && policy.bash_dynamic_vars) ||
+            ((name == "BASH_SUBSHELL" || name == "BASH_COMMAND") && policy.bash_dynamic_vars) ||
+            (name == "RANDOM" && policy.dynamic_random)) &&
            unset_dynamic_scalars_.count(name) == 0;
 }
 
 // unset removes the special meaning of LINENO, as in Bash and yash.
 bool VariableManager::is_line_number(std::string_view name) const {
-    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0;
+    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0 && !zsh_hides_special(name);
 }
 
 void VariableManager::enter_subshell() {
@@ -103,7 +105,8 @@ const std::vector<std::string_view>& VariableManager::dynamic_names() {
 }
 
 bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
-    if (config::is_posix_mode()) {
+    const auto policy = config::dialect_policy();
+    if (!policy.extended_dynamic_vars) {
         return false;
     }
     if (is_assignable_dynamic_scalar(name)) {
@@ -111,23 +114,32 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
         return find_local_frame(std::string(name)) >= local_variable_stack.size();
     }
     if (name == "COMP_WORDBREAKS") {
-        return config::is_bash_mode() && unset_dynamic_scalars_.count(name) == 0 &&
+        return policy.dynamic_comp_wordbreaks && unset_dynamic_scalars_.count(name) == 0 &&
                find_local_frame("COMP_WORDBREAKS") >= local_variable_stack.size() &&
                !has_global_scalar_binding("COMP_WORDBREAKS");
     }
     if (name == "UID" || name == "EUID" ||
-        ((name == "GID" || name == "EGID") && config::is_zsh_mode())) {
-        return !has_global_scalar_binding(std::string(name));
+        ((name == "GID" || name == "EGID") && policy.zsh_dynamic_vars)) {
+        return !zsh_hides_special(name) && !has_global_scalar_binding(std::string(name));
     }
-    return (name == "ZSH_SUBSHELL" && config::is_zsh_mode()) || name == "HISTCMD" ||
-           ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
+    if (name == "HISTCMD" ||
+        (policy.zsh_dynamic_vars && (name == "ZSH_SUBSHELL" || name == "ARGC" || name == "status" ||
+                                     name == "ZSH_EVAL_CONTEXT"))) {
+        return !zsh_hides_special(name);
+    }
+    return ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
              name == "SHELLOPTS" || name == "BASHOPTS") &&
-            config::uses_bash_variables());
+            policy.bash_dynamic_vars);
 }
 
 bool VariableManager::is_dynamic_array(std::string_view name) const {
-    if (name == "pipestatus") {
-        return config::is_zsh_mode();
+    if (config::dialect_policy().zsh_dynamic_vars) {
+        if (name == "argv") {
+            return is_local_variable("argv") ? !is_declared_unset("argv")
+                                             : unset_dynamic_scalars_.count("argv") == 0;
+        }
+        return name == "pipestatus" || config::is_zsh_trace_array(name) ||
+               name == "zsh_eval_context";
     }
     return (name == "DIRSTACK" || name == "FUNCNAME" || name == "BASH_SOURCE" ||
             name == "BASH_LINENO" || name == "BASH_VERSINFO") &&
@@ -137,6 +149,15 @@ bool VariableManager::is_dynamic_array(std::string_view name) const {
 std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string_view name) const {
     if (!is_dynamic_bash_scalar(name)) {
         return std::nullopt;
+    }
+    if (name == "ARGC") {
+        return std::to_string(flags::get_positional_parameter_count());
+    }
+    if (name == "status") {
+        return std::to_string(pipeline_status_utils::last_status());
+    }
+    if (name == "ZSH_EVAL_CONTEXT") {
+        return string_utils::join_strings(read_dynamic_array("zsh_eval_context"), ":");
     }
     if (name == "BASHPID") {
         return std::to_string(getpid());
@@ -238,6 +259,35 @@ std::vector<std::string> VariableManager::read_dynamic_array(std::string_view na
         }
         return result;
     }
+    if (name == "argv") {
+        return flags::get_positional_parameters();
+    }
+    if (config::is_zsh_trace_array(name)) {
+        std::vector<std::string> result;
+        const auto& frames = shell->zsh.evaluations;
+        for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
+            if (it->name.empty()) {
+                continue;
+            }
+            if (name == "funcstack") {
+                result.push_back(it->name);
+            } else if (name == "functrace") {
+                result.push_back(it->caller.text());
+            } else if (name == "funcfiletrace") {
+                result.push_back(it->call_file.text());
+            } else {
+                result.push_back(it->source.text());
+            }
+        }
+        return result;
+    }
+    if (name == "zsh_eval_context") {
+        std::vector<std::string> result{config::execute_command ? "cmdarg" : "toplevel"};
+        for (const auto& frame : shell->zsh.evaluations) {
+            result.emplace_back(frame.context);
+        }
+        return result;
+    }
     if (name == "BASH_VERSINFO") {
         std::string machtype = lookup_global_scalar("MACHTYPE", true).value;
         if (machtype.empty()) {
@@ -315,7 +365,7 @@ void VariableManager::swap_dialect_binding(const std::string& name, DialectBindi
         swap_slot(vm.global_associative_array_variables, binding.associative);
         swap_slot(vm.global_nameref_variables, binding.nameref);
         swap_slot(vm.global_variable_attributes, binding.attributes);
-        swap_slot(vm.global_float_precision, binding.precision);
+        swap_slot(vm.global_display, binding.display);
         const bool declared_unset = vm.global_declared_unset.erase(name) != 0;
         if (std::exchange(binding.declared_unset, declared_unset)) {
             vm.global_declared_unset.insert(name);
@@ -420,7 +470,7 @@ bool VariableManager::clear_nameref_attribute(const std::string& name, bool forc
 }
 
 bool VariableManager::has_any_nameref() const {
-    if (config::is_posix_mode()) {
+    if (!config::dialect_policy().namerefs) {
         return false;
     }
     return !global_nameref_variables.empty() ||
@@ -478,7 +528,7 @@ std::string VariableManager::get_indirect_value(const std::string& var_name) con
 
 std::string VariableManager::resolve_nameref_reference(const std::string& reference,
                                                        bool* circular) const {
-    if (config::is_posix_mode()) {
+    if (!config::dialect_policy().namerefs) {
         return reference;
     }
     const bool no_namerefs = global_nameref_variables.empty() &&

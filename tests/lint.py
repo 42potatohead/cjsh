@@ -75,6 +75,7 @@ INCLUDE = re.compile(r"^[ \t]*#[ \t]*(?:include|include_next|import)\b[ \t]*(.?)
 HAS_INCLUDE = re.compile(r"__has_include(?:_next)?\s*\(\s*[\"<]([^\">]+)[\">]")
 SEARCH_FLAGS = ("-iquote", "-isystem", "-idirafter", "-I")
 FORCED_FLAGS = ("-include", "-imacros")
+PATH_PREFIX_FLAGS = ("-iquote", "-isystem", "-idirafter", "-include", "-imacros", "-I")
 CONFIG_NAMES = (".clang-format", "_clang-format")
 # These variables change how the tools find headers and SDKs.
 TOOL_ENVIRONMENT = (
@@ -356,20 +357,110 @@ def cache_key(label: str, command: list[str], files: dict[str, str] | None,
     }, sort_keys=True).encode())
 
 
-def load_cache(cache_file: Path) -> dict[str, str]:
+def default_cache_dir(root: Path, build_dir: Path) -> Path:
+    override = os.environ.get("CJSH_LINT_CACHE_DIR")
+    if override:
+        return Path(override).expanduser().resolve()
     try:
-        stored = json.loads(cache_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return stored if isinstance(stored, dict) else {}
+        result = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
+            cwd=root, capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        result = None
+    if result is not None and result.returncode == 0:
+        lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        if len(lines) == 2 and Path(lines[0]).resolve() == root.resolve():
+            common_dir = Path(lines[1]).resolve()
+            if common_dir.name == ".git":
+                return common_dir.parent / "build/lint-cache"
+            return common_dir / "lint-cache"
+    return build_dir.resolve() / "lint-cache"
 
 
-def save_cache(cache_file: Path, passed: dict[str, str]) -> None:
-    cache_file.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=cache_file.parent, delete=False,
-                                     encoding="utf-8") as temporary:
-        json.dump(passed, temporary, sort_keys=True)
-    os.replace(temporary.name, cache_file)
+def path_replacements(root: Path, build_dir: Path) -> list[tuple[str, str]]:
+    pairs: dict[str, str] = {}
+    for path, token in ((build_dir, "<build>"), (root, "<root>")):
+        for candidate in (path, path.resolve()):
+            key = str(candidate).rstrip("/")
+            if key and key not in pairs:
+                pairs[key] = token
+    return sorted(pairs.items(), key=lambda item: len(item[0]), reverse=True)
+
+
+def normalize_path_text(text: str, replacements: list[tuple[str, str]]) -> str:
+    for prefix, token in replacements:
+        if text == prefix:
+            return token
+        if text.startswith(prefix + "/"):
+            return token + text[len(prefix):]
+    return text
+
+
+def normalize_arg(arg: str, replacements: list[tuple[str, str]]) -> str:
+    normalized = normalize_path_text(arg, replacements)
+    if normalized != arg:
+        return normalized
+    for flag in PATH_PREFIX_FLAGS:
+        if arg.startswith(flag) and len(arg) > len(flag):
+            tail = arg[len(flag):]
+            normalized_tail = normalize_path_text(tail, replacements)
+            if normalized_tail != tail:
+                return flag + normalized_tail
+    if "=" in arg:
+        head, sep, tail = arg.partition("=")
+        normalized_tail = normalize_path_text(tail, replacements)
+        if normalized_tail != tail:
+            return head + sep + normalized_tail
+    return arg
+
+
+def normalize_command(command: list[str], replacements: list[tuple[str, str]],
+                      temporary: str | None = None) -> list[str]:
+    normalized = []
+    for index, arg in enumerate(command):
+        if temporary is not None and arg == temporary:
+            normalized.append("<database>")
+            continue
+        value = os.path.realpath(arg) if index == 0 else arg
+        normalized.append(normalize_arg(value, replacements))
+    return normalized
+
+
+def normalize_entry(entry: dict, replacements: list[tuple[str, str]]) -> dict:
+    return {
+        "directory": normalize_arg(entry["directory"], replacements),
+        "file": normalize_arg(entry["file"], replacements),
+        "arguments": [normalize_arg(arg, replacements) for arg in entry["arguments"]],
+    }
+
+
+def normalize_path_map(values: dict[str, str] | None,
+                       replacements: list[tuple[str, str]]) -> dict[str, str] | None:
+    if values is None:
+        return None
+    return {
+        normalize_path_text(path, replacements): value
+        for path, value in values.items()
+    }
+
+
+def cache_marker(cache_dir: Path, label: str, key: str) -> Path:
+    return cache_dir / "v2" / label / key[:2] / key
+
+
+def has_cached_pass(cache_dir: Path, label: str, key: str) -> bool:
+    try:
+        return cache_marker(cache_dir, label, key).is_file()
+    except OSError:
+        return False
+
+
+def store_cached_pass(cache_dir: Path, label: str, key: str) -> None:
+    marker = cache_marker(cache_dir, label, key)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    with open(marker, "ab"):
+        pass
 
 
 def check_deferrals(files: list[Path]) -> bool:
@@ -413,20 +504,21 @@ def check_one(command: list[str], timeout: int) -> tuple[bool, str]:
 
 
 def run_checks(label: str, tasks: list[tuple[Path, list[str]]], jobs: int, timeout: int,
-               cache_file: Path | None = None, keys: dict[Path, str | None] | None = None) -> bool:
+               cache_dir: Path | None = None, keys: dict[Path, str | None] | None = None) -> bool:
     """Run each task. Skip a task if the cache holds a pass for its key.
 
     The cache stores only passes. A failed or uncached task always runs again.
     """
     keys = keys or {}
-    stored = load_cache(cache_file) if cache_file else {}
-    passed = {
-        str(path): keys[path] for path, _ in tasks
-        if keys.get(path) is not None and stored.get(str(path)) == keys[path]
+    passed_paths = {
+        path for path, _ in tasks
+        if cache_dir is not None
+        and (key := keys.get(path)) is not None
+        and has_cached_pass(cache_dir, label, key)
     }
-    pending_tasks = [(path, command) for path, command in tasks if str(path) not in passed]
+    pending_tasks = [(path, command) for path, command in tasks if path not in passed_paths]
     failures = 0
-    cached = f", {len(passed)} passed before with the same inputs" if passed else ""
+    cached = f", {len(passed_paths)} passed before with the same inputs" if passed_paths else ""
     print(f"{label}: checking {len(pending_tasks)} files with {jobs} workers{cached}", flush=True)
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         pending = {pool.submit(check_one, command, timeout): path for path, command in pending_tasks}
@@ -436,12 +528,10 @@ def run_checks(label: str, tasks: list[tuple[Path, list[str]]], jobs: int, timeo
             if not ok:
                 failures += 1
                 print(f"\nFAIL {label}: {path.relative_to(ROOT)}\n{output}", flush=True)
-            elif keys.get(path) is not None:
-                passed[str(path)] = keys[path]
+            elif cache_dir is not None and (key := keys.get(path)) is not None:
+                store_cached_pass(cache_dir, label, key)
             if index % 50 == 0:
                 print(f"{label}: {index}/{len(pending_tasks)} complete", flush=True)
-    if cache_file:
-        save_cache(cache_file, passed)
     print(f"{label}: {len(tasks)} checked, {failures} failed", flush=True)
     return failures == 0
 
@@ -463,11 +553,19 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--format-only", action="store_true")
     mode.add_argument("--tidy-only", action="store_true")
+    parser.add_argument("--cache-dir", type=Path,
+                        help="store cached passes in this directory")
     parser.add_argument("--no-cache", action="store_true",
                         help="check every file again and do not store passes")
     args = parser.parse_args(argv)
     use_cache = not args.no_cache and not os.environ.get("CJSH_LINT_NO_CACHE")
-    cache_dir = args.build_dir.resolve() / "lint-cache"
+    build_dir = args.build_dir.resolve()
+    cache_dir = (
+        args.cache_dir.expanduser().resolve()
+        if args.cache_dir is not None
+        else default_cache_dir(ROOT, build_dir)
+    )
+    replacements = path_replacements(ROOT, build_dir)
     try:
         files = discover_files(ROOT)
         if not files:
@@ -483,7 +581,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError(f"Cannot find {executable}; install LLVM or use --clang-{name}.")
         commands = {}
         if "tidy" in tools:
-            commands = load_database(args.build_dir.resolve(), files)
+            commands = load_database(build_dir, files)
             verify_source_coverage(ROOT, files, commands)
             headers = {
                 header: header_command(header, commands, ROOT)
@@ -501,10 +599,15 @@ def main(argv: list[str] | None = None) -> int:
             version = tool_version(tools["format"]) if use_cache else None
             if version is not None:
                 cache = {
-                    "cache_file": cache_dir / "clang-format.json",
+                    "cache_dir": cache_dir,
                     "keys": {
-                        path: cache_key("clang-format", command, {str(path): digest(path.read_bytes())},
-                                        config_files(path, CONFIG_NAMES), version)
+                        path: cache_key(
+                            "clang-format",
+                            normalize_command(command, replacements),
+                            normalize_path_map({str(path): digest(path.read_bytes())}, replacements),
+                            normalize_path_map(config_files(path, CONFIG_NAMES), replacements),
+                            version,
+                        )
                         for path, command in tasks
                     },
                 }
@@ -523,18 +626,22 @@ def main(argv: list[str] | None = None) -> int:
                 cache = {}
                 version = tool_version(tools["tidy"]) if use_cache else None
                 if version is not None:
-                    dependencies = Dependencies([ROOT, args.build_dir.resolve()])
+                    dependencies = Dependencies([ROOT, build_dir])
                     tidy_config = {str(ROOT / ".clang-tidy"): digest(
                         (ROOT / ".clang-tidy").read_bytes()) if (ROOT / ".clang-tidy").is_file() else "missing"}
                     cache = {
-                        "cache_file": cache_dir / "clang-tidy.json",
+                        "cache_dir": cache_dir,
                         "keys": {
                             path: cache_key(
                                 "clang-tidy",
-                                ["<database>" if arg == temporary else arg for arg in command],
-                                dependencies.files(commands[path]),
-                                tidy_config | config_files(path, CONFIG_NAMES),
-                                [version, commands[path], sdk_versions(commands[path]["arguments"])],
+                                normalize_command(command, replacements, temporary=temporary),
+                                normalize_path_map(dependencies.files(commands[path]), replacements),
+                                normalize_path_map(tidy_config | config_files(path, CONFIG_NAMES), replacements),
+                                [
+                                    version,
+                                    normalize_entry(commands[path], replacements),
+                                    sdk_versions(commands[path]["arguments"]),
+                                ],
                             )
                             for path, command in tasks
                         },

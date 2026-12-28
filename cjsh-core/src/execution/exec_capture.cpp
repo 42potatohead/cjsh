@@ -64,7 +64,6 @@
 #include "exec_internal.h"
 #include "job_control.h"
 #include "parser.h"
-#include "pipeline_status_utils.h"
 #include "read_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -460,10 +459,6 @@ int exception_exit_status() noexcept {
 }
 
 void exit_child_with_status(int status) noexcept {
-    // An eight-bit process status would lose the distinction between a signal and a normal exit.
-    if (const int signal = pipeline_status_utils::ksh_signal_number(status)) {
-        SignalHandler::terminate_by_signal(signal);
-    }
     _exit(status);
 }
 

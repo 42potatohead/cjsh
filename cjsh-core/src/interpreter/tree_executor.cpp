@@ -85,7 +85,6 @@
 #include "quote_info.h"
 #include "read_command.h"
 #include "readonly_command.h"
-#include "script_dispatch.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -96,12 +95,14 @@
 #include "syntax_tree.h"
 #include "test_expression_utils.h"
 #include "trap_command.h"
+#include "tree_executor_internal.h"
 #include "variable_manager.h"
 #include "word_scanner.h"
 
+using namespace cjsh::tree_detail;
+
 namespace {
 
-bool process_substitution(const syntax::Word& word);
 struct TildePrefix {
     std::string text;
     size_t suffix_part = 0;
@@ -168,71 +169,10 @@ std::string here_document_body(std::string_view source, const syntax::HereDocume
     return body;
 }
 
-std::string arithmetic_text(std::string_view source, size_t begin, size_t end) {
-    if (begin >= end) {
-        return {};
-    }
-    const auto text = source.substr(begin, end - begin);
-    if (text.find('\\') == std::string_view::npos) {
-        return std::string(text);
-    }
-    std::string result;
-    for (size_t i = begin; i < end; ++i) {
-        if (source[i] == '\\' && i + 1 < end) {
-            if (source[i + 1] != '\n') {
-                result.append(source.substr(i, 2));
-            }
-            ++i;
-        } else {
-            result += source[i];
-        }
-    }
-    return result;
-}
-
-CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect) {
-    using Type = CommandRedirectionType;
-    if (redirect.here_document) {
-        return Type::HereDoc;
-    }
-    const int fd = redirect.fd;
-    if (redirect.op == "<") {
-        return fd == -1 || fd == STDIN_FILENO ? Type::Input : Type::FdInput;
-    }
-    if (redirect.op == ">") {
-        return fd == -1 || fd == STDOUT_FILENO ? Type::Output
-               : fd == STDERR_FILENO           ? Type::StderrOutput
-                                               : Type::FdOutput;
-    }
-    if (redirect.op == ">>" || redirect.op == "&>>") {
-        return Type::Append;
-    }
-    if (redirect.op == ">>|" || redirect.op == "&>>|") {
-        return Type::ForceAppend;
-    }
-    if (redirect.op == ">|" || redirect.op == "&>|") {
-        return Type::ForceOutput;
-    }
-    if (redirect.op == "<>") {
-        return Type::ReadWrite;
-    }
-    if (redirect.op == "&>") {
-        return Type::BothOutput;
-    }
-    if (redirect.op == "<<<") {
-        return Type::HereString;
-    }
-    if (redirect.op == ">&" || redirect.op == "<&") {
-        return Type::Duplicate;
-    }
-    throw InterpreterError("unsupported redirection: " + redirect.op);
-}
-
 // These commands apply errexit and ERR while executing their bodies.
 bool body_checks_status(syntax::CommandKind kind) {
     return kind != syntax::CommandKind::Simple && kind != syntax::CommandKind::Subshell &&
-           kind != syntax::CommandKind::Test && kind != syntax::CommandKind::Arithmetic &&
-           (kind != syntax::CommandKind::Function || !config::is_ksh_mode());
+           kind != syntax::CommandKind::Test && kind != syntax::CommandKind::Arithmetic;
 }
 
 // Return the alias of an unquoted command name.
@@ -360,36 +300,6 @@ bool is_fast_standalone_builtin(std::string_view name) {
         default:
             return false;
     }
-}
-
-bool is_valid_echo_flag(std::string_view arg) {
-    if (arg.size() < 2 || arg[0] != '-') {
-        return false;
-    }
-    for (size_t i = 1; i < arg.size(); ++i) {
-        if (arg[i] != 'n' && arg[i] != 'e' && arg[i] != 'E') {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool printf_format_width_bounded(std::string_view format) {
-    if (format.find('*') != std::string_view::npos) {
-        return false;
-    }
-    size_t current = 0;
-    for (const char ch : format) {
-        if (ch >= '0' && ch <= '9') {
-            current = current * 10 + static_cast<size_t>(ch - '0');
-            if (current > 64) {
-                return false;
-            }
-        } else {
-            current = 0;
-        }
-    }
-    return true;
 }
 
 // Move each span of a tree back by offset, for a copy of its source that starts
@@ -554,14 +464,6 @@ bool assign_loop_variable(const std::string& name, const std::string& value) {
 size_t parameter_open_brace(std::string_view text);
 std::string_view parameter_name(std::string_view text);
 
-// The text that an Escape part gives. A line continuation gives nothing. A backslash at the
-// end of the input gives a backslash, as in Bash and dash.
-std::string_view escape_value(std::string_view text) {
-    if (text.size() < 2) {
-        return text;
-    }
-    return text[1] == '\n' ? std::string_view() : text.substr(1);
-}
 struct JoinedParameterSource {
     std::string text;
     std::vector<size_t> raw_offsets;
@@ -573,17 +475,51 @@ struct JoinedParameterSource {
 std::optional<JoinedParameterSource> joined_parameter_source(std::string_view text);
 bool posix_parameter_supported(std::string_view expression);
 
-struct PosixTreeIssue {
-    std::string code;
-    std::string message;
-};
+}  // namespace
 
-std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::string_view source,
-                                               bool check_execution);
+namespace cjsh::tree_detail {
+
+CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect) {
+    using Type = CommandRedirectionType;
+    if (redirect.here_document) {
+        return Type::HereDoc;
+    }
+    const int fd = redirect.fd;
+    if (redirect.op == "<") {
+        return fd == -1 || fd == STDIN_FILENO ? Type::Input : Type::FdInput;
+    }
+    if (redirect.op == ">") {
+        return fd == -1 || fd == STDOUT_FILENO ? Type::Output
+               : fd == STDERR_FILENO           ? Type::StderrOutput
+                                               : Type::FdOutput;
+    }
+    if (redirect.op == ">>" || redirect.op == "&>>") {
+        return Type::Append;
+    }
+    if (redirect.op == ">>|" || redirect.op == "&>>|") {
+        return Type::ForceAppend;
+    }
+    if (redirect.op == ">|" || redirect.op == "&>|") {
+        return Type::ForceOutput;
+    }
+    if (redirect.op == "<>") {
+        return Type::ReadWrite;
+    }
+    if (redirect.op == "&>") {
+        return Type::BothOutput;
+    }
+    if (redirect.op == "<<<") {
+        return Type::HereString;
+    }
+    if (redirect.op == ">&" || redirect.op == "<&") {
+        return Type::Duplicate;
+    }
+    throw InterpreterError("unsupported redirection: " + redirect.op);
+}
 
 std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipeline,
                                                    std::string_view source, bool check_execution,
-                                                   bool check_builtins = true) {
+                                                   bool check_builtins) {
     const auto check_part = [&](const auto& self, const syntax::WordPart& part,
                                 bool allow_runtime) -> std::optional<PosixTreeIssue> {
         if (part.kind == syntax::WordPartKind::Literal) {
@@ -591,7 +527,7 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
         }
         const auto part_text = source.substr(part.span.begin, part.span.end - part.span.begin);
         if (part.kind == syntax::WordPartKind::Parameter &&
-            parameter_open_brace(part_text) != std::string_view::npos && !config::is_dash_mode() &&
+            parameter_open_brace(part_text) != std::string_view::npos &&
             !posix_parameter_supported(parameter_name(part_text)) &&
             (allow_runtime || part_text.find('[') == std::string_view::npos ||
              part_text[part_text.size() - 2] != ']')) {
@@ -647,8 +583,8 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
             text.size() > 8 && std::isspace(static_cast<unsigned char>(text[8]))) {
             return PosixTreeIssue{"POSIX002", "The 'function' keyword is disabled in POSIX mode"};
         }
-        if (check_builtins && allow_runtime && !config::is_dash_mode() &&
-            command.kind == syntax::CommandKind::Simple && !command.words.empty()) {
+        if (check_builtins && allow_runtime && command.kind == syntax::CommandKind::Simple &&
+            !command.words.empty()) {
             const auto word =
                 source.substr(command.words.front().span.begin,
                               command.words.front().span.end - command.words.front().span.begin);
@@ -745,6 +681,10 @@ std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::st
     return std::nullopt;
 }
 
+}  // namespace cjsh::tree_detail
+
+namespace {
+
 bool parse_fast_signed_decimal(std::string_view text, long long& out) {
     const size_t len = text.size();
     if (len == 0) {
@@ -772,31 +712,6 @@ bool parse_fast_signed_decimal(std::string_view text, long long& out) {
         value = value * 10 + (ch - '0');
     }
     out = negative ? -value : value;
-    return true;
-}
-
-bool extract_plain_param_name(const syntax::WordPart& part, std::string_view source,
-                              std::string_view& out_name) {
-    if (part.kind != syntax::WordPartKind::Parameter || !part.generated_text().empty()) {
-        return false;
-    }
-    const std::string_view raw = source.substr(part.span.begin, part.span.end - part.span.begin);
-    if (raw.size() < 2 || raw[0] != '$') {
-        return false;
-    }
-    std::string_view inner;
-    if (raw[1] == '{') {
-        if (raw.size() < 4 || raw.back() != '}') {
-            return false;
-        }
-        inner = raw.substr(2, raw.size() - 3);
-    } else {
-        inner = raw.substr(1);
-    }
-    if (!is_valid_identifier(inner)) {
-        return false;
-    }
-    out_name = inner;
     return true;
 }
 
@@ -828,24 +743,7 @@ bool is_simple_case_literal_match(std::string_view value, std::string_view patte
     return false;
 }
 
-const syntax::Pipeline* single_command_pipeline(const syntax::List& body) {
-    if (body.items.size() != 1) {
-        return nullptr;
-    }
-    const auto& item = body.items.front();
-    if (item.background || item.and_or.pipelines.size() != 1) {
-        return nullptr;
-    }
-    const auto& pipeline = item.and_or.pipelines.front();
-    if (pipeline.negated || pipeline.timed || pipeline.commands.size() != 1 ||
-        pipeline.auto_background != syntax::AutoBackground::None) {
-        return nullptr;
-    }
-    return &pipeline;
-}
-
 bool declaration_utility(std::string_view name);
-bool is_dynamic_parameter(std::string_view name);
 
 }  // namespace
 
@@ -875,10 +773,6 @@ int ShellScriptInterpreter::execute_tree_list(
         return line;
     };
 
-    // ksh93 records $_ only for a single command at the outer input level.
-    const bool ksh_input = config::is_ksh_mode() && source_command && !trace_indirection_depth() &&
-                           !in_function_call() && !trap_manager_action_running() &&
-                           single_command_pipeline(list);
     const bool list_tail = std::exchange(subshell_tail_exec_allowed_, false);
     int last_code = 0;
     for (size_t item_idx = 0; item_idx < list.items.size(); ++item_idx) {
@@ -919,9 +813,7 @@ int ShellScriptInterpreter::execute_tree_list(
             }
             const auto& pipeline = and_or.pipelines[i];
             // Only POSIX adds runtime checks. An earlier command can change the dialect.
-            const auto current_dialect = config::shell_dialect();
-            if (config::uses_posix_grammar(current_dialect) && !skip_validation_mode &&
-                (current_dialect != dialect || current_dialect != config::ShellDialect::Dash)) {
+            if (config::is_posix_mode() && !skip_validation_mode) {
                 if (const auto issue =
                         posix_pipeline_issue(pipeline, source, true, source_command)) {
                     print_error({ErrorType::SYNTAX_ERROR,
@@ -954,7 +846,6 @@ int ShellScriptInterpreter::execute_tree_list(
                 continue;
             }
             zsh_err_handled_ = false;
-            pipeline_status_utils::set_explicit_return(false);
             // A command with only assignments runs from its word parts.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 pipeline.span.begin == pipeline.commands.front().span.begin &&
@@ -991,8 +882,8 @@ int ShellScriptInterpreter::execute_tree_list(
                 const syntax::Command& command = pipeline.commands.front();
                 subshell_tail_exec_allowed_ = pipeline_tail;
                 compound_header_failed_ = false;
-                last_code = set_last_status(
-                    execute_compound(command, source, line_at(command.span.begin), ksh_input));
+                last_code =
+                    set_last_status(execute_compound(command, source, line_at(command.span.begin)));
                 const bool header_failed = std::exchange(compound_header_failed_, false);
                 subshell_tail_exec_allowed_ = false;
                 if (header_failed && last_code != 0 && !control_flow.pending() &&
@@ -1008,10 +899,7 @@ int ShellScriptInterpreter::execute_tree_list(
                 }
                 continue;
             }
-            // ksh93 exempts a standalone arithmetic test from ERR and errexit.
-            const bool ksh_arithmetic =
-                config::is_ksh_mode() && pipeline.commands.size() == 1 &&
-                pipeline.commands.front().kind == syntax::CommandKind::Arithmetic;
+
             // Standalone (( ... )) and [[ ... ]] without redirections skip pipeline setup.
             if (pipeline.commands.size() == 1 && terminator.empty() && !pipeline.negated &&
                 !pipeline.timed && pipeline.span.begin == pipeline.commands.front().span.begin &&
@@ -1040,7 +928,7 @@ int ShellScriptInterpreter::execute_tree_list(
                             shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
                         return set_last_status(*signal);
                     }
-                    if (!ksh_arithmetic && failure_stops_shell(status)) {
+                    if (failure_stops_shell(status)) {
                         return stop_input(cjsh_env::errexit_exit(status));
                     }
                     return status;
@@ -1068,14 +956,10 @@ int ShellScriptInterpreter::execute_tree_list(
                     const std::string_view cmd_name =
                         source.substr(head.span.begin, head.span.end - head.span.begin);
                     if (is_fast_standalone_builtin(cmd_name) &&
-                        !(config::is_ksh_mode() && (cmd_name == "test" || cmd_name == "[")) &&
                         !shell->get_builtins()->is_builtin_disabled(std::string(cmd_name)) &&
                         (functions.empty() || !has_function(std::string(cmd_name))) &&
                         std::none_of(stage.words.begin(), stage.words.end(),
                                      word_has_process_substitution)) {
-                        const auto remember_argument = [ksh_input](std::string_view value) {
-                            cjsh_env::set_underscore_variable(value, ksh_input);
-                        };
                         last_code = with_tree_command(pipeline_line, [&] {
                             if (auto signal = shell_script_interpreter::detail::
                                     collect_pending_signal_exit_code()) {
@@ -1090,7 +974,7 @@ int ShellScriptInterpreter::execute_tree_list(
                             if (stage.words.size() == 1 &&
                                 (cmd_name == ":" || cmd_name == "true" || cmd_name == "false")) {
                                 shell->mark_terminal_dirty();
-                                remember_argument(cmd_name);
+                                cjsh_env::set_underscore_variable(cmd_name);
                                 status = cmd_name == "false" ? 1 : 0;
                                 handled = true;
                             } else if (stage.words.size() == 1 &&
@@ -1101,7 +985,7 @@ int ShellScriptInterpreter::execute_tree_list(
                                                               ? ControlFlowKind::Break
                                                               : ControlFlowKind::Continue,
                                                           1);
-                                remember_argument(cmd_name);
+                                cjsh_env::set_underscore_variable(cmd_name);
                                 status = 0;
                                 handled = true;
                             } else if (cmd_name == "return" && stage.words.size() <= 2 &&
@@ -1115,7 +999,7 @@ int ShellScriptInterpreter::execute_tree_list(
                                                  function_scope_depth(), source_scope_depth())
                                                  .value_or(pipeline_status_utils::last_status());
                                     control_flow.request_return(status);
-                                    remember_argument("return");
+                                    cjsh_env::set_underscore_variable("return");
                                     handled = true;
                                 } else {
                                     const syntax::Word& code_word = stage.words[1];
@@ -1131,7 +1015,7 @@ int ShellScriptInterpreter::execute_tree_list(
                                             shell->mark_terminal_dirty();
                                             status = static_cast<int>(parsed_code);
                                             control_flow.request_return(status);
-                                            remember_argument(code_text);
+                                            cjsh_env::set_underscore_variable(code_text);
                                             handled = true;
                                         }
                                     }
@@ -1400,7 +1284,7 @@ int ShellScriptInterpreter::execute_tree_list(
                                                     shell->mark_terminal_dirty();
                                                     status = result ? 0 : 1;
                                                     if (is_bracket) {
-                                                        remember_argument("]");
+                                                        cjsh_env::set_underscore_variable("]");
                                                     } else {
                                                         const FastOperand& last =
                                                             is_binary ? rhs : lhs;
@@ -1410,12 +1294,15 @@ int ShellScriptInterpreter::execute_tree_list(
                                                                 num_buf, num_buf + sizeof(num_buf),
                                                                 last.num);
                                                             if (ec == std::errc{}) {
-                                                                remember_argument(std::string_view(
-                                                                    num_buf, static_cast<size_t>(
-                                                                                 ptr - num_buf)));
+                                                                cjsh_env::set_underscore_variable(
+                                                                    std::string_view(
+                                                                        num_buf,
+                                                                        static_cast<size_t>(
+                                                                            ptr - num_buf)));
                                                             }
                                                         } else {
-                                                            remember_argument(last.text);
+                                                            cjsh_env::set_underscore_variable(
+                                                                last.text);
                                                         }
                                                     }
                                                 }
@@ -1437,7 +1324,7 @@ int ShellScriptInterpreter::execute_tree_list(
                                     const auto builtin_status =
                                         shell->get_builtins()->try_builtin_or_runtime_command(args);
                                     status = builtin_status.value_or(1);
-                                    remember_argument(args.back());
+                                    cjsh_env::set_underscore_variable(args.back());
                                 } catch (const std::runtime_error& error) {
                                     status = handle_runtime_exception(error);
                                 }
@@ -1499,8 +1386,7 @@ int ShellScriptInterpreter::execute_tree_list(
                 try {
                     tree_status_exempt = false;
                     subshell_tail_exec_allowed_ = pipeline_tail;
-                    status = execute_expanded_pipeline(pipeline, source, terminator, pipeline_line,
-                                                       ksh_input);
+                    status = execute_expanded_pipeline(pipeline, source, terminator, pipeline_line);
                     subshell_tail_exec_allowed_ = false;
                 } catch (const std::runtime_error& error) {
                     subshell_tail_exec_allowed_ = false;
@@ -1515,7 +1401,7 @@ int ShellScriptInterpreter::execute_tree_list(
                         shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
                     return set_last_status(*signal);
                 }
-                if (std::exchange(tree_status_exempt, false) || ksh_arithmetic) {
+                if (std::exchange(tree_status_exempt, false)) {
                     return status;
                 }
                 if (failure_stops_shell(status)) {
@@ -1537,92 +1423,6 @@ int ShellScriptInterpreter::execute_tree_list(
         return cjsh_env::errexit_exit(last_code);
     }
     return last_code;
-}
-
-// Return the source text of the body of a substitution.
-std::string_view ShellScriptInterpreter::substitution_text(const syntax::WordPart& part,
-                                                           std::string_view source) {
-    const auto& substitution = std::get<syntax::WordPart::Substitution>(part.payload);
-    if (part.kind == syntax::WordPartKind::Backquote) {
-        return substitution.text;
-    }
-    // The body ends before the character that closes the substitution.
-    const size_t begin = part.span.begin + substitution.body_offset;
-    return part.span.end > begin + 1 ? source.substr(begin, part.span.end - 1 - begin)
-                                     : std::string_view();
-}
-
-// The compatibility dialects apply current aliases when a substitution runs.
-// A second read can change the body if an alias applies or a newline separates commands.
-ShellScriptInterpreter::SubstitutionRead ShellScriptInterpreter::substitution_read(
-    const syntax::List& body, std::string_view text) {
-    if (config::shell_dialect() == config::ShellDialect::Cjsh ||
-        !shell->get_shell_option(ShellOption::ExpandAliases)) {
-        return SubstitutionRead::Tree;
-    }
-    if (!shell->get_aliases().empty() && parser->expand_aliases(std::string(text)) != text) {
-        return SubstitutionRead::AliasText;
-    }
-    // One command takes the aliases of the time before it runs, on one line or on more.
-    if (body.items.size() < 2) {
-        return SubstitutionRead::Tree;
-    }
-    const size_t first = text.find_first_not_of(" \t\n");
-    const size_t last = text.find_last_not_of(" \t\n");
-    const bool lines = first != std::string_view::npos &&
-                       text.substr(first, last - first + 1).find('\n') != std::string_view::npos;
-    return lines ? SubstitutionRead::Text : SubstitutionRead::Tree;
-}
-
-namespace {
-bool dash_trap_query(const syntax::List& body, std::string_view source) {
-    const auto* pipeline = single_command_pipeline(body);
-    if (!pipeline) {
-        return false;
-    }
-    const auto& command = pipeline->commands.front();
-    if (command.kind != syntax::CommandKind::Simple || command.words.empty()) {
-        return false;
-    }
-    const auto span = command.words.front().span;
-    return source.substr(span.begin, span.end - span.begin) == "trap";
-}
-}  // namespace
-
-// Run the body of a substitution. LINE counts the source lines before the body.
-int ShellScriptInterpreter::run_substitution_body(SubstitutionRead read, const syntax::List& body,
-                                                  std::string_view source, size_t begin,
-                                                  size_t line, std::string_view text) {
-    if (config::is_dash_mode() && !dash_trap_query(body, source)) {
-        trap_manager_discard_inherited_listing();
-    }
-    if (read == SubstitutionRead::Tree) {
-        return execute_tree_list(body, source, begin, line, true);
-    }
-    // An alias value can hold a substitution that runs the same alias. Bash then starts
-    // processes without end. This limit ends the chain.
-    constexpr size_t kMaxAliasDepth = 128;
-    const bool counted = read == SubstitutionRead::AliasText;
-    if (counted && (alias_text_depth_ >= kMaxAliasDepth || cjsh_env::stack_nearly_exhausted())) {
-        print_error({ErrorType::RUNTIME_ERROR, "alias", "maximum nesting depth exceeded", {}});
-        return 1;
-    }
-    struct Restore {
-        size_t& depth;
-        size_t previous_depth;
-        ~Restore() {
-            depth = previous_depth;
-        }
-    } restore{alias_text_depth_, alias_text_depth_};
-    alias_text_depth_ += counted ? 1 : 0;
-    subshell_tail_exec_allowed_ = false;
-    return execute_source(std::string(text), line, false, true);
-}
-
-int ShellScriptInterpreter::run_substitution_body(const syntax::List& body, std::string_view source,
-                                                  size_t begin, size_t line,
-                                                  std::string_view text) {
-    return run_substitution_body(substitution_read(body, text), body, source, begin, line, text);
 }
 
 std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipeline& pipeline,
@@ -1689,7 +1489,7 @@ static bool word_part_has_expansion(const syntax::WordPart& part);
 int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pipeline,
                                                       std::string_view source,
                                                       std::string_view terminator,
-                                                      size_t pipeline_line, bool ksh_input) {
+                                                      size_t pipeline_line) {
     const bool tail_exec = std::exchange(subshell_tail_exec_allowed_, false);
     if (pipeline.commands.empty()) {
         return 0;
@@ -1726,7 +1526,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 prepared.original_text =
                     source.substr(stage.span.begin, stage.span.end - stage.span.begin);
                 // A subshell with redirections also runs in a child of the executor. That child
-                // does the redirections, as in dash, Bash, and zsh. A copy of a replaced
+                // does the redirections, as in Bash and Zsh. A copy of a replaced
                 // descriptor in this process would stay open in each background command of
                 // the subshell.
                 prepared.subshell_job =
@@ -1750,7 +1550,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 deferred_node = node;
             } else {
                 // XCU 2.9.1 does the redirections of a command before it expands the prefix
-                // assignments. dash, ksh, yash, and zsh do the same. Only an expansion and the
+                // assignments. yash and Zsh do the same. Only an expansion and the
                 // error of a readonly name can show the order.
                 redirections_first =
                     config::is_posix_mode() && !stage.redirections.empty() &&
@@ -1872,27 +1672,20 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         std::string_view(value).substr(0, value.size() - (move ? 1 : 0));
                     const bool digits = !number.empty() && number.find_first_not_of("0123456789") ==
                                                                std::string_view::npos;
-                    if (move && config::is_dash_mode()) {
-                        throw InterpreterError("invalid file descriptor: " + value,
-                                               InterpreterError::Kind::Runtime);
-                    }
+
                     if (value == "-") {
                         type = CommandRedirectionType::Close;
                     } else if (digits && numeric_utils::parse_int_strict(number, target)) {
                         if (move) {
-                            if (target != fd || config::is_ksh_mode()) {
+                            if (target != fd) {
                                 prepared.add_redirection(type, "", fd, target);
                             }
                             prepared.add_redirection(CommandRedirectionType::Close, "", target);
                             continue;
                         }
                     } else if (!digits && redirect.op == ">&" && fd == STDOUT_FILENO &&
-                               redirect.fd_variable.empty() && !config::is_posix_mode() &&
-                               !config::is_ksh_mode()) {
+                               redirect.fd_variable.empty() && !config::is_posix_mode()) {
                         type = CommandRedirectionType::BothOutput;
-                    } else if (config::is_ksh_mode()) {
-                        // Report the invalid source with the other ordered redirections.
-                        target = -1;
                     } else if (config::is_posix_mode()) {
                         throw InterpreterError("invalid file descriptor: " + value);
                     } else {
@@ -2103,7 +1896,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         Command& stage_cmd = stage_count == 1 ? single_stage : pipeline_stages[i];
         stage_cmd.source_line = stage_line + 1;
         // POSIX: jobs prints the command that the user gave, as Bash, yash, and zsh do. Bash
-        // also prints the text of each here-document. dash and yash print one line.
+        // also prints the text of each here-document. yash prints one line.
         if (stage.kind == syntax::CommandKind::Simple &&
             (terminator == "&" || shell->is_job_control_enabled())) {
             stage_cmd.job_text = config::is_bash_mode() ? syntax::print_command(stage, source)
@@ -2129,15 +1922,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         const size_t first = single_stage.assignment_word_count;
         if (single_stage.args.size() > first) {
             last_argument = single_stage.args.back();
-            if (ksh_input) {
-                const auto& name = single_stage.args[first];
-                if (declaration_utility(name) || name == "nameref") {
-                    if (const auto equals = last_argument->find('='); equals != std::string::npos) {
-                        last_argument->erase(equals);
-                    }
-                }
-            }
-        } else if (!config::is_ksh_mode()) {
+
+        } else {
             last_argument.emplace();
         }
     }
@@ -2166,7 +1952,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         shell->executor->set_last_single_pipeline_status(status);
     }
     if (last_argument) {
-        cjsh_env::set_underscore_variable(*last_argument, ksh_input);
+        cjsh_env::set_underscore_variable(*last_argument);
     }
     return status;
 }
@@ -2174,10 +1960,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
 int ShellScriptInterpreter::execute_source(const std::string& source, size_t first_line,
                                            bool aliases_expanded, bool skip_validation,
                                            bool sourced_file, bool input_text) {
-    // Zsh reads -c as one unit. ksh93 reads a sourced file as one unit. Both do so for eval.
-    if (!aliases_expanded && ((config::is_ksh_mode() && (sourced_file || eval_execution_depth)) ||
-                              (config::is_zsh_mode() && !sourced_file &&
-                               (config::execute_command || eval_execution_depth)))) {
+    // Zsh reads the input of -c and eval as one unit.
+    if (!aliases_expanded && config::is_zsh_mode() && !sourced_file &&
+        (config::execute_command || eval_execution_depth)) {
         aliases_expanded = true;
         if (!shell->get_aliases().empty() && shell->get_shell_option(ShellOption::ExpandAliases)) {
             const auto expanded = parser->expand_aliases(source);
@@ -2354,7 +2139,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                     continue;
                 }
             }
-            // No part of the complete command that has the error runs, as in bash and dash.
+            // No part of the complete command that has the error runs, as in Bash.
             if (config::is_posix_mode() && !get_error_source().empty() && missing_if_condition &&
                 error.opener_offset() != static_cast<size_t>(-1)) {
                 const auto opener_prefix = std::string_view(source).substr(0, opener);
@@ -2513,10 +2298,9 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                                 part.kind == syntax::WordPartKind::DoubleQuoted ||
                                 part.kind == syntax::WordPartKind::DollarSingleQuoted ||
                                 part.kind == syntax::WordPartKind::Escape;
-            // Ksh keeps . ^ $ and + active in quoted text. Zsh keeps each operator active.
-            const std::string_view literal = !quoted || config::is_zsh_mode() ? ""
-                                             : config::is_ksh_mode()          ? "\\|()[]{}*?"
-                                                                              : "\\.^$|()[]{}*+?";
+            // Zsh keeps each operator active in quoted text.
+            const std::string_view literal =
+                !quoted || config::is_zsh_mode() ? "" : "\\.^$|()[]{}*+?";
             std::string expanded;
             (void)expand_value_part(part, source, false, expanded);
             for (const char ch : expanded) {
@@ -2585,7 +2369,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                        ? 0
                        : 1;
         } catch (const ArithmeticError& error) {
-            if (config::is_ksh_mode() || config::is_zsh_mode()) {
+            if (config::is_zsh_mode()) {
                 throw;
             }
             print_error({ErrorType::RUNTIME_ERROR, "[[", error.what(), {}});
@@ -2925,9 +2709,9 @@ int ShellScriptInterpreter::execute_eval(const std::string& source) {
         }
     } scope{eval_execution_depth};
     const BashCommandScope command_scope(*this);
-    // Bash counts the lines from the line of eval. dash and zsh start at 1.
+    // Bash counts the lines from the line of eval. Zsh starts at 1.
     const size_t line = config::is_bash_mode() ? ActiveLineScope::current_line() : 0;
-    // With set -v, Bash also writes the text that eval reads. dash and zsh do not.
+    // With set -v, Bash also writes the text that eval reads. Zsh does not.
     return execute_source(source, line > 0 ? line - 1 : 0, false, false, false,
                           config::is_bash_mode());
 }
@@ -2952,9 +2736,6 @@ bool ShellScriptInterpreter::announce_pipeline(const syntax::Pipeline& pipeline,
     const bool alone = pipeline.commands.size() == 1 && terminator.empty();
     bool proceed = true;
     for (const auto& command : pipeline.commands) {
-        if (config::is_ksh_mode() && &command != &pipeline.commands.back()) {
-            continue;
-        }
         const bool simple = command.kind == syntax::CommandKind::Simple;
         const bool condition = command.kind == syntax::CommandKind::Test ||
                                command.kind == syntax::CommandKind::Arithmetic;
@@ -2975,8 +2756,7 @@ bool ShellScriptInterpreter::announce_pipeline(const syntax::Pipeline& pipeline,
 }
 
 int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
-                                             std::string_view source, size_t line,
-                                             bool ksh_input) try {
+                                             std::string_view source, size_t line) try {
     const bool compound_tail = std::exchange(subshell_tail_exec_allowed_, false);
     // Run a nested list of this command. Its lines count from the command.
     const auto run = [&](const syntax::List& list) {
@@ -2997,7 +2777,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         return config::is_zsh_mode() || run_debug_trap();
     };
     const auto head = [&] { return syntax::print_command_head(command, source); };
-    // Trace and announce the head of a loop or a case command. dash has no trace for a head.
+    // Trace and announce the head of a loop or a case command.
     const auto announce_head = [&] {
         if (traces() && !config::is_posix_mode()) {
             std::string text = head();
@@ -3045,8 +2825,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         case syntax::CommandKind::Group: {
             if (command.lists.size() == 1) {
                 subshell_tail_exec_allowed_ = compound_tail;
-                return execute_tree_list(command.lists.front(), source, command.span.begin, line,
-                                         ksh_input);
+                return execute_tree_list(command.lists.front(), source, command.span.begin, line);
             }
             // A Zsh always list runs before a return, break, or continue takes effect.
             const auto outer_error = std::exchange(zsh_try_error_, false);
@@ -3332,12 +3111,6 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             return status;
         }
         case syntax::CommandKind::Function: {
-            if (config::is_ksh_mode() &&
-                (!is_valid_identifier(command.name) || is_posix_special_builtin(command.name) ||
-                 command.name == "typeset")) {
-                throw InterpreterError(command.name + ": invalid function name",
-                                       InterpreterError::Kind::Parameter);
-            }
             if (readonly_function_manager_is(command.name)) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "readonly",
@@ -3360,7 +3133,6 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             list.items.back().and_or.pipelines.back().commands.push_back(body);
             shift_spans(list, begin);
             definition->tree_list = std::make_shared<const syntax::List>(std::move(list));
-            definition->function_keyword = command.function_keyword;
             if (config::is_zsh_mode()) {
                 definition->emulation = shell->zsh.options.sticky;
             }
@@ -3398,9 +3170,6 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     return 1;
                 }
             } catch (const ArithmeticError& error) {
-                if (config::is_ksh_mode()) {
-                    throw;
-                }
                 print_error({ErrorType::RUNTIME_ERROR, "((", error.what(), {}});
                 return config::is_zsh_mode() ? 2 : 1;
             } catch (const InterpreterError& error) {
@@ -3635,7 +3404,7 @@ std::optional<TildePrefix> tilde_prefix(const syntax::Word& word, std::string_vi
             native_continuation = !config::is_posix_mode();
             continue;
         }
-        // Only the native dialect ends the prefix at an escaped slash. Bash and dash keep ~\/.
+        // Only the native dialect ends the prefix at an escaped slash. Bash keeps ~\/.
         if (part.kind == syntax::WordPartKind::Escape && text == "\\/" &&
             !config::is_posix_mode() && !config::is_bash_mode()) {
             prefix.suffix_part = i;
@@ -3747,9 +3516,6 @@ size_t parameter_end(std::string_view expr, size_t subscript_end) {
                 ++end;
             }
             if (end < expr.size() && expr[end] == '[') {
-                if (config::is_ksh_mode() && expr.substr(end, 2) == "[]") {
-                    return end + 2;
-                }
                 return subscript_end;
             }
             return end;
@@ -3781,7 +3547,7 @@ size_t parameter_end(std::string_view expr, size_t subscript_end) {
         end = name_end(0, "@*#?$!-");
     }
     if (end == 0 || end == std::string_view::npos || !parameter_operation_at(expr, end)) {
-        if (config::is_ksh_mode() || config::is_zsh_mode()) {
+        if (config::is_zsh_mode()) {
             throw InterpreterError("${" + std::string(expr) + "}: bad substitution",
                                    InterpreterError::Kind::InputAbort);
         }
@@ -4203,7 +3969,7 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
         return std::nullopt;
     }
     // POSIX mode has no arrays. It applies only a pattern removal to each positional
-    // parameter, as Bash, ksh, and yash do.
+    // parameter, as Bash and yash do.
     const bool posix = config::is_posix_mode();
     if (expr.size() > 1 && (expr.front() == '@' || expr.front() == '*') &&
         parameter_operation_at(expr, 1) && (!posix || expr[1] == '%' || expr[1] == '#')) {
@@ -4230,9 +3996,7 @@ std::optional<ArrayFields> array_fields(std::string_view text) {
         return std::nullopt;
     }
     const auto operation = expr.substr(bracket + 3);
-    if (keys && !operation.empty() && config::is_ksh_mode()) {
-        throw InterpreterError("bad substitution", InterpreterError::Kind::Parameter);
-    }
+
     if (!operation.empty() && (keys || !parameter_operation_at(operation, 0))) {
         return std::nullopt;
     }
@@ -4295,7 +4059,7 @@ bool is_array_transform(std::string_view operation) {
 }
 
 // POSIX mode expands a test of $@ or $*, such as ${@-word}, as one text. That text cannot
-// give one field for each of two or more positional parameters, as dash and Bash do.
+// give one field for each of two or more positional parameters, as Bash does.
 std::optional<ArrayFields> posix_positional_test_fields(std::string_view text) {
     if (!config::is_posix_mode() || flags::get_positional_parameter_count() < 2 ||
         parameter_open_brace(text) == std::string_view::npos) {
@@ -4331,8 +4095,7 @@ bool is_array_slice(std::string_view operation) {
     return true;
 }
 
-std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array,
-                                      const std::vector<std::string>* ksh_match = nullptr) {
+std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array) {
     if (array.nested || (array.name.empty() && !array.prefix_names)) {
         return {};
     }
@@ -4359,9 +4122,6 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
     }
     if (array.name == "@" || array.name == "*") {
         return flags::get_positional_parameters();
-    }
-    if (array.name == ".sh.match" && ksh_match != nullptr) {
-        return *ksh_match;
     }
     if (variables.is_nameref(array.name) &&
         variables.resolve_nameref_reference(array.name).find('[') != std::string::npos) {
@@ -4729,9 +4489,7 @@ std::string join_array(const std::vector<std::string>& values, const ArrayFields
                        bool quoted) {
     const bool positional = array.name == "@" || array.name == "*";
     bool space = false;
-    if (config::is_ksh_mode() && positional && !array.star && !array.prefix_names) {
-        space = true;
-    }
+
     // Bash puts a space between the values of an @ form, or the first IFS character. Its
     // choice depends on the operation. Other shells use the IFS character for $@.
     if (!space && !array.star && !array.prefix_names && (!positional || config::is_bash_mode())) {
@@ -4789,9 +4547,8 @@ std::optional<syntax::Span> parameter_subscript(const syntax::WordPart& part,
         expr.remove_prefix(syntax::zsh_split_prefix(expr));
     }
     const size_t open = expr.find('[');
-    const bool ksh_match = config::is_ksh_mode() && expr.substr(0, open) == ".sh.match";
-    if (open == std::string_view::npos ||
-        (!ksh_match && !is_valid_identifier(expr.substr(0, open)))) {
+
+    if (open == std::string_view::npos || (!is_valid_identifier(expr.substr(0, open)))) {
         return std::nullopt;
     }
     const size_t begin = static_cast<size_t>(expr.data() - source.data()) + open + 1;
@@ -4927,40 +4684,6 @@ bool value_part_supported(const syntax::WordPart& part, std::string_view source,
     }
 }
 
-// True for a word that is one <( ) or >( ).
-bool process_substitution(const syntax::Word& word) {
-    return word.parts.size() == 1 &&
-           word.parts.front().kind == syntax::WordPartKind::ProcessSubstitution;
-}
-
-// Built-in dynamic variables that are always set even under set -u.
-bool is_dynamic_parameter(std::string_view name) {
-    if (name == "PPID" || name == "LINENO" || name == "OPTIND") {
-        return true;
-    }
-    if (config::is_posix_mode()) {
-        return false;
-    }
-    if (name == "RANDOM") {
-        return config::shell_dialect() != config::ShellDialect::Cjsh;
-    }
-    if (config::is_ksh_mode()) {
-        return name == "SECONDS" || name == "_";
-    }
-    if (config::is_zsh_mode()) {
-        return name == "ZSH_SUBSHELL" || name == "SECONDS" || name == "HISTCMD" || name == "UID" ||
-               name == "EUID" || name == "GID" || name == "EGID" || name == "OSTYPE" ||
-               name == "MACHTYPE";
-    }
-    if (name == "BASHPID" || name == "BASH_SUBSHELL" || name == "SHELLOPTS" || name == "BASHOPTS" ||
-        name == "BASH_COMMAND" || name == "BASH_VERSINFO") {
-        return config::uses_bash_variables();
-    }
-    return name == "SRANDOM" || name == "SECONDS" || name == "EPOCHSECONDS" ||
-           name == "EPOCHREALTIME" || name == "HISTCMD" || name == "DIRSTACK" || name == "UID" ||
-           name == "EUID" || name == "OSTYPE" || name == "HOSTTYPE" || name == "MACHTYPE";
-}
-
 bool is_plain_ascii_literal_pattern(std::string_view text) {
     if (syntax::may_have_zsh_pattern(text)) {
         return false;
@@ -5074,55 +4797,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
     const auto raw_offset = [&](size_t logical_offset) {
         return part.span.begin + (joined ? joined->raw_offset(logical_offset) : logical_offset);
     };
-    constexpr std::string_view ksh_match_name = ".sh.match";
-    if (config::is_ksh_mode() && expr.compare(0, 1, "#") == 0 &&
-        expr.compare(1, ksh_match_name.size(), ksh_match_name) == 0) {
-        const auto subscript = parameter_subscript(part, source);
-        if (subscript) {
-            const std::string_view key =
-                source.substr(subscript->begin, subscript->end - subscript->begin);
-            if (key == "@" || key == "*") {
-                return std::to_string(ksh_match_.size());
-            }
-        } else if (ksh_match_.empty()) {
-            return "0";
-        } else {
-            return std::to_string(string_utils::character_count(ksh_match_.front()));
-        }
-    }
-    if (config::is_ksh_mode() && expr.compare(0, ksh_match_name.size(), ksh_match_name) == 0 &&
-        (expr.size() == ksh_match_name.size() || expr[ksh_match_name.size()] == '[')) {
-        const auto subscript = parameter_subscript(part, source);
-        if (!subscript) {
-            return ksh_match_.empty() ? std::string{} : ksh_match_.front();
-        }
-        const std::string_view key =
-            source.substr(subscript->begin, subscript->end - subscript->begin);
-        if (key == "@" || key == "*") {
-            if (elements != nullptr) {
-                elements->insert(elements->end(), ksh_match_.begin(), ksh_match_.end());
-                return {};
-            }
-            const std::string ifs = variable_manager.get_variable_value("IFS");
-            const char separator = ifs.empty() ? '\0' : ifs.front();
-            std::string result;
-            for (size_t i = 0; i < ksh_match_.size(); ++i) {
-                if (i != 0 && separator != '\0') {
-                    result.push_back(separator);
-                }
-                result += ksh_match_[i];
-            }
-            return result;
-        }
-        const std::string index_text = expand_parameter_operand(part, source, true, *subscript, {});
-        long long index = evaluate_subscript(index_text);
-        if (index < 0) {
-            index += static_cast<long long>(ksh_match_.size());
-        }
-        return index >= 0 && static_cast<size_t>(index) < ksh_match_.size()
-                   ? ksh_match_[static_cast<size_t>(index)]
-                   : std::string{};
-    }
+
     if (config::is_zsh_mode() && !expr.empty()) {
         if (expr.front() == '+' && expr.size() > 1) {
             const auto target = expr.substr(1);
@@ -5181,13 +4856,13 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                 return "1";
             }
             const auto index = evaluate_subscript(key);
-            const bool ksh = shell->get_shell_option(ShellOption::KshArrays);
+            const bool zero_based = shell->get_shell_option(ShellOption::KshArrays);
             if (!array) {
-                return index != 0 || ksh ? "1" : "0";
+                return index != 0 || zero_based ? "1" : "0";
             }
             const auto size =
                 static_cast<long long>(variable_manager.get_array_length(name + "[@]").value_or(0));
-            const auto offset = index < 0 ? size + index : index - (ksh ? 0 : 1);
+            const auto offset = index < 0 ? size + index : index - (zero_based ? 0 : 1);
             return offset >= 0 && offset < size ? "1" : "0";
         }
         auto indirect = expr;
@@ -5569,12 +5244,7 @@ std::string ShellScriptInterpreter::expand_parameter_name(const syntax::WordPart
             } else {
                 key = cjsh_env::quote_shell_value(key);
             }
-        } else if (key.empty() && config::is_ksh_mode()) {
-            key = "0";
         } else if (key.empty() || key.find_first_not_of("0123456789") != std::string::npos) {
-            if (config::is_ksh_mode()) {
-                key.erase(std::remove(key.begin(), key.end(), '\''), key.end());
-            }
             // Evaluate the subscript one time, and report its errors here.
             const long long index = evaluate_subscript(key);
             key = std::to_string(index);
@@ -5620,8 +5290,7 @@ std::string ShellScriptInterpreter::expand_subscript(std::string_view text, bool
 // reference that Bash does not accept.
 std::optional<ShellScriptInterpreter::IndirectParameter> ShellScriptInterpreter::indirect_parameter(
     const syntax::WordPart& part, std::string_view source, std::string_view expr, size_t op) {
-    if (config::is_posix_mode() || config::is_ksh_mode() || op < 2 || op > expr.size() ||
-        expr.front() != '!') {
+    if (config::is_posix_mode() || op < 2 || op > expr.size() || expr.front() != '!') {
         return std::nullopt;
     }
     if (config::is_zsh_mode()) {
@@ -5703,16 +5372,9 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
     if (expr == "@" || expr == "*") {
         return ArrayFields{std::string(expr), false, expr == "*", {}, false};
     }
-    constexpr std::string_view ksh_match_name = ".sh.match";
-    if (config::is_ksh_mode() && expr.size() == ksh_match_name.size() + 3 &&
-        expr.compare(0, ksh_match_name.size(), ksh_match_name) == 0 &&
-        expr[ksh_match_name.size()] == '[' && expr.back() == ']' &&
-        (expr[expr.size() - 2] == '@' || expr[expr.size() - 2] == '*')) {
-        return ArrayFields{
-            std::string(ksh_match_name), false, expr[expr.size() - 2] == '*', {}, false};
-    }
+
     if (config::is_zsh_mode() && !expr.empty()) {
-        const bool ksh = shell->get_shell_option(ShellOption::KshArrays);
+        const bool zero_based = shell->get_shell_option(ShellOption::KshArrays);
         auto target = expr;
         const bool length = target.front() == '#';
         if (length) {
@@ -5750,7 +5412,7 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
                                 (base == "@" || base == "*" ||
                                  base.find_first_not_of("0123456789") == std::string_view::npos);
         if ((is_valid_identifier(base) || positional) &&
-            (!ksh || parameter_open_brace(text) != std::string_view::npos)) {
+            (!zero_based || parameter_open_brace(text) != std::string_view::npos)) {
             const std::string name(base);
             const bool indexed = variable_manager.is_indexed_array(name);
             const bool associative = variable_manager.is_associative_array(name);
@@ -5763,7 +5425,7 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
             const bool all = subscript == "[@]" || subscript == "[*]";
             const bool slice = indexed_form && !all && !associative &&
                                (!indexed || subscript.find(',') != std::string_view::npos);
-            const bool whole_array = !indexed_form && !ksh && (indexed || associative);
+            const bool whole_array = !indexed_form && !zero_based && (indexed || associative);
             const bool search =
                 !subscript.empty() && !zsh_search_flags(subscript.substr(1)).empty();
             const bool filter = modifier.substr(0, 2) == ":#";
@@ -5826,7 +5488,7 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
                                ? parameter_array(child, source, text, inner_indirect)
                                : std::nullopt;
         if (inner) {
-            values = array_values(variable_manager, *inner, &ksh_match_);
+            values = array_values(variable_manager, *inner);
             if (const auto span =
                     apply_array_operation(child, source, quoted, *inner,
                                           inner_indirect ? &*inner_indirect : nullptr, values)) {
@@ -5839,7 +5501,7 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
         if (array.indirect_value) {
             const auto name = join_array(values, array, true);
             check_parameter_set(name);
-            values = array_values(variable_manager, {name, false, true, {}, false}, &ksh_match_);
+            values = array_values(variable_manager, {name, false, true, {}, false});
         }
     }
     if (!operation.empty() && operation.front() == '[') {
@@ -5888,8 +5550,7 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
                     values = std::move(*slice);
                 } else {
                     // Dynamic arrays, such as pipestatus, have no stored elements.
-                    values = array_values(variable_manager, {array.name, false, false, {}, false},
-                                          &ksh_match_);
+                    values = array_values(variable_manager, {array.name, false, false, {}, false});
                     values.resize(std::min(values.size(), static_cast<size_t>(last + 1)));
                     values.erase(
                         values.begin(),
@@ -5973,13 +5634,9 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const bool zsh_array = config::is_zsh_mode() && !array_element &&
                            (positional || variable_manager.is_indexed_array(array.name) ||
                             variable_manager.is_associative_array(array.name));
-    const bool null = zsh_array ? values.empty()
-                      : config::is_ksh_mode() && check_null && !positional
-                          ? std::all_of(values.begin(), values.end(),
-                                        [](const auto& value) { return value.empty(); })
-                      : (quoted && array.star) || (config::is_dash_mode() && positional)
-                          ? join_array(values, array, quoted).empty()
-                          : values.size() == 1 && values.front().empty();
+    const bool null = zsh_array                ? values.empty()
+                      : (quoted && array.star) ? join_array(values, array, quoted).empty()
+                                               : values.size() == 1 && values.front().empty();
     const bool present = (zsh_array || !values.empty()) && !(check_null && null);
     if (symbol == '+') {
         if (present) {
@@ -6025,24 +5682,7 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
     const std::string_view operation = array.operation;
     if (operation.front() != ':') {
         const bool positional = name == "@" || name == "*";
-        if (config::is_dash_mode() && positional && parameter == nullptr && !values.empty() &&
-            (operation.front() == '#' || operation.front() == '%')) {
-            // Dash applies prefix removal to the first positional parameter and suffix removal
-            // to the last positional parameter.
-            const bool prefix = operation.front() == '#';
-            const auto selected = prefix ? values.begin() : values.end() - 1;
-            std::vector<std::string> selected_value{std::move(*selected)};
-            if (prefix) {
-                values.erase(selected);
-                (void)expand_tree_parameter(part, source, quoted, {}, &selected_value);
-                values.insert(values.begin(), std::move(selected_value.front()));
-            } else {
-                values.pop_back();
-                (void)expand_tree_parameter(part, source, quoted, {}, &selected_value);
-                values.push_back(std::move(selected_value.front()));
-            }
-            return;
-        }
+
         if (positional && operation == "@A" && !values.empty()) {
             std::transform(values.begin(), values.end(), values.begin(),
                            cjsh_env::quote_single_value);
@@ -6133,7 +5773,7 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
             values.clear();
             const auto count = static_cast<long long>(flags::get_positional_parameter_count());
             long long remaining = *length;
-            if (start == 0 || (config::is_ksh_mode() && start < -count)) {
+            if (start == 0) {
                 if (remaining > 0) {
                     values.push_back(variable_manager.get_variable_value("0"));
                     --remaining;
@@ -6156,7 +5796,7 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
                 return;
             }
         }
-        values = array_values(variable_manager, array, &ksh_match_);
+        values = array_values(variable_manager, array);
     }
     if (positional_values && start == 0) {
         values.insert(values.begin(), variable_manager.get_variable_value("0"));
@@ -6178,9 +5818,6 @@ void ShellScriptInterpreter::transform_array_fields(const syntax::WordPart& part
         }
     } else if (start < 0) {
         start += size;
-        if (config::is_ksh_mode() && start < 0) {
-            start = 0;
-        }
     }
     if (start < 0 && config::is_zsh_mode()) {
         start = 0;
@@ -6331,750 +5968,6 @@ std::string ShellScriptInterpreter::expand_parameter_operand(
     return result;
 }
 
-namespace {
-
-bool inline_safe_literal(std::string_view text) {
-    return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) {
-        return std::isalnum(static_cast<unsigned char>(c)) != 0 ||
-               std::string_view("_./:,@%+=-").find(c) != std::string_view::npos;
-    });
-}
-
-bool inline_safe_quoted_text(std::string_view text) {
-    return text.find_first_of("\\$`!\"") == std::string_view::npos;
-}
-
-}  // namespace
-
-bool ShellScriptInterpreter::try_input_redirection_substitution(const syntax::List& body,
-                                                                std::string_view source,
-                                                                std::string& output, int& status) {
-    if (config::is_posix_mode() || shell->get_shell_option(ShellOption::Noexec)) {
-        return false;
-    }
-    const auto* pipeline = single_command_pipeline(body);
-    if (!pipeline) {
-        return false;
-    }
-    const auto& command = pipeline->commands.front();
-    if (command.kind != syntax::CommandKind::Simple || !command.words.empty() ||
-        !command.assignments.empty() || command.redirections.size() != 1) {
-        return false;
-    }
-    const auto& redir = command.redirections.front();
-    if (redir.op != "<" || redir.fd > 0 || redir.here_document || !redir.fd_variable.empty()) {
-        return false;
-    }
-
-    if (process_substitution(redir.target)) {
-        const auto& proc_part = redir.target.parts.front();
-        const auto* proc_sub = std::get_if<syntax::WordPart::Substitution>(&proc_part.payload);
-        if (!proc_sub || !proc_sub->body) {
-            return false;
-        }
-        const size_t active_line = ActiveLineScope::line_at(source, proc_part.span.begin);
-        auto captured = exec_utils::execute_with_stdout_capture(
-            [&] {
-                shell->set_shell_option(ShellOption::Verbose, false);
-                subshell_tail_exec_allowed_ = true;
-                const int rc = run_substitution_body(*proc_sub->body, source, proc_part.span.begin,
-                                                     active_line ? active_line - 1 : 0,
-                                                     substitution_text(proc_part, source));
-                subshell_tail_exec_allowed_ = false;
-                std::cout.flush();
-                std::cerr.flush();
-                std::clog.flush();
-                (void)std::fflush(nullptr);
-                return read_exit_code_or(rc);
-            },
-            false);
-        output = std::move(captured.output);
-        status = 0;
-        return true;
-    }
-
-    std::string path;
-    try {
-        path = expand_redirection_target(redir.target, source, redir.op);
-    } catch (const std::runtime_error& error) {
-        status = handle_runtime_exception(error);
-        return true;
-    }
-    if (parameter_expansion_failed()) {
-        status = 1;
-        return true;
-    }
-
-    output.clear();
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    status = 0;
-    if (fd < 0 || !cjsh_filesystem::read_to_end(fd, output)) {
-        if (SignalHandler::input_must_stop()) {
-            status = SignalHandler::interrupt_pending() ? 128 + SIGINT : 1;
-        } else {
-            print_error_errno(
-                {fd < 0 ? ErrorType::FILE_NOT_FOUND : ErrorType::RUNTIME_ERROR, "", path, {}});
-            status = 1;
-        }
-    }
-    cjsh_filesystem::safe_close(fd);
-    return true;
-}
-
-// Run echo or printf in the shell when a fork cannot change the result. This path accepts only
-// literal words, quoted "$name", and simple unquoted $name without IFS or glob bytes, with at
-// most 200 bytes of arguments. All other bodies use the forked path. Widen this path only with a
-// test that compares it to the forked path.
-bool ShellScriptInterpreter::try_inline_substitution(const syntax::List& body,
-                                                     std::string_view source, std::string& output,
-                                                     int& status) {
-    if (shell->get_shell_option(ShellOption::Xtrace) ||
-        shell->get_shell_option(ShellOption::Noexec)) {
-        return false;
-    }
-    const auto* pipeline = single_command_pipeline(body);
-    if (!pipeline) {
-        return false;
-    }
-    const auto& command = pipeline->commands.front();
-    if (command.kind != syntax::CommandKind::Simple || !command.assignments.empty() ||
-        !command.redirections.empty() || command.words.empty() || command.words.size() > 8) {
-        return false;
-    }
-
-    const auto expand_simple_param = [&](std::string_view raw, std::string& value) -> bool {
-        std::string_view name = raw;
-        if (name.size() > 3 && name[1] == '{' && name.back() == '}') {
-            name = name.substr(2, name.size() - 3);
-        } else if (name.size() > 1) {
-            name.remove_prefix(1);
-        }
-        if (!is_valid_identifier(name) || name == "_" || is_dynamic_parameter(name)) {
-            return false;
-        }
-        const std::string var_name(name);
-        const auto lookup = variable_manager.find_plain_scalar_ptr(var_name);
-        if (lookup.resolved) {
-            if (lookup.value == nullptr) {
-                return false;
-            }
-            value = *lookup.value;
-            return true;
-        }
-        if (!variable_manager.variable_is_set(var_name)) {
-            return false;
-        }
-        value = expand_parameter_expression(var_name);
-        return true;
-    };
-
-    std::string ifs_storage;
-    std::optional<std::string_view> ifs;
-    std::vector<std::string> args;
-    args.reserve(command.words.size());
-    size_t total = 0;
-    for (const auto& word : command.words) {
-        std::string text;
-        for (const auto& part : word.parts) {
-            const std::string_view raw =
-                source.substr(part.span.begin, part.span.end - part.span.begin);
-            if (part.kind == syntax::WordPartKind::Literal) {
-                if (!inline_safe_literal(raw)) {
-                    return false;
-                }
-                text += raw;
-            } else if (part.kind == syntax::WordPartKind::Parameter && part.parts().empty()) {
-                std::string value;
-                if (!expand_simple_param(raw, value) || value.empty()) {
-                    return false;
-                }
-                if (!ifs) {
-                    ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
-                }
-                if (!ifs->empty() && value.find_first_of(*ifs) != std::string::npos) {
-                    return false;
-                }
-                if (value.find_first_of("*?[\\({") != std::string::npos) {
-                    return false;
-                }
-                text += value;
-            } else if (part.kind == syntax::WordPartKind::SingleQuoted) {
-                if (raw.size() < 2 || raw.front() != '\'' || raw.back() != '\'') {
-                    return false;
-                }
-                text += raw.substr(1, raw.size() - 2);
-            } else if (part.kind == syntax::WordPartKind::DoubleQuoted) {
-                if (raw.size() < 2 || raw.front() != '"' || raw.back() != '"') {
-                    return false;
-                }
-                size_t pos = part.span.begin + 1;
-                const size_t end = part.span.end - 1;
-                for (const auto& child : part.parts()) {
-                    if (child.kind != syntax::WordPartKind::Parameter || !child.parts().empty() ||
-                        child.span.begin < pos || child.span.end > end) {
-                        return false;
-                    }
-                    const std::string_view gap = source.substr(pos, child.span.begin - pos);
-                    if (!inline_safe_quoted_text(gap)) {
-                        return false;
-                    }
-                    text += gap;
-                    std::string value;
-                    if (!expand_simple_param(
-                            source.substr(child.span.begin, child.span.end - child.span.begin),
-                            value)) {
-                        return false;
-                    }
-                    text += value;
-                    pos = child.span.end;
-                }
-                const std::string_view tail = source.substr(pos, end - pos);
-                if (!inline_safe_quoted_text(tail)) {
-                    return false;
-                }
-                text += tail;
-            } else {
-                return false;
-            }
-        }
-        total += text.size();
-        args.push_back(std::move(text));
-    }
-    if (total > 200) {
-        return false;
-    }
-    const std::string& name = args.front();
-    if ((name != "echo" && name != "printf") || has_function(name) ||
-        shell->get_aliases().count(name) != 0 ||
-        (shell->get_builtins() != nullptr && shell->get_builtins()->is_builtin_disabled(name))) {
-        return false;
-    }
-    if (name == "echo") {
-        static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
-        if (!config::is_dash_mode() && !config::is_zsh_mode() &&
-            !cjsh_env::shell_variable_is_set(kPosixlyCorrect) &&
-            (args.size() != 2 || (args[1] != "--help" && args[1] != "-h"))) {
-            bool append_newline = true;
-            bool interpret_escapes = false;
-            size_t arg_idx = 1;
-            while (arg_idx < args.size() && is_valid_echo_flag(args[arg_idx])) {
-                for (size_t i = 1; i < args[arg_idx].size(); ++i) {
-                    const char flag = args[arg_idx][i];
-                    if (flag == 'n') {
-                        append_newline = false;
-                    } else if (flag == 'e') {
-                        interpret_escapes = true;
-                    } else if (flag == 'E') {
-                        interpret_escapes = false;
-                    }
-                }
-                ++arg_idx;
-            }
-            if (!interpret_escapes) {
-                output.clear();
-                output.reserve(total + args.size() + 1);
-                for (size_t i = arg_idx; i < args.size(); ++i) {
-                    if (i > arg_idx) {
-                        output.push_back(' ');
-                    }
-                    output += args[i];
-                }
-                if (append_newline) {
-                    output.push_back('\n');
-                }
-                status = 0;
-                return true;
-            }
-        }
-    }
-    if (name == "printf") {
-        // -v assigns a variable, and an unbounded width in the format can grow the output.
-        for (size_t i = 1; i < args.size(); ++i) {
-            if (args[i] == "-v") {
-                return false;
-            }
-        }
-        if (args.size() > 1 && !printf_format_width_bounded(args[1])) {
-            return false;
-        }
-    }
-    auto captured = exec_utils::run_builtin_with_stdout_capture(args);
-    if (!captured) {
-        return false;
-    }
-    output = std::move(captured->output);
-    status = captured->exit_code;
-    return true;
-}
-
-bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
-                                                    std::string_view source, std::string& output,
-                                                    int& status) {
-    if (shell->get_shell_option(ShellOption::Xtrace) ||
-        shell->get_shell_option(ShellOption::Noexec)) {
-        return false;
-    }
-    const auto* pipeline = single_command_pipeline(body);
-    if (!pipeline) {
-        return false;
-    }
-    const auto& command = pipeline->commands.front();
-    if (command.kind != syntax::CommandKind::Simple || !command.assignments.empty() ||
-        command.words.empty()) {
-        return false;
-    }
-    if (config::is_posix_mode() && !skip_validation_mode &&
-        (posix_tree_issue(body, source, false).has_value() ||
-         posix_pipeline_issue(*pipeline, source, true, true).has_value())) {
-        return false;
-    }
-
-    // Without job control and without a terminal, a forked worker stays in the group of the
-    // shell and relays signals to a group that holds the command and its descendants. A spawned
-    // command cannot be in both groups, so only the forked path is correct there.
-    if (!shell->monitor_groups_substitutions() && !SignalHandler::has_controlling_terminal()) {
-        return false;
-    }
-
-    const bool nounset = shell->get_shell_option(ShellOption::Nounset);
-    const auto expand_simple_param = [&](const syntax::WordPart& part, bool quoted,
-                                         std::string& value) -> bool {
-        std::string_view name;
-        if (!extract_plain_param_name(part, source, name) || name == "_" ||
-            is_dynamic_parameter(name)) {
-            return false;
-        }
-        const std::string var_name(name);
-        const auto lookup = variable_manager.find_plain_scalar_ptr(var_name);
-        if (!lookup.resolved) {
-            return false;
-        }
-        if (lookup.value == nullptr) {
-            if (nounset || !quoted) {
-                return false;
-            }
-            value.clear();
-            return true;
-        }
-        value = *lookup.value;
-        return true;
-    };
-
-    std::string ifs_storage;
-    std::optional<std::string_view> ifs;
-    const auto expand_pure_word = [&](const syntax::Word& word, bool split_and_glob,
-                                      std::string& out) -> bool {
-        if (word.parts.empty()) {
-            return false;
-        }
-        out.clear();
-        for (size_t part_idx = 0; part_idx < word.parts.size(); ++part_idx) {
-            const auto& part = word.parts[part_idx];
-            if (!part.generated_text().empty()) {
-                return false;
-            }
-            const std::string_view raw =
-                source.substr(part.span.begin, part.span.end - part.span.begin);
-            switch (part.kind) {
-                case syntax::WordPartKind::Literal:
-                    if (part_idx == 0 && !raw.empty() && raw.front() == '~') {
-                        return false;
-                    }
-                    if (split_and_glob && (syntax::may_have_zsh_pattern(raw) ||
-                                           raw.find_first_of("*?[{}") != std::string_view::npos)) {
-                        return false;
-                    }
-                    out.append(raw);
-                    break;
-                case syntax::WordPartKind::Escape:
-                    out.append(escape_value(raw));
-                    break;
-                case syntax::WordPartKind::SingleQuoted:
-                    if (raw.size() < 2 || raw.front() != '\'' || raw.back() != '\'') {
-                        return false;
-                    }
-                    out.append(raw.substr(1, raw.size() - 2));
-                    break;
-                case syntax::WordPartKind::Parameter: {
-                    if (!part.parts().empty()) {
-                        return false;
-                    }
-                    std::string value;
-                    if (!expand_simple_param(part, !split_and_glob, value)) {
-                        return false;
-                    }
-                    if (split_and_glob) {
-                        if (value.empty()) {
-                            return false;
-                        }
-                        if (!ifs) {
-                            ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
-                        }
-                        if (!ifs->empty() && value.find_first_of(*ifs) != std::string::npos) {
-                            return false;
-                        }
-                        if (value.find_first_of("*?[\\({") != std::string::npos) {
-                            return false;
-                        }
-                    }
-                    out.append(value);
-                    break;
-                }
-                case syntax::WordPartKind::DoubleQuoted: {
-                    if (raw.size() < 2 || raw.front() != '"' || raw.back() != '"') {
-                        return false;
-                    }
-                    size_t pos = part.span.begin + 1;
-                    const size_t end = part.span.end - 1;
-                    for (const auto& child : part.parts()) {
-                        if (child.kind != syntax::WordPartKind::Parameter ||
-                            !child.parts().empty() || child.span.begin < pos ||
-                            child.span.end > end) {
-                            return false;
-                        }
-                        const std::string_view gap = source.substr(pos, child.span.begin - pos);
-                        if (!inline_safe_quoted_text(gap)) {
-                            return false;
-                        }
-                        out.append(gap);
-                        std::string value;
-                        if (!expand_simple_param(child, true, value)) {
-                            return false;
-                        }
-                        out.append(value);
-                        pos = child.span.end;
-                    }
-                    const std::string_view tail = source.substr(pos, end - pos);
-                    if (!inline_safe_quoted_text(tail)) {
-                        return false;
-                    }
-                    out.append(tail);
-                    break;
-                }
-                default:
-                    return false;
-            }
-        }
-        return true;
-    };
-
-    std::vector<std::string> args;
-    args.reserve(command.words.size());
-    for (const auto& word : command.words) {
-        std::string expanded;
-        if (!expand_pure_word(word, true, expanded)) {
-            return false;
-        }
-        args.push_back(std::move(expanded));
-    }
-    if (args.empty() || args.front().empty()) {
-        return false;
-    }
-
-    const std::string& name = args.front();
-    if (shell->get_aliases().count(name) != 0 || has_function(name)) {
-        return false;
-    }
-    Built_ins* builtins = shell->get_builtins();
-    if (builtins != nullptr && builtins->is_builtin_or_runtime_command(name) != 0) {
-        return false;
-    }
-    if (should_interpret_as_cjsh_script(name)) {
-        return false;
-    }
-
-    Command prepared_redirs;
-    for (const auto& redirect : command.redirections) {
-        if (redirect.here_document || !redirect.fd_variable.empty() || redirect.op == "<<<") {
-            return false;
-        }
-        std::string value;
-        if (!expand_pure_word(redirect.target, !config::is_posix_mode(), value)) {
-            return false;
-        }
-        CommandRedirectionType type = CommandRedirectionType::Output;
-        try {
-            type = tree_redirection_type(redirect);
-        } catch (...) {
-            return false;
-        }
-        int fd = redirect.fd;
-        int target = -1;
-        if (type == CommandRedirectionType::Duplicate) {
-            if (fd < 0) {
-                fd = redirect.op == ">&" ? STDOUT_FILENO : STDIN_FILENO;
-            }
-            const bool move = value.size() > 1 && value.back() == '-';
-            const auto number = std::string_view(value).substr(0, value.size() - (move ? 1 : 0));
-            const bool digits =
-                !number.empty() && number.find_first_not_of("0123456789") == std::string_view::npos;
-            if (value == "-") {
-                type = CommandRedirectionType::Close;
-            } else if (digits && numeric_utils::parse_int_strict(number, target)) {
-                if (move) {
-                    if (target != fd || config::is_ksh_mode()) {
-                        prepared_redirs.add_redirection(type, "", fd, target);
-                    }
-                    prepared_redirs.add_redirection(CommandRedirectionType::Close, "", target);
-                    continue;
-                }
-            } else if (!digits && redirect.op == ">&" && fd == STDOUT_FILENO &&
-                       !config::is_posix_mode() && !config::is_ksh_mode()) {
-                type = CommandRedirectionType::BothOutput;
-            } else {
-                return false;
-            }
-        } else if (type == CommandRedirectionType::ReadWrite && fd < 0) {
-            fd = STDIN_FILENO;
-        }
-        prepared_redirs.add_redirection(type, std::move(value), fd, target);
-        if (redirect.op.rfind("&>", 0) == 0 && type != CommandRedirectionType::BothOutput) {
-            prepared_redirs.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
-                                            fd < 0 ? STDOUT_FILENO : fd);
-        }
-    }
-
-    const std::string exec_path = cjsh_filesystem::resolve_executable_readonly(name);
-    if (exec_path.empty() ||
-        script_dispatch::build_extension_interpreter_args(args, exec_path.c_str()).has_value()) {
-        return false;
-    }
-
-    auto captured = exec_utils::spawn_external_with_stdout_capture(
-        args, exec_path, prepared_redirs.redirection_order);
-    if (!captured) {
-        return false;
-    }
-    output = std::move(captured->output);
-    status = captured->exit_code;
-    return true;
-}
-
-// Expand the text of an arithmetic expression as double-quoted text. Single quotes stay
-// in a subscript, because they quote an associative key. Elsewhere the native dialect
-// removes them, and the other dialects report them as invalid operands.
-bool ShellScriptInterpreter::expand_arithmetic_text(const std::vector<syntax::WordPart>& parts,
-                                                    std::string_view source, size_t begin,
-                                                    size_t end, std::string& out) {
-    const bool native = config::shell_dialect() == config::ShellDialect::Cjsh;
-    const auto keep_quotes = [&] {
-        return !native ||
-               std::count(out.begin(), out.end(), '[') > std::count(out.begin(), out.end(), ']');
-    };
-    for (const auto& part : parts) {
-        const bool locale_quote = part.kind == syntax::WordPartKind::DoubleQuoted &&
-                                  part.span.begin > begin && source[part.span.begin - 1] == '$';
-        out += arithmetic_text(source, begin, part.span.begin - locale_quote);
-        if (part.kind == syntax::WordPartKind::SingleQuoted) {
-            const size_t mark = keep_quotes() ? 0 : 1;
-            out +=
-                source.substr(part.span.begin + mark, part.span.end - part.span.begin - 2 * mark);
-        } else if (part.kind == syntax::WordPartKind::DollarSingleQuoted) {
-            if (config::is_ksh_mode()) {
-                out += source.substr(part.span.begin, part.span.end - part.span.begin);
-                begin = part.span.end;
-                continue;
-            }
-            const std::string_view mark = keep_quotes() ? "'" : "";
-            out += mark;
-            if (!expand_value_part(part, source, false, out)) {
-                return false;
-            }
-            out += mark;
-        } else if (!expand_value_part(part, source, true, out)) {
-            return false;
-        }
-        begin = part.span.end;
-    }
-    out += arithmetic_text(source, begin, end);
-    return true;
-}
-
-bool ShellScriptInterpreter::evaluate_arithmetic_part(const syntax::WordPart& part,
-                                                      std::string_view source, long long& out,
-                                                      bool trace, std::string* decimal) {
-    // The grammar permits a line continuation between either pair of parentheses.
-    size_t pos = 0;
-    size_t end = 0;
-    if (source[part.span.end - 1] == ']') {
-        pos = source.find('[', part.span.begin) + 1;
-        end = part.span.end - 1;
-    } else if (part.span.begin + 4 <= part.span.end && source[part.span.end - 1] == ')' &&
-               source[part.span.end - 2] == ')') {
-        if (source[part.span.begin] == '$' && source[part.span.begin + 1] == '(' &&
-            source[part.span.begin + 2] == '(') {
-            pos = part.span.begin + 3;
-            end = part.span.end - 2;
-        } else if (source[part.span.begin] == '(' && source[part.span.begin + 1] == '(') {
-            pos = part.span.begin + 2;
-            end = part.span.end - 2;
-        }
-    }
-    if (pos == 0) {
-        pos = source.find('(', source.find('(', part.span.begin) + 1) + 1;
-        end = source.rfind(')', part.span.end - 2);
-    }
-    const size_t begin = pos;
-    std::string expression_storage;
-    std::string_view expression;
-    const auto& children = part.parts();
-    if (children.empty()) {
-        const auto raw = source.substr(pos, end - pos);
-        if (raw.find('\\') == std::string_view::npos) {
-            expression = raw;
-        } else {
-            expression_storage = arithmetic_text(source, pos, end);
-            expression = expression_storage;
-        }
-    } else {
-        if (!expand_arithmetic_text(children, source, pos, end, expression_storage)) {
-            return false;
-        }
-        expression = expression_storage;
-    }
-    if (trace) {
-        trace_arithmetic_command(expression);
-    }
-    const auto describe = [&](const std::runtime_error& error) {
-        return std::string(error.what()) + " while evaluating $((" +
-               arithmetic_text(source, begin, end) + "))";
-    };
-    try {
-        std::optional<double> real;
-        out = evaluate_arithmetic_expression(expression, &real);
-        if (decimal && real) {
-            *decimal = format_decimal(*real, false);
-        }
-    } catch (const ArithmeticError& error) {
-        throw ArithmeticError(describe(error));
-    } catch (const SubscriptError& error) {
-        throw SubscriptError(describe(error));
-    } catch (const InterpreterError& error) {
-        if (error.kind == InterpreterError::Kind::SignalExit) {
-            throw;
-        }
-        throw InterpreterError(describe(error), error.kind);
-    } catch (const std::runtime_error& error) {
-        throw InterpreterError(describe(error));
-    }
-    return true;
-}
-
-static std::string substitution_output(std::string value) {
-    if (config::is_ksh_mode()) {
-        value = string_utils::trim_trailing_newlines_copy(std::move(value));
-        value.resize(std::min(value.find('\0'), value.size()));
-        return value;
-    }
-    if (!config::is_zsh_mode()) {
-        const auto nul = std::remove(value.begin(), value.end(), '\0');
-        if (nul != value.end()) {
-            value.erase(nul, value.end());
-            print_error({ErrorType::UNKNOWN_ERROR,
-                         ErrorSeverity::WARNING,
-                         "warning",
-                         "command substitution: ignored null byte in input",
-                         {}});
-        }
-    }
-    return string_utils::trim_trailing_newlines_copy(std::move(value));
-}
-
-// Run ${ command; } or ${| command; } in this shell. As in bash, the body has the
-// scope of a function: return ends it, and local and declare stay inside it.
-int ShellScriptInterpreter::execute_nofork_substitution(
-    const syntax::WordPart::Substitution& substitution, cjsh::FunctionRef<int()> run_list,
-    std::string& value) {
-    constexpr int kFirstPrivateDescriptor = 10;
-    const auto run_body = [&] {
-        variable_manager.push_scope();
-        struct Scope {
-            ShellScriptInterpreter& self;
-            bool errexit;
-            ~Scope() {
-                self.variable_manager.pop_scope();
-                shell->set_shell_option(ShellOption::Errexit, errexit);
-            }
-        } scope{*this, shell->get_shell_option(ShellOption::Errexit)};
-        if (config::is_bash_mode() && !shell->get_shell_option(ShellOption::InheritErrexit)) {
-            shell->set_shell_option(ShellOption::Errexit, false);
-        }
-        if (substitution.reply_capture) {
-            variable_manager.declare_local_unset("REPLY");
-        }
-        int status = run_list();
-        if (const auto returned = control_flow.consume_return()) {
-            status = *returned;
-        }
-        if (substitution.reply_capture && variable_manager.is_current_local_variable("REPLY")) {
-            value = variable_manager.get_variable_value("REPLY");
-        }
-        return status;
-    };
-    if (substitution.reply_capture) {
-        return run_body();
-    }
-
-    char path[] = "/tmp/cjsh_nofork_XXXXXX";
-    const int file = mkstemp(path);
-    if (file < 0) {
-        throw InterpreterError("failed to create temporary file for command substitution");
-    }
-    (void)unlink(path);
-    std::cout.flush();
-    (void)std::fflush(stdout);
-    // The commands run in this shell, so keep these descriptors away from the ones they use.
-    const int capture = cjsh_filesystem::dup_cloexec(file, kFirstPrivateDescriptor);
-    const int saved_stdout = file == STDOUT_FILENO ? -1
-                                                   : cjsh_filesystem::dup_cloexec(
-                                                         STDOUT_FILENO, kFirstPrivateDescriptor);
-    cjsh_filesystem::safe_close(file);
-    if (capture < 0) {
-        cjsh_filesystem::safe_close(saved_stdout);
-        throw InterpreterError("failed to redirect stdout for command substitution");
-    }
-    struct Capture {
-        int file;
-        int saved_stdout;
-        void restore_stdout() const {
-            std::cout.flush();
-            (void)std::fflush(stdout);
-            if (saved_stdout >= 0) {
-                (void)dup2(saved_stdout, STDOUT_FILENO);
-            } else {
-                (void)close(STDOUT_FILENO);
-            }
-            cjsh_filesystem::safe_close(saved_stdout);
-        }
-        ~Capture() {
-            if (file >= 0) {
-                restore_stdout();
-                cjsh_filesystem::safe_close(file);
-            }
-        }
-    } guard{capture, saved_stdout};
-    if (dup2(capture, STDOUT_FILENO) < 0) {
-        throw InterpreterError("failed to redirect stdout for command substitution");
-    }
-    const int status = run_body();
-    guard.file = -1;
-    guard.restore_stdout();
-
-    (void)lseek(capture, 0, SEEK_SET);
-    char buffer[4096];
-    for (;;) {
-        const ssize_t count = read(capture, buffer, sizeof(buffer));
-        if (count > 0) {
-            value.append(buffer, static_cast<size_t>(count));
-        } else if (count == 0 || errno != EINTR) {
-            break;
-        }
-    }
-    cjsh_filesystem::safe_close(capture);
-    value = substitution_output(std::move(value));
-    return status;
-}
-
 // Expand a parameter to one value, without field splitting. EMIT_DEFAULT receives the word
 // that ${parameter-word} or ${parameter+word} selects.
 bool ShellScriptInterpreter::expand_parameter_value(
@@ -7089,9 +5982,8 @@ bool ShellScriptInterpreter::expand_parameter_value(
     const auto array = parameter_array(part, source, logical_text, indirect);
     const IndirectParameter* parameter = indirect ? &*indirect : nullptr;
     if (array) {
-        auto values = is_array_slice(array->operation)
-                          ? std::vector<std::string>{}
-                          : array_values(variable_manager, *array, &ksh_match_);
+        auto values = is_array_slice(array->operation) ? std::vector<std::string>{}
+                                                       : array_values(variable_manager, *array);
         const auto operand = apply_array_operation(part, source, quoted, *array, parameter, values);
         out += operand ? expand_parameter_operand(part, source, quoted, *operand, emit_default)
                        : join_array(values, *array, quoted);
@@ -7142,8 +6034,7 @@ bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,
             if (quoted) {
                 return false;
             }
-            out.append(decode_ansi_c_escapes(text.substr(2, text.size() - 3), true,
-                                             config::is_dash_mode()));
+            out.append(decode_ansi_c_escapes(text.substr(2, text.size() - 3), true));
             return true;
         case syntax::WordPartKind::DoubleQuoted: {
             // The text between the expansions keeps each backslash that does not
@@ -7408,7 +6299,7 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
 bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::string_view source,
                                                size_t begin, std::string& out) {
     // An assignment value expands a tilde prefix at its start and after each
-    // unquoted colon (POSIX, bash 5.3, dash). The prefix ends at / or :.
+    // unquoted colon (POSIX, Bash 5.3). The prefix ends at / or :.
     const size_t value_start = out.size();
     // False when an expansion or a quoted part stands directly before the literal. Then the
     // first character of the literal does not start the value or follow an unquoted colon,
@@ -7519,14 +6410,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                 std::string(target.substr(0, target.size() - 1)), append);
             if (command.assignments.size() == 1 && !xtrace_enabled && default_status == 0) {
                 pending_assignment_exit_status.reset();
-                auto expansion = expand_array_assignment(parts.back(), source, name, append);
-                if (expansion.assignment_status) {
-                    const auto status = std::exchange(pending_assignment_exit_status, std::nullopt);
-                    return set_last_status(*expansion.assignment_status != 0
-                                               ? *expansion.assignment_status
-                                               : status.value_or(0));
-                }
-                return set_last_status(assign_array_values(name, expansion.elements, append));
+                auto expansion = expand_array_assignment(parts.back(), source, name);
+                return set_last_status(assign_array_values(name, expansion, append));
             }
             continue;
         }
@@ -7577,7 +6462,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
                 return text == name;
             };
             if (is_valid_identifier(name) && !names_target(first)) {
-                if (!config::is_ksh_mode() && !config::is_zsh_mode() && word.parts.size() == 2 &&
+                if (!config::is_zsh_mode() && word.parts.size() == 2 &&
                     word.parts[0].span.end == value_begin &&
                     word.parts[1].kind == syntax::WordPartKind::Arithmetic &&
                     word.parts[1].span.begin == value_begin &&
@@ -7834,16 +6719,13 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(const syntax::Co
             normalized_target.insert(normalized_target.size() - 1, 1, '0');
         }
         if (word.parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
-            auto expansion = expand_array_assignment(word.parts.back(), source, name, append);
+            auto expansion = expand_array_assignment(word.parts.back(), source, name);
             if (pending_assignment_exit_status) {
                 substitution_status = std::exchange(pending_assignment_exit_status, std::nullopt);
             }
             trace_array_assignment(normalized_target + (append ? "+=" : "="), word.parts.back(),
-                                   source, expansion.elements);
-            const int status =
-                expansion.assignment_status
-                    ? *expansion.assignment_status
-                    : assign_array_values(normalized_target, expansion.elements, append);
+                                   source, expansion);
+            const int status = assign_array_values(normalized_target, expansion, append);
             if (status != 0) {
                 return set_last_status(status);
             }
@@ -7943,7 +6825,6 @@ class FieldBuilder {
     }
 
     void quoted(std::string_view text, bool escaped_open = false) {
-        // In ksh93 an escaped first opening brace protects the rest of this field.
         if (escaped_open && field_.braces == Braces::None) {
             field_.braces = Braces::Escaped;
         }
@@ -7994,8 +6875,7 @@ class FieldBuilder {
                 }
             }
         };
-        if (!split_fields || (config::is_ksh_mode() && field_.braces == Braces::Expand &&
-                              shell->get_shell_option(ShellOption::BraceExpand))) {
+        if (!split_fields) {
             append(text);
             return;
         }
@@ -8276,9 +7156,7 @@ bool command_wrapper(std::string_view name) {
 
 bool declaration_utility(std::string_view name) {
     return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
-           name == "readonly" ||
-           ((config::is_zsh_mode() || config::is_ksh_mode()) &&
-            (name == "integer" || name == "float"));
+           name == "readonly" || (config::is_zsh_mode() && (name == "integer" || name == "float"));
 }
 
 bool is_text_assignment_utility(std::string_view name) {
@@ -8374,23 +7252,6 @@ bool special_parameter_operand(const syntax::Word& word, std::string_view source
 }
 
 }  // namespace
-
-ProcessSubstitution ShellScriptInterpreter::prepare_process_substitution(
-    const syntax::WordPart& part, std::string_view source) {
-    ProcessSubstitution result;
-    result.spelling = source.substr(part.span.begin, part.span.end - part.span.begin);
-    const size_t line = ActiveLineScope::line_at(source, part.span.begin);
-    const auto& substitution = std::get<syntax::WordPart::Substitution>(part.payload);
-    result.execute = [this, body = substitution.body, source, begin = part.span.begin, line,
-                      text = substitution_text(part, source)] {
-        // The body is one trace level below the command that reads or writes it.
-        ++substitution_depth;
-        const int status = run_substitution_body(*body, source, begin, line ? line - 1 : 0, text);
-        --substitution_depth;
-        return status;
-    };
-    return result;
-}
 
 // Expand NAME[key] with the text after it. With EXPAND_TILDE, the key can start with a tilde
 // prefix. With KEY_ONLY, the text is the key of an array element and has no name.
@@ -8500,41 +7361,21 @@ bool part_runs_command(const syntax::WordPart& part, std::string_view source) {
 
 }  // namespace
 
-ShellScriptInterpreter::ArrayExpansionResult ShellScriptInterpreter::expand_array_assignment(
-    const syntax::WordPart& array, std::string_view source, const std::string& name, bool append,
-    bool force_global, bool associative_declaration) {
+std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_assignment(
+    const syntax::WordPart& array, std::string_view source, const std::string& name) {
     const auto& words = std::get<syntax::WordPart::Elements>(array.payload);
-    const bool ksh = config::is_ksh_mode();
+
     const bool keyed = !words.empty() && syntax::array_element_key(words.front(), source);
     const bool associative = variable_manager.is_associative_array(name);
-    const bool convert = ksh && associative && !keyed && !words.empty();
-    if (convert && (append || associative_declaration)) {
-        throw InterpreterError("cannot append indexed array to associative array " + name,
-                               InterpreterError::Kind::ListAbort);
-    }
-    const bool indexed_append = ksh && append && variable_manager.is_indexed_array(name) &&
-                                variable_manager.get_array_length(name + "[@]").value_or(0) != 0;
-    const bool sequential = ksh && keyed && !indexed_append;
-    ArrayExpansionResult result;
-    if (sequential) {
-        // ksh93 exposes each key to subsequent expansions, even if a later one fails.
-        if (!readonly_manager_can_assign(name, "assignment")) {
-            return {{}, cjsh_env::readonly_assignment_exit()};
-        }
-        if (!append && !variable_manager.clear_for_array_assignment(name, force_global)) {
-            return {{}, 1};
-        }
-        result.assignment_status = 0;
-    }
+
     const bool pairs = associative && !keyed;
-    const bool plain_words = ksh && (!keyed || indexed_append);
-    auto& out = result.elements;
+
+    std::vector<VariableManager::ArrayElement> out;
     out.reserve(words.size());
     std::vector<std::string> fields;
     for (const auto& word : words) {
-        const auto key =
-            pairs || plain_words ? std::nullopt : syntax::array_element_key(word, source);
-        if (!key && (!associative || convert)) {
+        const auto key = pairs ? std::nullopt : syntax::array_element_key(word, source);
+        if (!key && !associative) {
             fields.clear();
             expand_word_fields(word, source, fields);
             for (auto& field : fields) {
@@ -8557,27 +7398,16 @@ ShellScriptInterpreter::ArrayExpansionResult ShellScriptInterpreter::expand_arra
         if (value_begin < word.span.end) {
             (void)expand_word_value(word, source, value_begin, element.value);
         }
-        if (sequential && !variable_manager.assign_array_literal(
-                              name, {element}, append || !out.empty(), force_global)) {
-            print_error({ErrorType::INVALID_ARGUMENT,
-                         "assignment",
-                         "invalid array assignment for '" + name + "'",
-                         {}});
-            result.assignment_status = 1;
-            return result;
-        }
+
         out.push_back(std::move(element));
     }
     check_expansion_signals();
-    if (convert && !variable_manager.set_indexed_array_elements(name, {}, force_global)) {
-        result.assignment_status = 1;
-    }
-    return result;
+
+    return out;
 }
 
 bool ShellScriptInterpreter::assign_array_text(const std::string& text, const std::string& name,
-                                               bool append, bool force_global,
-                                               bool associative_declaration) {
+                                               bool append, bool force_global) {
     const std::string source = "a=" + text;
     std::optional<syntax::List> list;
     try {
@@ -8601,11 +7431,8 @@ bool ShellScriptInterpreter::assign_array_text(const std::string& text, const st
                 InterpreterError::Kind::ListAbort);
         }
     }
-    auto expansion = expand_array_assignment(*array, source, name, append, force_global,
-                                             associative_declaration);
-    return expansion.assignment_status ? *expansion.assignment_status == 0
-                                       : variable_manager.assign_array_literal(
-                                             name, expansion.elements, append, force_global);
+    auto expansion = expand_array_assignment(*array, source, name);
+    return variable_manager.assign_array_literal(name, expansion, append, force_global);
 }
 
 bool ShellScriptInterpreter::traces() const {
@@ -8717,13 +7544,10 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
                     InterpreterError::Kind::ListAbort);
             }
         }
-        auto expansion = expand_array_assignment(array, source, name, append, makes_local && global,
-                                                 associative);
-        trace_array_assignment(text, array, source, expansion.elements, true);
-        const bool ok = expansion.assignment_status
-                            ? *expansion.assignment_status == 0
-                            : variable_manager.assign_array_literal(name, expansion.elements,
-                                                                    append, makes_local && global);
+        auto expansion = expand_array_assignment(array, source, name);
+        trace_array_assignment(text, array, source, expansion, true);
+        const bool ok =
+            variable_manager.assign_array_literal(name, expansion, append, makes_local && global);
         if (!ok) {
             throw InterpreterError(name + ": array declaration failed",
                                    InterpreterError::Kind::ListAbort);
@@ -8915,9 +7739,7 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
             if (value_view.empty()) {
                 return true;
             }
-            if (config::is_ksh_mode() && value_view.find('{') != std::string_view::npos) {
-                return false;
-            }
+
             std::string ifs_storage;
             const std::string_view ifs = cjsh_env::get_ifs_delimiters_view(ifs_storage);
             const std::uint8_t glob_mask =
@@ -9025,9 +7847,8 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                                                  std::vector<std::string>& out,
                                                  std::vector<ProcessSubstitution>* substitutions,
                                                  Pathnames pathnames) {
-    // ksh93 and Zsh expand substitutions once before they generate brace alternatives.
-    const bool late_braces =
-        (config::is_ksh_mode() || config::is_zsh_mode()) && !word_has_process_substitution(word);
+    // Zsh expands substitutions once before it generates brace alternatives.
+    const bool late_braces = config::is_zsh_mode() && !word_has_process_substitution(word);
     const auto choices = late_braces ? std::nullopt : mixed_brace_choices(word, source);
     const auto range = late_braces ? std::nullopt : mixed_brace_range(word, source);
     if (range && (!choices || range->open < choices->open)) {
@@ -9149,7 +7970,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 break;
             case syntax::WordPartKind::Escape:
                 if (const auto value = escape_value(text); !value.empty()) {
-                    fields.quoted(value, config::is_ksh_mode() && value == "{");
+                    fields.quoted(value, false);
                 }
                 break;
             case syntax::WordPartKind::SingleQuoted:
@@ -9260,7 +8081,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 if (array) {
                     auto values = is_array_slice(array->operation)
                                       ? std::vector<std::string>{}
-                                      : array_values(variable_manager, *array, &ksh_match_);
+                                      : array_values(variable_manager, *array);
                     if (const auto operand = apply_array_operation(part, source, quoted, *array,
                                                                    parameter, values)) {
                         if (quoted && operand->begin == operand->end) {
@@ -9284,8 +8105,8 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     // character and splits the result. So an empty parameter is a field
                     // when IFS has no whitespace.
                     const bool positional = array->name == "@" || array->name == "*";
-                    const bool ksh_positional = config::is_ksh_mode() && positional;
-                    if (!quoted && split_fields && !ifs.empty() && !ksh_positional) {
+
+                    if (!quoted && split_fields && !ifs.empty()) {
                         fields.expansion(joined(values));
                         break;
                     }
@@ -9296,12 +8117,6 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         if (quoted) {
                             fields.quoted(values[i]);
                         } else {
-                            if (values[i].empty() &&
-                                ((config::is_dash_mode() && ifs.empty() && positional) ||
-                                 (ksh_positional && array->name == "@" &&
-                                  i + 1 == values.size()))) {
-                                fields.mark_started();
-                            }
                             fields.expansion(values[i], split_fields);
                         }
                     }
@@ -9579,7 +8394,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
     }
     size_t first = prepared.args.size();
     bool scalar_operands = false;
-    // True for alias. Its NAME=value operands expand as assignments, as in dash and Bash.
+    // True for alias. Its NAME=value operands expand as assignments, as in Bash.
     bool alias_operands = false;
     // False until the words give the name of the utility that runs.
     bool utility_known = false;
@@ -9617,8 +8432,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 emit_assignment(word, prefix);
                 continue;
             }
-            if (!config::is_dash_mode() && !alias_operands &&
-                special_parameter_operand(word, source)) {
+            if (!alias_operands && special_parameter_operand(word, source)) {
                 prepared.args.emplace_back(
                     source.substr(word.span.begin, word.span.end - word.span.begin));
                 continue;
@@ -9691,10 +8505,6 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                                                   (declaration_utility(text) || text == "alias"));
         }
         if (!utility_known) {
-            if (config::is_ksh_mode() &&
-                std::any_of(word.parts.begin(), word.parts.end(), word_part_has_expansion)) {
-                literal_utility = false;
-            }
             // command, builtin, and exec run the utility that follows their options. Only a
             // declaration utility or alias changes how the operands expand.
             size_t name = first;
@@ -9714,20 +8524,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             }
         }
     }
-    // ksh93 supplies fd 1 for a literal test -t before it expands the words.
-    if (config::is_ksh_mode() && literal_utility && prepared.args.size() >= first + 2 &&
-        prepared.args.size() - first == command.words.size()) {
-        auto& args = prepared.args;
-        const bool bracket = args[first] == "[" && args.back() == "]";
-        const auto operand = first + (args[first + 1] == "!" ? 2 : 1);
-        if ((bracket || args[first] == "test") && operand + (bracket ? 2 : 1) == args.size() &&
-            args[operand] == "-t" &&
-            std::none_of(command.words.begin(), command.words.end(), [](const syntax::Word& word) {
-                return std::any_of(word.parts.begin(), word.parts.end(), word_part_has_expansion);
-            })) {
-            args.insert(args.end() - (bracket ? 1 : 0), "1");
-        }
-    }
+
     // The environment of a command has no array elements.
     if (!config::is_posix_mode() && prepared.args.size() > first) {
         for (size_t i = first; i-- > 0;) {

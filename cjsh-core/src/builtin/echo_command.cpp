@@ -57,7 +57,7 @@ bool is_valid_echo_option(const std::string& option) {
 
     for (size_t i = 1; i < option.length(); ++i) {
         char c = option[i];
-        if (c != 'e' && c != 'n' && (c != 'E' || config::is_ksh_mode())) {
+        if (c != 'e' && c != 'n' && (c != 'E')) {
             return false;
         }
     }
@@ -120,7 +120,7 @@ bool parse_hex_byte(std::string_view text, size_t& i, unsigned int& value) {
 
 bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
     const bool zsh_print = print && config::is_zsh_mode();
-    const bool ksh = config::is_ksh_mode();
+
     size_t i = 0;
     while (i < input.length()) {
         if (input[i] != '\\') {
@@ -136,11 +136,6 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
             break;
         }
         const auto c = static_cast<unsigned char>(input[i]);
-        if (ksh && (c == 'e' || c == 'x' || c == 'u' || c == 'U')) {
-            out += '\\';
-            out += input[i++];
-            continue;
-        }
 
         switch (c) {
             case 'a':
@@ -177,7 +172,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                 unsigned int value = 0;
                 if (parse_hex_byte(input, i, value)) {
                     out += static_cast<char>(static_cast<unsigned char>(value));
-                } else if (config::is_dash_mode() || config::is_zsh_mode()) {
+                } else if (config::is_zsh_mode()) {
                     out += '\0';
                 } else {
                     out += "\\x";
@@ -195,7 +190,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                     codepoint = codepoint * 16U + static_cast<uint32_t>(from_hex_digit(input[i]));
                     ++digits;
                 }
-                if (digits == 0 && !config::is_dash_mode() && !config::is_zsh_mode()) {
+                if (digits == 0 && !config::is_zsh_mode()) {
                     out += '\\';
                     out += static_cast<char>(c);
                 } else {
@@ -287,13 +282,7 @@ std::string format_echo(const std::vector<std::string>& args) {
         !escapes_only && (!posixly_correct || (args.size() > 1 && args[1] == "-n"));
 
     size_t arg_idx = 1;
-    if (config::is_dash_mode()) {
-        interpret_escapes = true;
-        if (args.size() > 1 && args[1] == "-n") {
-            append_newline = false;
-            ++arg_idx;
-        }
-    } else if (allow_options) {
+    if (allow_options) {
         while (arg_idx < args.size() && is_valid_echo_option(args[arg_idx])) {
             apply_echo_option(args[arg_idx], interpret_escapes, append_newline);
             ++arg_idx;
@@ -314,9 +303,6 @@ std::string format_echo(const std::vector<std::string>& args) {
         if (!interpret_escapes) {
             out += args[i];
         } else if (!append_echo_escapes(out, args[i])) {
-            if (config::is_ksh_mode() && i + 1 < args.size()) {
-                out += ' ';
-            }
             return out;
         }
     }
@@ -337,11 +323,11 @@ int echo_command(const std::vector<std::string>& args) {
 }
 
 int print_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: print [-enr] [-l] [--] [STRING ...]",
-                                   "Write the strings with spaces between them.",
-                                   "Use -r for literal text. In ksh93 mode, -e enables escapes.",
-                                   "Use -n to omit the final newline. In Zsh mode, -l separates "
-                                   "strings with newlines."})) {
+    if (builtin_handle_help(
+            args, {"Usage: print [-enr] [-l] [--] [STRING ...]",
+                   "Write the strings with spaces between them.", "Use -r for literal text.",
+                   "Use -n to omit the final newline. In Zsh mode, -l separates "
+                   "strings with newlines."})) {
         return 0;
     }
     bool raw = false;
@@ -351,7 +337,7 @@ int print_command(const std::vector<std::string>& args) {
     if (!builtin_parse_short_options(args, first, "print", [&](char flag) {
             if (flag == 'n') {
                 newline = false;
-            } else if (flag == 'r' || (flag == 'e' && config::is_ksh_mode())) {
+            } else if (flag == 'r') {
                 raw = flag == 'r';
             } else if (flag == 'l' && config::is_zsh_mode()) {
                 separator = '\n';
@@ -370,9 +356,6 @@ int print_command(const std::vector<std::string>& args) {
         if (raw) {
             out += args[i];
         } else if (!append_echo_escapes(out, args[i], true)) {
-            if (config::is_ksh_mode() && i + 1 < args.size()) {
-                out += separator;
-            }
             return write_output(out);
         }
     }

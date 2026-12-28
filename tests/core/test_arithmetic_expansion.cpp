@@ -262,7 +262,7 @@ void test_dash_integer_operations(test_support::Counts& counts) {
         }
     }
 
-    // Prime the cache in native mode before dash evaluates the same expression.
+    // Check the first parse, repeated reads, and both directions of a dialect switch.
     for (const char* expression : {"x + y * 3",
                                    "x % 2 ? (y += x) : (y *= 2)",
                                    "x && (y = 3)",
@@ -280,22 +280,40 @@ void test_dash_integer_operations(test_support::Counts& counts) {
                                    "--x + y",
                                    "x++",
                                    "x--",
+                                   "x++ + y",
+                                   "x-- - y",
+                                   "+ ++x - y",
+                                   "- --x + y",
+                                   "(+x) + (-y)",
+                                   "x += ++y",
+                                   "y -= --x",
                                    "x+++y",
                                    "x---y",
                                    "x+ +y",
                                    "x- -y",
                                    "x**y",
+                                   "x **= y",
                                    "x=1,y=2",
                                    "2#101 + x",
+                                   "16#FF - x",
+                                   "x && (y = 2#10)",
+                                   "x ? (y = 1) : (y = 2)",
+                                   "x == 0 ? 7 : (y /= x)",
+                                   "x || (y = 4, y + 1)",
+                                   "x && (y ** 2)",
+                                   "(x << y) ^ (x >> 2)",
+                                   "x == y || (x &= ~y)",
+                                   "x ? y : (1 + )",
                                    "0 && ++x",
                                    "x ? y++ : --y"}) {
-        (void)evaluate(expression, 2, 3, false);
         const std::string padded = padding + expression;
-        for (long long x : {-1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
-            const auto direct = evaluate(padded, x, 3);
-            if (!counts.check(evaluate(expression, x, 3) == direct)) {
-                (void)std::fprintf(stderr, "[FAIL] dash after native %s with x=%lld\n", expression,
-                                   x);
+        for (bool dash : {true, false, true, false}) {
+            for (long long x : {LLONG_MIN, -1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
+                const auto direct = evaluate(padded, x, 3, dash);
+                if (!counts.check(evaluate(expression, x, 3, dash) == direct)) {
+                    (void)std::fprintf(stderr, "[FAIL] %s %s with x=%lld\n",
+                                       dash ? "dash" : "native", expression, x);
+                }
             }
         }
     }
@@ -405,6 +423,32 @@ void test_nested_arithmetic(test_support::Counts& counts) {
     check("pair + step", 6);
     check("nested + a[i] * 2", 17);
     check("nested * 2 + 1", 19);
+
+    // The callback can enter the same cache slot under a different grammar.
+    const std::string text = "(++x) + y * 3";
+    bool inside = false;
+    bool outer_dash = false;
+    ArithmeticEvaluator recursive(
+        [&](const std::string& name) -> long long {
+            if (name == "y") {
+                return 2;
+            }
+            if (inside) {
+                return 4;
+            }
+            inside = true;
+            const auto nested = recursive.evaluate(text, nullptr, !outer_dash);
+            inside = false;
+            return nested;
+        },
+        [&](const std::string&, long long value) { saved = value; });
+    for (bool dash : {true, true, false, false, true, false}) {
+        outer_dash = dash;
+        saved = 0;
+        counts.check(test_support::expect(
+            recursive.evaluate(text, nullptr, dash) == 17 && saved == (dash ? 5 : 11),
+            "nested dialects share text and isolate their operators"));
+    }
 }
 
 void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {

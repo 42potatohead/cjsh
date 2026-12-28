@@ -29,6 +29,8 @@
 #ifndef CJSH_CORE_SRC_INTERPRETER_TREE_EXECUTOR_INTERNAL_H
 #define CJSH_CORE_SRC_INTERPRETER_TREE_EXECUTOR_INTERNAL_H
 
+#include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -120,6 +122,85 @@ inline bool is_dynamic_parameter(std::string_view name) {
     return name == "SRANDOM" || name == "SECONDS" || name == "EPOCHSECONDS" ||
            name == "EPOCHREALTIME" || name == "HISTCMD" || name == "DIRSTACK" || name == "UID" ||
            name == "EUID" || name == "OSTYPE" || name == "HOSTTYPE" || name == "MACHTYPE";
+}
+
+struct TildePrefix {
+    std::string text;
+    size_t suffix_part = 0;
+    size_t suffix_offset = 0;
+};
+
+std::optional<TildePrefix> tilde_prefix(const syntax::Word& word, std::string_view source);
+syntax::Word word_after_tilde_prefix(const syntax::Word& word, const TildePrefix& prefix);
+std::optional<std::string> tilde_home(std::string_view prefix, bool slash_follows = false);
+std::optional<std::string> tilde_home(const TildePrefix& prefix, std::string_view source);
+void check_parameter_set(std::string_view name);
+
+inline bool scalar_special_parameter(std::string_view name) {
+    return name == "*" || name == "$" || name == "!" || name == "-";
+}
+
+// True for the name of a parameter that a plain $name or ${name} reads directly.
+inline bool is_plain_parameter(std::string_view name) {
+    if (name.empty()) {
+        return false;
+    }
+    if (std::all_of(name.begin(), name.end(),
+                    [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; })) {
+        return true;
+    }
+    if (name == "?" || name == "#" || scalar_special_parameter(name)) {
+        return true;
+    }
+    return is_valid_identifier(name);
+}
+
+inline size_t parameter_open_brace(std::string_view text) {
+    size_t pos = 1;
+    while (pos + 1 < text.size() && text[pos] == '\\' && text[pos + 1] == '\n') {
+        pos += 2;
+    }
+    return pos < text.size() && text[pos] == '{' ? pos : std::string_view::npos;
+}
+
+inline std::string_view parameter_name(std::string_view text) {
+    const size_t brace = parameter_open_brace(text);
+    return brace != std::string_view::npos && text.size() > brace + 1
+               ? text.substr(brace + 1, text.size() - brace - 2)
+               : text.substr(1);
+}
+
+inline std::optional<char> zsh_associative_quote(std::string_view source_key) {
+    if (source_key.size() >= 2 && ((source_key.front() == '\'' && source_key.back() == '\'') ||
+                                   (source_key.front() == '"' && source_key.back() == '"'))) {
+        return source_key.front();
+    }
+    return std::nullopt;
+}
+
+inline bool word_part_has_expansion(const syntax::WordPart& part) {
+    switch (part.kind) {
+        case syntax::WordPartKind::Parameter:
+        case syntax::WordPartKind::Arithmetic:
+        case syntax::WordPartKind::CommandSubstitution:
+        case syntax::WordPartKind::Backquote:
+        case syntax::WordPartKind::ProcessSubstitution:
+            return true;
+        default:
+            return std::any_of(part.parts().begin(), part.parts().end(), word_part_has_expansion);
+    }
+}
+
+inline void append_word_range(syntax::Word& out, const syntax::Word& word, size_t begin,
+                              size_t end) {
+    for (const auto& part : word.parts) {
+        const size_t first = std::max(begin, part.span.begin);
+        const size_t last = std::min(end, part.span.end);
+        if (first < last) {
+            out.parts.push_back(part);
+            out.parts.back().span = {first, last};
+        }
+    }
 }
 
 }  // namespace cjsh::tree_detail

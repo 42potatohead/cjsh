@@ -218,6 +218,8 @@ becomes `cjsh> `.
 
 In an interactive `PS1`, `\g` shows the branch immediately.
 If cjsh needs a fresh Git status, it adds the dirty marker when Git reports changes.
+For automatic Git and manual page requests, cjsh skips empty and relative directories in `PATH`.
+If no absolute directory remains, cjsh uses the system utility path. Commands you enter still use your full `PATH`.
 
 In the native and POSIX dialects, cjsh expands `$name`, `${name}`, `$(command)`, and `$((expression))` in
 interactive `PS1` once per new prompt. Redraws reuse the results. Secure mode skips these expansions.
@@ -361,6 +363,7 @@ cjsh --no-source # skip only ~/.cjshrc
 - It skips `~/.cjshenv`, `~/.cjprofile`, `~/.cjshrc`, and `~/.cjlogout`.
 - It turns off history, history expansion, completion learning, and smart cd. The shell does not read
   or write the history file, and it does not create the cache directory.
+  It also ignores saved completion data.
 - It ignores `command_not_found_handler`, `cjshexit`, `PROMPT_COMMAND`, `CJSH_MAN_PATH`, and
   `CJSH_ERROR_LOG`. It does not choose an interpreter from a file extension.
 - It takes priority over `-H` and `--script-extension-interpreter`, in any order.

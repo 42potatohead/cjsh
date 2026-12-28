@@ -57,6 +57,7 @@
 #include "exec_internal.h"
 #include "job_control.h"
 #include "numeric_utils.h"
+#include "prompt.h"
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -1066,7 +1067,7 @@ int jobname_command(const std::vector<std::string>& args) {
             return 1;
         }
 
-        job->set_custom_name(new_name);
+        job->set_custom_name(prompt::caret_notation(new_name, false));
     }
     std::cout << "[" << job->job_id << "] => " << job->display_command() << '\n';
     return 0;

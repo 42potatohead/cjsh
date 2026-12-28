@@ -1720,15 +1720,35 @@ void warn_persistence_unavailable(const std::filesystem::path& path) {
 
 bool prepare_persistence_directory(const std::filesystem::path& path) {
     std::error_code ec;
-    // the cache holds history, so a directory that cjsh creates is owner-only.
-    // an existing directory keeps the permissions that its owner chose.
-    if (std::filesystem::create_directories(path, ec) && !ec) {
-        std::filesystem::permissions(path, std::filesystem::perms::owner_all,
-                                     std::filesystem::perm_options::replace, ec);
+    // A shared parent lets another user replace the directory after this check.
+    const auto parent = path.parent_path();
+    if (mkdir(parent.c_str(), 0700) != 0 && errno == ENOENT) {
+        std::filesystem::create_directories(parent.parent_path(), ec);
+        if (ec || (mkdir(parent.c_str(), 0700) != 0 && errno != EEXIST)) {
+            return false;
+        }
     }
-    return !ec && access(path.c_str(), W_OK | X_OK) == 0;
+    struct stat info{};
+    if (stat(parent.c_str(), &info) != 0 || (info.st_uid != geteuid() && info.st_uid != 0) ||
+        ((info.st_mode & (S_IWGRP | S_IWOTH)) != 0 && (info.st_mode & S_ISVTX) == 0)) {
+        return false;
+    }
+    if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST) {
+        return false;
+    }
+    return lstat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode) && info.st_uid == geteuid() &&
+           (info.st_mode & (S_IWGRP | S_IWOTH)) == 0 && access(path.c_str(), W_OK | X_OK) == 0;
 }
 }  // namespace
+
+bool completion_cache_available() {
+    if (config::secure_mode || !config::cache_persistence_enabled || g_user_home_path().empty()) {
+        return false;
+    }
+    static const bool available =
+        prepare_persistence_directory(g_cjsh_generated_completions_path());
+    return available;
+}
 
 // attempt cache setup once without making storage a prerequisite for running
 // the shell. availability is reported through feature flags and warnings, not the
@@ -1770,8 +1790,7 @@ bool initialize_cjsh_directories() {
         warn_persistence_unavailable(g_cjsh_cache_path());
     }
 
-    if (config::completion_learning_enabled &&
-        (!cache_ok || !prepare_persistence_directory(g_cjsh_generated_completions_path()))) {
+    if (config::completion_learning_enabled && !completion_cache_available()) {
         config::completion_learning_enabled = false;
         if (cache_ok) {
             warn_persistence_unavailable(g_cjsh_generated_completions_path());
@@ -1807,15 +1826,19 @@ void initialize_history_storage() {
         (custom || cache_ok) && prepare_persistence_directory(path.parent_path());
     // append/create without truncating existing history. nonblocking open avoids
     // waiting on a FIFO, and descriptor inspection rejects non-regular storage.
-    int fd = directory_ok
-                 ? open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK, 0600)
-                 : -1;
+    const int flags = O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK;
+    const int fd =
+        directory_ok ? open(path.c_str(), custom ? flags : flags | O_NOFOLLOW, 0600) : -1;
     struct stat history_stat{};
     config::history_persistence_enabled =
         fd >= 0 && fstat(fd, &history_stat) == 0 && S_ISREG(history_stat.st_mode);
     close_fd_if_valid(fd);
     if (!config::history_persistence_enabled && (custom || cache_ok)) {
         warn_persistence_unavailable(path);
+    }
+    if (!config::history_persistence_enabled && !custom) {
+        // Builtins also use this path when the editor has no history file.
+        history_path_state().path.clear();
     }
 }
 
@@ -1840,6 +1863,20 @@ const std::string& default_utility_path() {
         return value;
     }();
     return default_path;
+}
+
+std::string automatic_helper_path(std::string_view path) {
+    std::string result;
+    (void)for_each_path_segment(path, [&](std::string_view directory) {
+        if (directory.front() == '/') {
+            if (!result.empty()) {
+                result += ':';
+            }
+            result += directory;
+        }
+        return false;
+    });
+    return result.empty() ? default_utility_path() : result;
 }
 
 std::string find_executable_in_default_path(const std::string& name) {

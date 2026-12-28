@@ -58,6 +58,9 @@ The right prompt (`RPS1`) is unset by default, so it stays empty until you defin
 Nothing special is required. cjsh runs standard shell syntax: pipelines, redirections,
 `&&`/`||`, functions, subshells, and background jobs all behave the way you expect.
 
+Use `jobname %1 build` to name the first job. The shell displays control characters in job names as visible text.
+For example, a tab becomes `^I`.
+
 ```bash
 ls -la | less
 make -j8 && ./run-tests

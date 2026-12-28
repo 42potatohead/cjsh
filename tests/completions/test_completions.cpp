@@ -3642,6 +3642,22 @@ static bool test_passive_documentation_refresh() {
     namespace fs = std::filesystem;
     const auto& root = cjsh_filesystem::g_cjsh_generated_completions_path();
     fs::create_directories(root);
+    completion_specs::CommandDoc saved;
+    saved.summary = "Saved summary";
+    saved.summary_present = true;
+    std::ofstream(root / "doccache-secure.txt")
+        << completion_specs::serialize_command_doc("doccache-secure", saved);
+    const bool secure = config::secure_mode;
+    config::secure_mode = true;
+    const auto summary = get_command_summary("doccache-secure", false);
+    config::secure_mode = secure;
+    EXPECT_TRUE(summary.empty(), test_name, "secure mode ignores saved documentation");
+    const bool learning = config::completion_learning_enabled;
+    config::completion_learning_enabled = false;
+    const auto cached = get_command_summary("doccache-secure", false);
+    config::completion_learning_enabled = learning;
+    EXPECT_TRUE(cached == saved.summary, test_name,
+                "normal mode reads saved documentation even when learning is off");
     for (const char* name : {"doccache-created", "doccache-repaired", "doccache-symlink"}) {
         const auto file = root / (std::string(name) + ".txt");
         if (std::strcmp(name, "doccache-repaired") == 0) {

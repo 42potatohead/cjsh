@@ -246,8 +246,8 @@ void test_integer_programs(test_support::Counts& counts) {
     };
     // Parentheses skip the simple evaluator. Padding keeps the expression above the cache limit.
     const std::string padding(1024, ' ');
-    for (const char* op : {"+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "=",
-                           "+=", "-=", "*=", "/=", "%=", "++", "--"}) {
+    for (const char* op : {"+", "-",  "*",  "/",  "%",  "<",  "<=",  ">",   ">=",  "==", "!=",
+                           "=", "+=", "-=", "*=", "/=", "%=", "+ +", "- -", "+++", "---"}) {
         const std::string expression = std::string("x") + op + "y";
         std::string direct = padding;
         direct.append("(").append(expression).append(")");
@@ -298,6 +298,8 @@ void test_integer_programs(test_support::Counts& counts) {
                                    "(+x) + (-y)",
                                    "x += ++y",
                                    "y -= --x",
+                                   "x++y",
+                                   "x--y",
                                    "x+++y",
                                    "x---y",
                                    "x+ +y",
@@ -512,7 +514,7 @@ void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
                                   [](const std::string&, long long) {});
     for (const char* expression :
          {"2#2", "08", "65#1", "1 / 0", "1 % 0", "(1 + 2) / 0", "(1 + 2) % 0", "2 ** -1", "(2 + 3",
-          "2 +", "(x+1)=4", "2 3", "*"}) {
+          "2 +", "(x+1)=4", "2 3", "*", "x++y", "x--y", "(x++y)", "(x--y)"}) {
         bool rejected = false;
         try {
             (void)evaluator.evaluate(expression);

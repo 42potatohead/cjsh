@@ -1478,12 +1478,24 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
 int ShellScriptInterpreter::execute_source(const std::string& source, size_t first_line,
                                            bool aliases_expanded, bool skip_validation,
                                            bool sourced_file, bool input_text) {
+    const auto expand_aliases = [&](const std::string& text, std::string& expanded) {
+        std::string error;
+        expanded = parser->expand_aliases(text, true, &error);
+        if (!error.empty()) {
+            print_error({ErrorType::SYNTAX_ERROR, "", error, {}});
+            return false;
+        }
+        return true;
+    };
     // Zsh reads the input of -c and eval as one unit.
     if (!aliases_expanded && config::is_zsh_mode() && !sourced_file &&
         (config::execute_command || eval_execution_depth)) {
         aliases_expanded = true;
-        if (!shell->get_aliases().empty() && shell->get_shell_option(ShellOption::ExpandAliases)) {
-            const auto expanded = parser->expand_aliases(source);
+        if (parser->has_aliases() && shell->get_shell_option(ShellOption::ExpandAliases)) {
+            std::string expanded;
+            if (!expand_aliases(source, expanded)) {
+                return 1;
+            }
             if (expanded != source) {
                 return execute_source(expanded, first_line, true, skip_validation, sourced_file,
                                       input_text);
@@ -1627,11 +1639,14 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                             [](char ch) { return std::isspace(static_cast<unsigned char>(ch)); });
             // An alias can supply a keyword or a parenthesis. The lines up to the error
             // run again with their aliases expanded, as in the legacy executor.
-            if (!aliases_expanded && !shell->get_aliases().empty() &&
+            if (!aliases_expanded && parser->has_aliases() &&
                 (config::is_posix_mode() || shell->get_shell_option(ShellOption::ExpandAliases))) {
                 size_t stop = std::min(source.find('\n', failed), source.size());
                 std::string text = source.substr(begin, stop - begin);
-                std::string expanded = parser->expand_aliases(text);
+                std::string expanded;
+                if (!expand_aliases(text, expanded)) {
+                    return 1;
+                }
                 // An alias can leave the command open, as alias s=';;' does in a case
                 // command. The next lines then continue it.
                 while (expanded != text && stop < source.size() &&
@@ -1639,7 +1654,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                            expanded, syntax::with_runtime_extensions(rules))) {
                     stop = std::min(source.find('\n', stop + 1), source.size());
                     text = source.substr(begin, stop - begin);
-                    expanded = parser->expand_aliases(text);
+                    if (!expand_aliases(text, expanded)) {
+                        return 1;
+                    }
                 }
                 bool parses = expanded != text;
                 try {
@@ -1720,8 +1737,10 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         const bool preexpand_aliases =
             config::is_posix_mode() || (config::shell_dialect() != config::ShellDialect::Cjsh &&
                                         shell->get_shell_option(ShellOption::ExpandAliases));
-        if (!aliases_expanded && preexpand_aliases && !shell->get_aliases().empty()) {
-            expanded = parser->expand_aliases(std::string(text));
+        if (!aliases_expanded && preexpand_aliases && parser->has_aliases()) {
+            if (!expand_aliases(std::string(text), expanded)) {
+                return 1;
+            }
             // An alias can leave the command open, as alias a= does before "| a". The
             // next complete command then continues it.
             syntax::CompletenessCheck check;
@@ -1742,7 +1761,9 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                                source.begin() + static_cast<std::ptrdiff_t>(next_end), '\n'));
                 end = next_end;
                 text = std::string_view(source).substr(begin, end - begin);
-                expanded = parser->expand_aliases(std::string(text));
+                if (!expand_aliases(std::string(text), expanded)) {
+                    return 1;
+                }
                 check.reset();
             }
         }

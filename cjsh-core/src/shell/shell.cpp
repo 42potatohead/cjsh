@@ -168,6 +168,7 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::ClobberEmpty, 0, "clobberempty", true, false, true},
          {ShellOption::KshArrays, 0, "ksharrays", true, false, true},
          {ShellOption::KshZeroSubscript, 0, "kshzerosubscript", true, false, true},
+         {ShellOption::AliasFuncDef, 0, "aliasfuncdef", true, false, true},
          {ShellOption::FunctionArgZero, 0, "functionargzero", true, false, true},
          {ShellOption::Rcs, 0, "rcs", true, false, true},
          {ShellOption::Beep, 0, "beep", true, false, true},
@@ -181,6 +182,7 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::LocalOptions, 0, "localoptions", true, false, true},
          {ShellOption::LocalPatterns, 0, "localpatterns", true, false, true},
          {ShellOption::LocalTraps, 0, "localtraps", true, false, true},
+         {ShellOption::PosixAliases, 0, "posixaliases", true, false, true},
          {ShellOption::PosixBuiltins, 0, "posixbuiltins", true, false, true},
          {ShellOption::GlobalExport, 0, "globalexport", true, false, true},
          {ShellOption::ShGlob, 0, "shglob", true, false, true},
@@ -1136,6 +1138,15 @@ void Shell::set_abbreviations(
 
 std::unordered_map<std::string, std::string>& Shell::get_abbreviations() {
     return abbreviations;
+}
+
+const ZshState::AliasMap::value_type* ZshState::suffix_alias(const std::string& name) const {
+    const auto dot = name.rfind('.');
+    if (dot == std::string::npos || dot == 0 || suffix_aliases.empty()) {
+        return nullptr;
+    }
+    const auto alias = suffix_aliases.find(name.substr(dot + 1));
+    return alias == suffix_aliases.end() ? nullptr : &*alias;
 }
 
 void Shell::set_aliases(const std::unordered_map<std::string, std::string>& new_aliases) {

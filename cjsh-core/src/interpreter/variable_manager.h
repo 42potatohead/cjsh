@@ -204,6 +204,7 @@ class VariableManager {
     bool is_associative_array(const std::string& name) const;
     const AssociativeArray* get_associative_array(const std::string& name) const;
     bool has_any_nameref() const;
+    static std::optional<long long> parse_decimal_index(std::string_view text);
     std::string quote_associative_subscript(std::string reference) const;
     std::vector<std::pair<std::string, std::string>> get_array_entries(
         const std::string& name) const;

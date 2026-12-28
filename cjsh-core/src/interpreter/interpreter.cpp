@@ -1046,13 +1046,18 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
             return {};
         }
         auto* self = static_cast<ShellScriptInterpreter*>(context);
+        const std::string_view subscript_expr =
+            name_view.substr(bracket + 1, name_view.size() - bracket - 2);
+        // A name reference can evaluate another subscript.
+        if (VariableManager::parse_decimal_index(subscript_expr) &&
+            !self->variable_manager.has_any_nameref()) {
+            return {};
+        }
         const std::string base(name_view.substr(0, bracket));
         const std::string resolved_base = self->variable_manager.write_target_name(base);
         if (self->variable_manager.is_associative_array(resolved_base)) {
             return {};
         }
-        const std::string_view subscript_expr =
-            name_view.substr(bracket + 1, name_view.size() - bracket - 2);
         if (subscript_expr == "@" || subscript_expr == "*") {
             return {};
         }

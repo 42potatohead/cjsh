@@ -2893,6 +2893,20 @@ bool VariableManager::parse_array_reference(const std::string& target,
     return true;
 }
 
+std::optional<long long> VariableManager::parse_decimal_index(std::string_view text) {
+    if (text.empty() || text.front() < '0' || text.front() > '9' ||
+        (text.front() == '0' && text.size() > 1)) {
+        return std::nullopt;
+    }
+    long long value = 0;
+    const char* end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) {
+        return std::nullopt;
+    }
+    return value;
+}
+
 std::optional<long long> VariableManager::evaluate_array_index_expression(
     std::string_view expr, const IndexedArray* array, bool* out_of_bounds) const {
     std::string_view trimmed = trim_ascii_view(expr);
@@ -2920,14 +2934,8 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
         return std::nullopt;
     }
 
-    if (trimmed[0] >= '0' && trimmed[0] <= '9' && (trimmed[0] != '0' || trimmed.size() == 1)) {
-        long long value = 0;
-        const char* begin = trimmed.data();
-        const char* end = begin + trimmed.size();
-        const auto parsed = std::from_chars(begin, end, value);
-        if (parsed.ec == std::errc{} && parsed.ptr == end && value >= 0) {
-            return checked_index(value);
-        }
+    if (const auto value = parse_decimal_index(trimmed)) {
+        return checked_index(*value);
     }
 
     if (is_valid_identifier(trimmed)) {

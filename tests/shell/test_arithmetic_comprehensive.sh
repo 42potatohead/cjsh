@@ -58,10 +58,11 @@ expect_output() {
     expected=$3
     TOTAL=$((TOTAL + 1))
     output=$("$CJSH_PATH" -c "$script" 2>&1)
-    if [ "$output" = "$expected" ]; then
+    rc=$?
+    if [ "$rc" -eq 0 ] && [ "$output" = "$expected" ]; then
         pass "$desc"
     else
-        fail "$desc" "expected: [$expected], got: [$output]"
+        fail "$desc" "expected [$expected] with status 0, got [$output] with status $rc"
     fi
 }
 
@@ -272,6 +273,36 @@ expect_output "Arithmetic variable reads preserve numeric forms and evaluate exp
 expect_output "Array elements in arithmetic" \
     'a=(5 6); ((a[1]+=10)); echo $((a[0]*a[1])) ${a[1]}' \
     "80 16"
+
+expect_output "A leading zero selects an octal index" \
+    'a=(1 2 3 4 5 6 7 8 9 10 11); echo "$((a[010]+=a[10])):${a[8]}:${a[10]}"' \
+    "20:20:11"
+
+expect_output "A decimal index can share an expression with other bases" \
+    'a=(5 7); echo "$((a[0] += a[0x1] + a[2#1])):${a[0]}"' \
+    "19:19"
+
+expect_output "An index with a decimal prefix evaluates the full expression once" \
+    'a=(2 3 5); i=0; echo "$((a[1+i++] += a[0])):$i:${a[1]}"' \
+    "5:1:5"
+
+expect_output "Associative arrays keep leading zeros in keys" \
+    'declare -A a; a[010]=2; a[10]=3; echo "$((a[010]+=a[10])):${a[010]}:${a[10]}"' \
+    "5:5:3"
+
+expect_output "Fixed indices follow the array name reference" \
+    'a=(4 7 9); declare -n x=a; echo "$((x[1]+=x[0])):${a[1]}"' \
+    "11:11"
+
+expect_output "The largest signed index keeps its value" \
+    'a[9223372036854775807]=17; echo "$((a[9223372036854775807]))"' \
+    "17"
+
+expect_output "An index past the signed range uses shell arithmetic" \
+    'a=(3 4); echo "$((a[18446744073709551615]))"' \
+    "4"
+
+expect_exit "An invalid octal index fails" 'a=(5 7); echo "$((a[08]))"' 1
 
 expect_output "A compound assignment evaluates each subscript once" \
     'a=(2 3 4); i=0; echo "$((a[i++] += a[i++] * a[i++]))" "$i" "${a[*]}"' \

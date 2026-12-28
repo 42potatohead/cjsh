@@ -1068,6 +1068,94 @@ void Shell::apply_abbreviations_to_line_editor() {
     }
 }
 
+bool Shell::is_session_interactive_option(ShellOption option) {
+    switch (option) {
+        case ShellOption::Monitor:
+        case ShellOption::Vi:
+        case ShellOption::Emacs:
+        case ShellOption::History:
+        case ShellOption::Hashall:
+        case ShellOption::Noexec:
+        case ShellOption::LoginShell:
+        case ShellOption::Ignoreeof:
+            return true;
+        default:
+            return false;
+    }
+}
+
+Shell::OptionSnapshot Shell::capture_option_snapshot() const {
+    OptionSnapshot snapshot;
+    snapshot.values = shell_options;
+    snapshot.explicit_flags = explicit_shell_options;
+    snapshot.zsh_options = zsh.options;
+    snapshot.extglob = config::extglob_enabled;
+    snapshot.history_expansion = config::history_expansion_enabled;
+    return snapshot;
+}
+
+void Shell::apply_scoped_dialect_options(config::ShellDialect target,
+                                         const config::StickyDialectPtr& context) {
+    zsh.options = context ? context->zsh_options : config::ZshOptionState{};
+    for (size_t i = 0; i < static_cast<size_t>(ShellOption::Count); ++i) {
+        const auto option = static_cast<ShellOption>(i);
+        if (is_session_interactive_option(option)) {
+            continue;
+        }
+        shell_options[i] = false;
+        explicit_shell_options[i] = false;
+    }
+    config::extglob_enabled = (target == config::ShellDialect::Ksh93);
+    if (!context) {
+        return;
+    }
+    for (const auto& [option, value] : context->option_overrides) {
+        if (!is_session_interactive_option(option)) {
+            change_shell_option(option, value);
+        }
+    }
+}
+
+std::vector<std::pair<ShellOption, bool>> Shell::collect_scoped_option_overrides(
+    config::ShellDialect target) const {
+    std::vector<std::pair<ShellOption, bool>> overrides;
+    for (size_t i = 0; i < static_cast<size_t>(ShellOption::Count); ++i) {
+        const auto option = static_cast<ShellOption>(i);
+        if (is_session_interactive_option(option) || !explicit_shell_options[i]) {
+            continue;
+        }
+        if (option == ShellOption::Extglob) {
+            const bool current =
+                target == config::ShellDialect::Zsh ? shell_options[i] : config::extglob_enabled;
+            const bool default_val = (target == config::ShellDialect::Ksh93);
+            if (current != default_val) {
+                overrides.emplace_back(option, current);
+            }
+            continue;
+        }
+        if (option == ShellOption::HistExpand) {
+            overrides.emplace_back(option, config::history_expansion_enabled);
+            continue;
+        }
+        overrides.emplace_back(option, shell_options[i]);
+    }
+    return overrides;
+}
+
+void Shell::restore_option_snapshot(const OptionSnapshot& snapshot) {
+    for (size_t i = 0; i < static_cast<size_t>(ShellOption::Count); ++i) {
+        const auto option = static_cast<ShellOption>(i);
+        if (is_session_interactive_option(option)) {
+            continue;
+        }
+        shell_options[i] = snapshot.values[i];
+        explicit_shell_options[i] = snapshot.explicit_flags[i];
+    }
+    zsh.options = snapshot.zsh_options;
+    config::extglob_enabled = snapshot.extglob;
+    config::history_expansion_enabled = snapshot.history_expansion;
+}
+
 // apply options in invocation order so repeated settings have last-option-wins
 // behavior and use the same side effects as later set or shopt commands.
 void Shell::apply_startup_options(const std::vector<std::pair<std::string, bool>>& options) {

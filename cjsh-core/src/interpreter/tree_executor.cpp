@@ -3294,12 +3294,13 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             definition->tree_list = std::make_shared<const syntax::List>(std::move(list));
             definition->function_keyword = command.function_keyword;
             if (config::is_zsh_mode()) {
-                definition->emulation = shell->zsh.sticky;
+                definition->emulation = shell->zsh.options.sticky;
             }
             definition->header_lines = count_lines(source, command.span.begin, begin);
             definition->tree_line = line + definition->header_lines;
             definition->defined_source =
                 !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
+            definition->sticky_dialect = config::sticky_dialect_for_definitions();
             functions[command.name] = std::move(definition);
             // As in Bash, allexport also exports each function that the shell defines.
             if (exported_function_manager_is(command.name) ||

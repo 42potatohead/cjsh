@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -49,27 +50,15 @@
 #include "shell_env.h"
 #include "trap_command.h"
 
-int source_command(const std::vector<std::string>& args) {
-    const bool invoked_as_source = !args.empty() && args[0] == "source";
-    const std::string command_name = invoked_as_source ? "source" : ".";
-    if (config::is_posix_mode() && invoked_as_source) {
-        print_error({ErrorType::INVALID_ARGUMENT,
-                     "source",
-                     "'source' is disabled in POSIX mode. Use '.' instead.",
-                     {}});
-        return 1;
-    }
-    if (builtin_handle_help(args,
-                            {"Usage: " + command_name + " [-p PATH] [--] FILE [ARG ...]",
-                             "Execute commands from FILE in the current shell environment.",
-                             "  -p PATH  find FILE in the directories of PATH, not of $PATH"})) {
-        return 0;
-    }
+namespace {
+
+int execute_source_impl(const std::vector<std::string>& args, const std::string& command_name,
+                        bool allow_p_option) {
     size_t file_index = 1;
     std::vector<BuiltinParsedShortOption> options;
     if (!builtin_parse_short_options_ex(
             args, file_index, command_name,
-            [](char option) { return option == 'p' && !config::is_posix_mode(); },
+            [allow_p_option](char option) { return option == 'p' && allow_p_option; },
             [](char option) { return option == 'p'; }, options)) {
         return posix_special_builtin_error(2);
     }
@@ -146,4 +135,82 @@ int source_command(const std::vector<std::string>& args) {
         trap_manager_execute_return_trap(status, true);
     }
     return status;
+}
+
+}  // namespace
+
+int source_file_in_dialect(config::ShellDialect dialect, const std::vector<std::string>& args,
+                           size_t start_index, const std::string& command_name) {
+    if (!shell || !shell->get_interpreter()) {
+        print_error({ErrorType::FATAL_ERROR, command_name, "shell not initialized properly", {}});
+        return 1;
+    }
+    std::vector<std::string> forwarded;
+    forwarded.reserve(args.size() > start_index ? (args.size() - start_index + 1) : 1);
+    forwarded.push_back(command_name);
+    if (start_index < args.size()) {
+        forwarded.insert(forwarded.end(), args.begin() + static_cast<std::ptrdiff_t>(start_index),
+                         args.end());
+    }
+    config::ScopedDialect dialect_scope(dialect, true, true);
+    const int status =
+        execute_source_impl(forwarded, command_name, !config::uses_posix_grammar(dialect));
+    if (status != 0 || cjsh_env::exit_requested()) {
+        dialect_scope.discard_captured_options();
+    }
+    if (!cjsh_env::exit_requested()) {
+        shell->get_interpreter()->clear_input_stop();
+    }
+    return status;
+}
+
+int source_command(const std::vector<std::string>& args) {
+    const bool invoked_as_source = !args.empty() && args[0] == "source";
+    const std::string command_name = invoked_as_source ? "source" : ".";
+    if (config::is_posix_mode() && invoked_as_source) {
+        print_error({ErrorType::INVALID_ARGUMENT,
+                     "source",
+                     "'source' is disabled in POSIX mode. Use '.' instead.",
+                     {}});
+        return 1;
+    }
+    if (builtin_handle_help(
+            args, {"Usage: " + command_name + " [--dialect NAME] [-p PATH] [--] FILE [ARG ...]",
+                   "Execute commands from FILE in the current shell environment.",
+                   "  --dialect NAME  evaluate FILE in a scoped dialect (native cjsh mode only)",
+                   "  -p PATH         find FILE in the directories of PATH, not of $PATH"})) {
+        return 0;
+    }
+
+    if (config::shell_dialect() == config::ShellDialect::Cjsh && args.size() > 1) {
+        std::optional<std::string> dialect_arg;
+        size_t next_index = 1;
+        if (args[1] == "--dialect") {
+            if (args.size() < 3) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             command_name,
+                             "--dialect requires a dialect name",
+                             {}});
+                return 2;
+            }
+            dialect_arg = args[2];
+            next_index = 3;
+        } else if (args[1].rfind("--dialect=", 0) == 0) {
+            dialect_arg = args[1].substr(10);
+            next_index = 2;
+        }
+        if (dialect_arg.has_value()) {
+            const auto parsed = config::parse_shell_dialect(*dialect_arg);
+            if (!parsed.has_value()) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             command_name,
+                             "invalid dialect: " + *dialect_arg,
+                             {"Valid dialects: cjsh, posix, sh, bash, dash, ksh93, zsh"}});
+                return 2;
+            }
+            return source_file_in_dialect(*parsed, args, next_index, command_name);
+        }
+    }
+
+    return execute_source_impl(args, command_name, !config::is_posix_mode());
 }

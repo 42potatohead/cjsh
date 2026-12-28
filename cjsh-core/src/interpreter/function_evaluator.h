@@ -37,6 +37,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "shell_dialect.h"
 #include "syntax_tree.h"
 
 struct ZshEmulation;
@@ -65,6 +66,7 @@ struct FunctionDefinition {
     size_t tree_line = 0;
     size_t header_lines = 0;
     std::string defined_source;
+    config::StickyDialectPtr sticky_dialect;
 };
 
 using FunctionMap = std::unordered_map<std::string, std::shared_ptr<FunctionDefinition>>;

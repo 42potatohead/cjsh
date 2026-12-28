@@ -31,8 +31,14 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
+#include <utility>
+#include <vector>
+
+enum class ShellOption : std::uint8_t;
+struct ZshEmulation;
 
 namespace config {
 
@@ -45,22 +51,85 @@ enum class ShellDialect : std::uint8_t {
     Zsh
 };
 
+struct ZshOptionState {
+    std::string_view emulation = "zsh";
+    std::shared_ptr<const ::ZshEmulation> sticky;
+};
+
+// Captures the target dialect and init-time explicit script-option overrides for
+// functions, traps, bindings, completions, and prompt variables created in one
+// scoped dialect evaluation.
+struct StickyDialectContext {
+    ShellDialect dialect = ShellDialect::Cjsh;
+    std::vector<std::pair<::ShellOption, bool>> option_overrides;
+    ZshOptionState zsh_options;
+};
+
+using StickyDialectPtr = std::shared_ptr<const StickyDialectContext>;
+
 namespace detail {
 extern std::atomic<ShellDialect> current_dialect;
+extern std::atomic<ShellDialect> session_dialect;
 }  // namespace detail
 
 inline ShellDialect shell_dialect() {
     return detail::current_dialect.load(std::memory_order_relaxed);
 }
 
+inline ShellDialect session_dialect() {
+    return detail::session_dialect.load(std::memory_order_relaxed);
+}
+
 void set_shell_dialect(ShellDialect dialect);
 void set_posix_mode(bool enabled);
 std::optional<ShellDialect> parse_shell_dialect(std::string_view name);
+const char* shell_dialect_name(ShellDialect dialect);
 const char* shell_dialect_name();
 int syntax_error_status(bool sourced_file = false);
 
+bool in_scoped_dialect();
+StickyDialectPtr active_sticky_dialect();
+StickyDialectPtr sticky_dialect_for_definitions();
+
+// RAII boundary that pushes a temporary dialect, isolates script-behavior
+// options, stamps deferred definitions when requested, and restores outer state
+// on exit.
+class ScopedDialect {
+   public:
+    explicit ScopedDialect(ShellDialect target, bool stamp_definitions = true,
+                           bool capture_option_overrides = false);
+    explicit ScopedDialect(StickyDialectPtr sticky, bool stamp_definitions = true);
+    ~ScopedDialect();
+
+    ScopedDialect(const ScopedDialect&) = delete;
+    ScopedDialect& operator=(const ScopedDialect&) = delete;
+    ScopedDialect(ScopedDialect&&) = delete;
+    ScopedDialect& operator=(ScopedDialect&&) = delete;
+
+    // Temporarily restore the outer session dialect and options (for unstamped
+    // session hooks invoked while inside a scoped dialect).
+    struct SessionTag {};
+    static constexpr SessionTag kSession{};
+    explicit ScopedDialect(SessionTag);
+
+    // Discard captured init-time option overrides (for example, after a failed
+    // scoped eval or source).
+    void discard_captured_options();
+    StickyDialectPtr sticky_context() const;
+
+   private:
+    bool active_ = false;
+    bool capture_overrides_ = false;
+    ShellDialect target_dialect_ = ShellDialect::Cjsh;
+    std::shared_ptr<StickyDialectContext> mutable_context_;
+    StickyDialectPtr context_;
+};
+
 constexpr bool uses_posix_grammar(ShellDialect dialect) {
     return dialect == ShellDialect::Posix || dialect == ShellDialect::Dash;
+}
+inline bool is_session_posix_mode() {
+    return uses_posix_grammar(session_dialect());
 }
 constexpr bool supplies_pipestatus(ShellDialect dialect) {
     return dialect == ShellDialect::Cjsh || dialect == ShellDialect::Bash ||

@@ -192,6 +192,7 @@ constexpr ZshOption zsh_options[] = {
     {"cdablevars", ShellOption::CdableVars, 'T'},
     {"clobber", ShellOption::Noclobber, 'C', true, true},
     {"clobberempty", ShellOption::ClobberEmpty},
+    {"emacs", ShellOption::Emacs},
     {"errexit", ShellOption::Errexit, 'e'},
     {"exec", ShellOption::Noexec, 'n', true, true},
     {"extendedglob", ShellOption::Extglob},
@@ -226,6 +227,7 @@ constexpr ZshOption zsh_options[] = {
     {"shwordsplit", ShellOption::ShWordSplit, 'y'},
     {"unset", ShellOption::Nounset, 'u', true, true},
     {"verbose", ShellOption::Verbose, 'v'},
+    {"vi", ShellOption::Vi},
     {"xtrace", ShellOption::Xtrace, 'x'},
     {"zle", ShellOption::Zle}};
 
@@ -270,6 +272,8 @@ bool reset_option(ShellOption option, bool all) {
         case ShellOption::Zle:
         case ShellOption::Monitor:
             return false;
+        case ShellOption::Emacs:
+        case ShellOption::Vi:
         case ShellOption::AutoList:
         case ShellOption::Beep:
         case ShellOption::ClobberEmpty:
@@ -294,7 +298,7 @@ bool reset_option(ShellOption option, bool all) {
 }
 
 void apply_emulation(Shell& owner, const ZshEmulation& mode) {
-    owner.zsh.emulation = mode.name;
+    owner.zsh.options.emulation = mode.name;
     for (const auto& entry : zsh_options) {
         if (reset_option(entry.option, mode.reset)) {
             const bool value = emulation_default(entry, mode.name) != entry.inverted;
@@ -312,21 +316,25 @@ void apply_emulation(Shell& owner, const ZshEmulation& mode) {
 Shell::ZshOptionScope::ZshOptionScope(Shell& owner,
                                       const std::shared_ptr<const ZshEmulation>& sticky)
     : owner(owner),
-      emulation(owner.zsh.emulation),
-      previous(owner.zsh.sticky),
+      emulation(owner.zsh.options.emulation),
+      previous(owner.zsh.options.sticky),
       values(owner.shell_options),
       explicit_values(owner.explicit_shell_options),
       restore(sticky && sticky != previous) {
     if (restore) {
-        owner.zsh.sticky = sticky;
+        owner.zsh.options.sticky = sticky;
         apply_emulation(owner, *sticky);
     }
 }
 
 Shell::ZshOptionScope::~ZshOptionScope() {
-    owner.zsh.sticky = previous;
+    owner.zsh.options.sticky = previous;
     if (restore || owner.get_shell_option(ShellOption::LocalOptions)) {
-        owner.zsh.emulation = emulation;
+        owner.zsh.options.emulation = emulation;
+        const size_t vi = static_cast<size_t>(ShellOption::Vi);
+        if (owner.shell_options[vi] != values[vi]) {
+            owner.set_shell_option(ShellOption::Vi, values[vi]);
+        }
         for (const auto& entry : zsh_options) {
             const size_t index = static_cast<size_t>(entry.option);
             if (entry.option == ShellOption::Monitor &&
@@ -366,7 +374,8 @@ char option_letter(const ZshOption& entry, std::string_view mode) {
 
 std::optional<ZshOption> zsh_option(char flag) {
     for (auto entry : zsh_options) {
-        if (flag != 0 && option_letter(entry, shell ? shell->zsh.emulation : "zsh") == flag) {
+        if (flag != 0 &&
+            option_letter(entry, shell ? shell->zsh.options.emulation : "zsh") == flag) {
             entry.inverted = entry.flag_inverted;
             return entry;
         }
@@ -377,7 +386,7 @@ std::optional<ZshOption> zsh_option(char flag) {
 std::string zsh_option_flags(const Shell& owner) {
     std::string flags;
     for (const auto& entry : zsh_options) {
-        const char flag = option_letter(entry, owner.zsh.emulation);
+        const char flag = option_letter(entry, owner.zsh.options.emulation);
         if (flag && owner.get_shell_option(entry.option) != entry.flag_inverted) {
             flags += flag;
         }
@@ -413,7 +422,7 @@ std::optional<ZshOption> zsh_option(const std::string& name) {
 
 void print_zsh_options(const Shell& owner, bool reusable) {
     for (const auto& entry : zsh_options) {
-        const bool default_on = emulation_default(entry, owner.zsh.emulation);
+        const bool default_on = emulation_default(entry, owner.zsh.options.emulation);
         const std::string name = (default_on ? "no" : "") + std::string(entry.name);
         const bool changed = (owner.get_shell_option(entry.option) != entry.inverted) != default_on;
         if (reusable) {
@@ -508,7 +517,7 @@ int setopt_command(const std::vector<std::string>& args, Shell* shell) {
     if (args.size() == 1) {
         for (const auto& entry : zsh_options) {
             const bool enabled = shell->get_shell_option(entry.option) != entry.inverted;
-            const bool default_on = emulation_default(entry, shell->zsh.emulation);
+            const bool default_on = emulation_default(entry, shell->zsh.options.emulation);
             if ((enabled != default_on) == enable) {
                 std::cout << (default_on ? "no" : "") << entry.name << '\n';
             }
@@ -527,7 +536,7 @@ int emulate_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
     if (args.size() == 1) {
-        std::cout << shell->zsh.emulation << '\n';
+        std::cout << shell->zsh.options.emulation << '\n';
         return 0;
     }
     const auto error = [](const std::string& message) {

@@ -657,6 +657,17 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
         // A local variable hides the dynamic value, as in Bash.
         return find_local_frame(std::string(name)) >= local_variable_stack.size();
     }
+    if (name == "COMP_WORDBREAKS") {
+        return config::is_bash_mode() && unset_dynamic_scalars_.count(name) == 0 &&
+               find_local_frame("COMP_WORDBREAKS") >= local_variable_stack.size() &&
+               !has_global_scalar_binding("COMP_WORDBREAKS");
+    }
+    if ((name == "GID" || name == "EGID") && config::is_zsh_mode()) {
+        return !has_global_scalar_binding(std::string(name));
+    }
+    if ((name == "UID" || name == "EUID") && !config::is_ksh_mode()) {
+        return !has_global_scalar_binding(std::string(name));
+    }
     return (name == "ZSH_SUBSHELL" && config::is_zsh_mode()) ||
            (name == "HISTCMD" && !config::is_ksh_mode()) ||
            ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
@@ -679,6 +690,21 @@ std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string
     }
     if (name == "BASHPID") {
         return std::to_string(getpid());
+    }
+    if (name == "COMP_WORDBREAKS") {
+        return std::string(" \t\n\"'><=;|&(:");
+    }
+    if (name == "UID") {
+        return std::to_string(getuid());
+    }
+    if (name == "EUID") {
+        return std::to_string(geteuid());
+    }
+    if (name == "GID") {
+        return std::to_string(getgid());
+    }
+    if (name == "EGID") {
+        return std::to_string(getegid());
     }
     if (name == "SECONDS") {
         const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
@@ -982,7 +1008,47 @@ void VariableManager::store_global_scalar(const std::string& name, const std::st
         if (!global_nameref_variables.empty()) {
             (void)global_nameref_variables.erase(name);
         }
+        record_global_variable_write(name);
     }
+}
+
+void VariableManager::record_global_variable_write(std::string_view name) {
+    if (name.empty()) {
+        return;
+    }
+    const char first = name.front();
+    if (first == 'P') {
+        if (name == "PIPESTATUS") {
+            pipestatus_from_executor_ = false;
+            return;
+        }
+        if (name == "PS0" || name == "PS1" || name == "PS2" || name == "PROMPT_COMMAND" ||
+            name == "PROMPT" || name == "PROMPT2") {
+            set_prompt_variable_dialect(name, config::sticky_dialect_for_definitions());
+        }
+        return;
+    }
+    if (first == 'R' && (name == "RPROMPT" || name == "RPS1")) {
+        set_prompt_variable_dialect(name, config::sticky_dialect_for_definitions());
+    }
+}
+
+config::StickyDialectPtr VariableManager::get_prompt_variable_dialect(std::string_view name) const {
+    const auto it = prompt_var_dialects_.find(std::string(name));
+    return it == prompt_var_dialects_.end() ? nullptr : it->second;
+}
+
+void VariableManager::set_prompt_variable_dialect(std::string_view name,
+                                                  config::StickyDialectPtr dialect) {
+    if (dialect) {
+        prompt_var_dialects_[std::string(name)] = std::move(dialect);
+    } else {
+        (void)prompt_var_dialects_.erase(std::string(name));
+    }
+}
+
+void VariableManager::clear_prompt_variable_dialect(std::string_view name) {
+    (void)prompt_var_dialects_.erase(std::string(name));
 }
 
 void VariableManager::set_pipeline_status_array(const std::vector<int>& statuses) {
@@ -993,6 +1059,7 @@ void VariableManager::set_pipeline_status_array(const std::vector<int>& statuses
     if (statuses.empty()) {
         global_array_variables.erase(name);
         remove_global_scalar_binding(name);
+        pipestatus_from_executor_ = true;
         return;
     }
     auto& array = prepare_indexed_array(name, false, false);
@@ -1000,6 +1067,7 @@ void VariableManager::set_pipeline_status_array(const std::vector<int>& statuses
     for (int status : statuses) {
         array.emplace(index++, std::to_string(status));
     }
+    pipestatus_from_executor_ = true;
 }
 
 bool VariableManager::assign_variable(const std::string& target, const std::string& value,
@@ -1058,6 +1126,7 @@ bool VariableManager::append_to_variable(const std::string& target, std::string_
                 cjsh_filesystem::reset_path_hash();
             }
             cjsh_env::mirror_set_to_process_env(target, it->second);
+            record_global_variable_write(target);
             return true;
         }
     }
@@ -1079,6 +1148,7 @@ bool VariableManager::append_to_variable(const std::string& target, std::string_
     if (!global_nameref_variables.empty()) {
         (void)global_nameref_variables.erase(parsed.name);
     }
+    record_global_variable_write(parsed.name);
     return true;
 }
 
@@ -1265,6 +1335,9 @@ bool VariableManager::assign_array_literal(const std::string& name,
         set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
     }
     hide_exported_array(name, frame);
+    if (!local_scope) {
+        record_global_variable_write(name);
+    }
     return true;
 }
 
@@ -1342,6 +1415,9 @@ bool VariableManager::set_indexed_array_elements(const std::string& name,
             transform_assigned_value(name, frame, {}, elements[i], false);
     }
     normalize_unique_indexed_array(name, frame, target);
+    if (!local_scope) {
+        record_global_variable_write(name);
+    }
     return true;
 }
 
@@ -2030,10 +2106,15 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
     }
 
     bool removed = false;
-    if (is_assignable_dynamic_scalar(parsed.name) || is_line_number(parsed.name)) {
+    if (is_assignable_dynamic_scalar(parsed.name) || is_line_number(parsed.name) ||
+        parsed.name == "COMP_WORDBREAKS") {
         (void)unset_dynamic_scalars_.insert(parsed.name);
         removed = true;
     }
+    if (parsed.name == "PIPESTATUS") {
+        pipestatus_from_executor_ = false;
+    }
+    clear_prompt_variable_dialect(parsed.name);
     if (global_declared_unset.erase(parsed.name) > 0) {
         removed = true;
     }
@@ -3232,6 +3313,9 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     elem = transform_assigned_value(name, frame, elem, value, append);
     hide_exported_array(name, frame);
     normalize_unique_indexed_array(name, frame, target);
+    if (!local_scope) {
+        record_global_variable_write(name);
+    }
     return true;
 }
 

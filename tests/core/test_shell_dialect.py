@@ -578,6 +578,16 @@ f""",
         ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
     ],
     "zsh": SHARED_CASES + [
+        ('for name in vi emacs; do [[ -o $name ]] && echo $name:on || echo $name:off; done;set -o vi; echo $?; set -o emacs;echo $?',
+         'vi:off\nemacs:off\n0\n0\n'),
+        ('s(){ for m in vi emacs; do [[ -o $m ]] && echo -n +$m || echo -n -$m; done; echo; }; s;setopt vi; s; setopt emacs; s; unsetopt emacs; s; unsetopt vi; s; setopt vi emacs; s',
+         '-vi-emacs\n+vi-emacs\n-vi+emacs\n-vi-emacs\n-vi-emacs\n-vi+emacs\n'),
+        ('setopt vi; emulate sh; [[ -o vi ]] && echo vi; emulate -R zsh; [[ -o vi ]] && echo vi; echo done',
+         'vi\ndone\n'),
+        ('setopt emacs; f() { setopt localoptions vi; [[ -o vi && ! -o emacs ]] && echo vi; }; f; [[ -o emacs && ! -o vi ]] && echo emacs; :',
+         'vi\nemacs\n'),
+        ('set -o vi; [[ -o vi ]] && echo yes; set -o emacs; [[ ! -o vi && -o emacs ]] && echo emacs; set +o emacs; [[ ! -o emacs && ! -o vi ]] && echo none; :',
+         'yes\nemacs\nnone\n'),
         ('setopt -Fy; [[ -o noglob && -o shwordsplit ]] && echo yes; unsetopt -F; [[ -o glob ]] && echo done',
          'yes\ndone\n'),
         ('setopt -oSH_WORD_SPLIT; [[ -o shwordsplit ]] && echo yes; setopt +y; [[ ! -o shwordsplit ]] && echo off',
@@ -2430,6 +2440,229 @@ c_c
     native("bash mode caller builtin reports stack frame",
            'inner() { caller 0; }; outer() { inner; }; outer | grep -q "outer" && echo ok',
            "ok\n", flags=bash)
+
+    # Scoped and sticky per-script dialects.
+    native("scoped eval restores native cjsh dialect",
+           'cjshopt dialect eval bash "cjshopt dialect status"; cjshopt dialect status',
+           "bash\ncjsh\n")
+    native("native eval --dialect shorthand works",
+           'eval --dialect zsh "cjshopt dialect status"; cjshopt dialect status',
+           "zsh\ncjsh\n")
+    native("native eval --dialect=NAME shorthand works",
+           'eval --dialect=posix "cjshopt dialect status"; cjshopt dialect status',
+           "posix\ncjsh\n")
+    native("non-native dialects reject eval --dialect",
+           'eval --dialect bash "echo bad" 2>/dev/null; echo $?',
+           "2\n", flags=bash)
+    native("posix mode allows cjshopt dialect eval without changing session",
+           r'cjshopt dialect eval bash "a=(x y); echo \${a[1]}"; cjshopt dialect status',
+           "y\nposix\n", flags=("--posix",))
+    native("sticky functions across bash posix zsh ksh93 dash in one native cjsh session",
+           r'''
+eval --dialect bash '
+bash_fn() {
+    local pipes=("${PIPESTATUS[@]}")
+    local r=$RANDOM
+    [[ -n $r && $r -ge 0 && $r -le 32767 ]] || return 1
+    printf "bash:%s:%s:%s:%s\n" "$(cjshopt dialect status)" "${pipes[*]}" "${BASH_VERSINFO[0]}" "${COMP_WORDBREAKS:+set}"
+}
+'
+eval --dialect zsh '
+zsh_fn() {
+    local ps="${pipestatus[*]}"
+    local s="one two"
+    local -a a
+    a=(alpha beta)
+    set -- $s
+    print -r -- "zsh:$(cjshopt dialect status):$#:${a[1]}:${ps}:${GID:+gid}"
+}
+'
+eval --dialect posix '
+posix_fn() {
+    printf "posix:%s:%s\n" "$(cjshopt dialect status)" "${POSIXLY_CORRECT-unset}"
+}
+'
+eval --dialect ksh93 '
+ksh_fn() {
+    print -r -- "ksh:$(cjshopt dialect status):$((1.5 + 0.25))"
+}
+'
+eval --dialect dash '
+dash_fn() {
+    local -
+    set -f
+    printf "dash:%s\n" "$(cjshopt dialect status)"
+}
+'
+true | false
+bash_fn
+true | false
+zsh_fn
+posix_fn
+ksh_fn
+dash_fn
+printf "session:%s:%s:%s:%s\n" "$(cjshopt dialect status)" "${RANDOM-unset}" "${POSIXLY_CORRECT-unset}" "${COMP_WORDBREAKS-unset}"
+''',
+           "bash:bash:0 1:5:set\nzsh:zsh:1:alpha:0 1:gid\nposix:posix:1\nksh:ksh93:1.75\ndash:dash\nsession:cjsh:unset:unset:unset\n")
+    native("nested cross-dialect sticky call stack restores each frame",
+           r'''
+cjshopt dialect eval posix 'p_fn() { echo "p:$(cjshopt dialect status)"; }'
+cjshopt dialect eval zsh 'z_fn() { echo "z1:$(cjshopt dialect status)"; p_fn; echo "z2:$(cjshopt dialect status)"; }'
+cjshopt dialect eval bash 'b_fn() { echo "b1:$(cjshopt dialect status)"; z_fn; echo "b2:$(cjshopt dialect status)"; }'
+b_fn
+echo "top:$(cjshopt dialect status)"
+''',
+           "b1:bash\nz1:zsh\np:posix\nz2:zsh\nb2:bash\ntop:cjsh\n")
+    native("Zsh scripts keep separate emulations",
+           r'''
+cjshopt dialect eval zsh 'emulate sh; one() { emulate; [[ -o shwordsplit ]] && echo split; }'
+cjshopt dialect eval zsh 'two() { emulate; [[ ! -o shwordsplit ]] && echo joined; }'
+two
+one
+two
+cjshopt dialect status
+''',
+           "zsh\njoined\nsh\nsplit\nzsh\njoined\ncjsh\n")
+    native("Zsh sticky emulation restores local options",
+           r'''
+cjshopt dialect eval zsh 'emulate sh -c "inner() { emulate; }"; outer() { emulate -L zsh; inner; emulate; }'
+outer
+cjshopt dialect status
+''',
+           "sh\nzsh\ncjsh\n")
+    native("local Zsh EXIT restores the session trap",
+           r'''
+trap 'echo "outer:$(cjshopt dialect status)"' EXIT
+cjshopt dialect eval zsh 'z() { emulate -L zsh; trap "echo local" EXIT; }'
+z
+cjshopt dialect status
+''',
+           "local\ncjsh\nouter:cjsh\n")
+    native("local Zsh EXIT restores the trap dialect",
+           r'''
+cjshopt dialect eval bash 'trap "cjshopt dialect status" EXIT'
+cjshopt dialect eval zsh 'f() { emulate -L zsh; trap "echo local" EXIT; }'
+f
+echo done
+''',
+           "local\ndone\nbash\n")
+    native("nested Zsh evaluation restores its caller",
+           r'''
+cjshopt dialect eval zsh 'emulate sh; f() { emulate; cjshopt dialect eval zsh "emulate"; emulate; }'
+f
+cjshopt dialect eval zsh 'emulate'
+cjshopt dialect status
+''',
+           "sh\nzsh\nsh\nzsh\ncjsh\n")
+    native("Zsh functions restore each script emulation",
+           r'''
+cjshopt dialect eval zsh 'emulate sh; in_sh() { emulate; [[ -o shwordsplit ]] && echo split; }'
+cjshopt dialect eval zsh 'emulate zsh; in_zsh() { emulate; in_sh; emulate; }'
+in_zsh
+cjshopt dialect status
+''',
+           "zsh\nsh\nsplit\nzsh\ncjsh\n")
+    native("per-source sticky option isolation does not leak across scripts or to session",
+           r'''
+eval --dialect bash '
+shopt -s extglob
+fn_a() { shopt -q extglob && echo a=on || echo a=off; }
+'
+eval --dialect bash '
+fn_b() { shopt -q extglob && echo b=on || echo b=off; }
+'
+fn_a
+fn_b
+shopt -q extglob && echo outer=on || echo outer=off
+''',
+           "a=on\nb=off\nouter=off\n")
+    native("intra-script helper calls preserve live option changes within same sticky context",
+           r'''
+eval --dialect bash '
+inner_helper() { case $- in *f*) echo inner=noglob;; *) echo inner=glob;; esac; }
+outer_helper() { set -f; inner_helper; set +f; }
+'
+outer_helper
+case $- in *f*) echo top=noglob;; *) echo top=glob;; esac
+''',
+           "inner=noglob\ntop=glob\n")
+    native("scoped source and source --dialect handle positional args, return, and nested dot",
+           r'''
+cat <<'EOF' > child.bash
+nested_helper() { printf "nested:%s:%s\n" "$(cjshopt dialect status)" "${BASH_VERSINFO[0]}"; }
+EOF
+cat <<'EOF' > main.bash
+. ./child.bash
+from_source() { printf "src:%s:%s\n" "$(cjshopt dialect status)" "$1"; }
+printf "args:%s:%s\n" "$1" "$2"
+return 7
+EOF
+source --dialect bash ./main.bash one two
+echo "rc=$?"
+from_source ok
+nested_helper
+cjshopt dialect status
+''',
+           "args:one:two\nrc=7\nsrc:bash:ok\nnested:bash:5\ncjsh\n")
+    native("cjshopt dialect source posix works without POSIX source restriction",
+           r'''
+cat <<'EOF' > helper.sh
+posix_from_file() { printf "pfile:%s:%s\n" "$(cjshopt dialect status)" "${POSIXLY_CORRECT-unset}"; }
+EOF
+cjshopt dialect source posix ./helper.sh
+posix_from_file
+cjshopt dialect status
+''',
+           "pfile:posix:1\ncjsh\n")
+    native("cjshopt dialect run executes single command in target dialect",
+           'cjshopt dialect run zsh -- print -l alpha beta; cjshopt dialect status',
+           "alpha\nbeta\ncjsh\n")
+    native("cjshopt dialect functions lists only sticky functions sorted",
+           r'''
+plain_fn() { :; }
+cjshopt dialect eval zsh 'z_sticky() { :; }'
+cjshopt dialect eval bash 'a_sticky() { :; }'
+cjshopt dialect functions
+''',
+           "a_sticky: bash\nz_sticky: zsh\n")
+    native("sticky traps run in defining dialect when triggered from native cjsh",
+           r'''
+eval --dialect bash '
+trap '\''printf "dbg:%s:%s\n" "$(cjshopt dialect status)" "${BASH_VERSINFO[0]}"'\'' DEBUG
+'
+:
+trap - DEBUG
+cjshopt dialect status
+''',
+           "dbg:bash:5\ndbg:bash:5\ncjsh\n")
+    native("sticky posix cd still runs native cjsh chpwd hook in native session",
+           r'''
+mkdir sub
+hit=0
+on_cd() { [[ -d "$PWD" ]] && hit=$((hit + 1)); printf "hook:%s:%s\n" "$(cjshopt dialect status)" "$hit"; }
+hook add chpwd on_cd
+cjshopt dialect eval posix 'go_sub() { cd "$1"; }'
+go_sub sub
+printf "after:%s:%s\n" "$(cjshopt dialect status)" "$hit"
+''',
+           "hook:cjsh:1\nafter:cjsh:1\n")
+    native("user PIPESTATUS in zsh survives calling a sticky bash function",
+           r'''
+cjshopt dialect eval bash 'b_pipe() { true | false; printf "b:%s\n" "${PIPESTATUS[*]}"; }'
+PIPESTATUS=custom
+b_pipe
+printf "z:%s\n" "$PIPESTATUS"
+''',
+           "b:0 1\nz:custom\n", flags=("--dialect", "zsh"))
+    native("inner cjshopt dialect inside scoped eval does not leak to outer session",
+           r'''
+cjshopt dialect eval bash 'cjshopt dialect posix; cjshopt dialect status'
+cjshopt dialect status
+''',
+           "posix\ncjsh\n")
+    native("invalid dialect arguments return status 2 and preserve session",
+           'cjshopt dialect eval nope "echo hi" 2>/dev/null; echo $?; cjshopt dialect status',
+           "2\ncjsh\n")
 
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)

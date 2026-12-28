@@ -35,6 +35,8 @@
 #include <string>
 #include <vector>
 
+#include "shell_dialect.h"
+
 class Shell;
 
 class ZshTrapScope {
@@ -51,6 +53,7 @@ class ZshTrapScope {
         int signal;
         bool local;
         std::optional<std::string> action;
+        config::StickyDialectPtr dialect;
     };
     ZshTrapScope* previous;
     std::vector<Change> changes;

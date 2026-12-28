@@ -448,6 +448,10 @@ int ShellScriptInterpreter::execute_function_call(
 
     // keep the active definition alive if the body unsets or redefines itself.
     const auto function_definition = function->second;
+    std::optional<config::ScopedDialect> sticky_dialect_scope;
+    if (function_definition->sticky_dialect) {
+        sticky_dialect_scope.emplace(function_definition->sticky_dialect, true);
+    }
     std::optional<Shell::ZshOptionScope> zsh_options;
     std::optional<ZshTrapScope> zsh_traps;
     if (config::is_zsh_mode()) {
@@ -1298,6 +1302,24 @@ std::string ShellScriptInterpreter::function_source(const std::string& name) con
 
 bool ShellScriptInterpreter::has_function(const std::string& name) const {
     return function_evaluator::has_function(functions, name);
+}
+
+bool ShellScriptInterpreter::has_sticky_function_dialect(const std::string& name) const {
+    const auto it = functions.find(name);
+    return it != functions.end() && it->second != nullptr && it->second->sticky_dialect != nullptr;
+}
+
+std::vector<std::pair<std::string, config::ShellDialect>>
+ShellScriptInterpreter::get_sticky_function_dialects() const {
+    std::vector<std::pair<std::string, config::ShellDialect>> result;
+    for (const auto& [name, def] : functions) {
+        if (def != nullptr && def->sticky_dialect != nullptr) {
+            result.emplace_back(name, def->sticky_dialect->dialect);
+        }
+    }
+    std::sort(result.begin(), result.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    return result;
 }
 
 function_evaluator::FunctionMap::const_iterator ShellScriptInterpreter::resolve_function(

@@ -46,7 +46,9 @@
 #include <utility>
 #include <vector>
 
+#include "builtin.h"
 #include "error_out.h"
+#include "eval_command.h"
 #include "interpreter.h"
 #include "isocline/isocline.h"
 #include "numeric_utils.h"
@@ -54,6 +56,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "source_command.h"
 #include "status_line.h"
 #include "string_utils.h"
 
@@ -471,9 +474,96 @@ int exit_confirmation_command(const std::vector<std::string>& args) {
 }
 
 int dialect_command(const std::vector<std::string>& args) {
+    static const std::vector<std::string> usage_lines = {
+        "Usage: cjshopt dialect <cjsh|posix|sh|bash|dash|ksh93|zsh|status>",
+        "       cjshopt dialect eval <dialect> [--] STRING [STRING ...]",
+        "       cjshopt dialect source <dialect> [-p PATH] [--] FILE [ARG ...]",
+        "       cjshopt dialect run <dialect> [--] COMMAND [ARG ...]",
+        "       cjshopt dialect functions",
+        "Examples:",
+        "  cjshopt dialect status                         Show the active dialect",
+        "  cjshopt dialect bash                           Switch the session dialect to bash",
+        "  cjshopt dialect eval bash \"$(starship init bash)\"  Evaluate in scoped bash",
+        "  cjshopt dialect source posix ./helpers.sh      Source a file in scoped posix",
+        "  cjshopt dialect run zsh -- print -l a b        Run one command in scoped zsh",
+        "  cjshopt dialect functions                      List functions with sticky dialects"};
+
     if (args.size() == 1 || (args.size() == 2 && (args[1] == "status" || args[1] == "--status"))) {
         std::cout << config::shell_dialect_name() << '\n';
         return 0;
+    }
+    if (args.size() == 2 && (args[1] == "--help" || args[1] == "-h" || args[1] == "help")) {
+        for (const auto& line : usage_lines) {
+            std::cout << line << '\n';
+        }
+        return 0;
+    }
+    if (args[1] == "functions") {
+        if (args.size() != 2) {
+            print_error({ErrorType::INVALID_ARGUMENT, "cjshopt dialect",
+                         "functions does not accept additional arguments", usage_lines});
+            return 2;
+        }
+        if (shell && shell->get_interpreter()) {
+            for (const auto& [name, dialect] :
+                 shell->get_interpreter()->get_sticky_function_dialects()) {
+                std::cout << name << ": " << config::shell_dialect_name(dialect) << '\n';
+            }
+        }
+        return 0;
+    }
+    if (args[1] == "eval" || args[1] == "source" || args[1] == "run") {
+        const std::string& action = args[1];
+        if (args.size() < 3) {
+            print_error({ErrorType::INVALID_ARGUMENT, "cjshopt dialect " + action,
+                         "missing dialect name", usage_lines});
+            return 2;
+        }
+        const auto dialect = config::parse_shell_dialect(args[2]);
+        if (!dialect.has_value()) {
+            print_error({ErrorType::INVALID_ARGUMENT, "cjshopt dialect " + action,
+                         "invalid dialect: " + args[2], usage_lines});
+            return 2;
+        }
+        if (action == "eval") {
+            return eval_strings_in_dialect(*dialect, args, 3, shell.get());
+        }
+        if (action == "source") {
+            return source_file_in_dialect(*dialect, args, 3, "cjshopt dialect source");
+        }
+        size_t cmd_index = 3;
+        if (cmd_index < args.size() && args[cmd_index] == "--") {
+            ++cmd_index;
+        }
+        if (cmd_index >= args.size()) {
+            print_error({ErrorType::INVALID_ARGUMENT, "cjshopt dialect run",
+                         "missing command operand", usage_lines});
+            return 2;
+        }
+        if (!shell || !shell->get_interpreter()) {
+            print_error({ErrorType::FATAL_ERROR,
+                         "cjshopt dialect run",
+                         "shell not initialized properly",
+                         {}});
+            return 1;
+        }
+        std::vector<std::string> cmd_args(args.begin() + static_cast<std::ptrdiff_t>(cmd_index),
+                                          args.end());
+        config::ScopedDialect dialect_scope(*dialect, true, false);
+        auto* interpreter = shell->get_interpreter();
+        int status = 0;
+        const bool invoke_fn =
+            interpreter->has_function(cmd_args.front()) &&
+            (!config::is_posix_mode() || !is_posix_special_builtin(cmd_args.front()));
+        if (invoke_fn) {
+            status = interpreter->invoke_function(cmd_args);
+        } else {
+            status = shell->execute_command(std::move(cmd_args));
+        }
+        if (!cjsh_env::exit_requested()) {
+            interpreter->clear_input_stop();
+        }
+        return status;
     }
     if (args.size() == 2) {
         if (auto dialect = config::parse_shell_dialect(args[1])) {
@@ -481,10 +571,7 @@ int dialect_command(const std::vector<std::string>& args) {
             return 0;
         }
     }
-    print_error({ErrorType::INVALID_ARGUMENT,
-                 "cjshopt dialect",
-                 "invalid dialect",
-                 {"Usage: cjshopt dialect <cjsh|posix|sh|bash|dash|ksh93|zsh|status>"}});
+    print_error({ErrorType::INVALID_ARGUMENT, "cjshopt dialect", "invalid dialect", usage_lines});
     return 2;
 }
 

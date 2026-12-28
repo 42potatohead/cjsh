@@ -69,6 +69,7 @@ struct ActiveTrapFrame {
 
 struct TrapManagerState {
     std::unordered_map<int, std::string> traps;
+    std::unordered_map<int, config::StickyDialectPtr> trap_dialects;
     std::optional<std::unordered_map<int, std::string>> inherited_traps_for_display;
     std::unordered_map<int, struct sigaction> original_actions;
     std::vector<ActiveTrapFrame> active_trap_frames;
@@ -76,6 +77,7 @@ struct TrapManagerState {
     bool exit_trap_executed = false;
     bool has_exit_trap = false;
     std::string exit_trap_command;
+    config::StickyDialectPtr exit_trap_dialect;
     pid_t err_trap_pid = 0;
     pid_t exit_trap_pid = 0;
     pid_t debug_trap_pid = 0;
@@ -104,13 +106,17 @@ int read_current_shell_status() {
 }
 
 int execute_trap_body(Shell& owner, std::string_view command, int entry_status,
-                      size_t first_line = 0) {
+                      size_t first_line = 0, config::StickyDialectPtr sticky_dialect = nullptr) {
     auto* interpreter = owner.get_interpreter();
     if (!interpreter) {
         return 0;
     }
     // Copy command text so subshell reset or re-trapping cannot free active source text.
     const std::string owned_command(command);
+    std::optional<config::ScopedDialect> dialect_scope;
+    if (sticky_dialect) {
+        dialect_scope.emplace(std::move(sticky_dialect), true);
+    }
     auto& state = trap_manager_state();
     state.active_trap_frames.push_back(
         {entry_status, interpreter->function_scope_depth(), interpreter->source_scope_depth()});
@@ -184,6 +190,7 @@ void trap_manager_enter_subshell(TrapSubshell context) {
             ++it;
         } else {
             (void)state.original_actions.erase(signum);
+            (void)state.trap_dialects.erase(signum);
             it = state.traps.erase(it);
         }
     }
@@ -191,6 +198,7 @@ void trap_manager_enter_subshell(TrapSubshell context) {
     state.has_exit_trap = false;
     state.exit_trap_executed = false;
     state.exit_trap_command.clear();
+    state.exit_trap_dialect.reset();
     if (zsh) {
         state.err_trap_pid = state.debug_trap_pid = pid;
     } else {
@@ -205,7 +213,8 @@ void trap_manager_enter_subshell(TrapSubshell context) {
 }
 
 namespace {
-void trap_manager_set_trap(int signal, const std::string& command) {
+void trap_manager_set_trap(int signal, const std::string& command,
+                           config::StickyDialectPtr dialect) {
     if (signal == SIGKILL || signal == SIGSTOP) {
         return;
     }
@@ -220,6 +229,11 @@ void trap_manager_set_trap(int signal, const std::string& command) {
         }
     }
     state.traps[signal] = command;
+    if (dialect) {
+        state.trap_dialects[signal] = dialect;
+    } else {
+        (void)state.trap_dialects.erase(signal);
+    }
     if (signal == -2) {
         state.err_trap_pid = getpid();
     } else if (signal == -3) {
@@ -239,6 +253,7 @@ void trap_manager_set_trap(int signal, const std::string& command) {
     if (signal == 0) {
         state.has_exit_trap = true;
         state.exit_trap_command = command;
+        state.exit_trap_dialect = std::move(dialect);
         state.exit_trap_pid = getpid();
         return;
     }
@@ -258,6 +273,7 @@ void trap_manager_remove_trap(int signal) {
     auto& state = trap_manager_state();
     state.inherited_traps_for_display.reset();
     (void)state.traps.erase(signal);
+    (void)state.trap_dialects.erase(signal);
     auto original = state.original_actions.find(signal);
     if (original != state.original_actions.end()) {
         if (signal > 0 && config::interactive_mode && original->second.sa_handler == SIG_IGN) {
@@ -280,6 +296,7 @@ void trap_manager_remove_trap(int signal) {
     if (signal == 0) {
         state.has_exit_trap = false;
         state.exit_trap_command.clear();
+        state.exit_trap_dialect.reset();
     } else if (signal == -3) {
         g_has_debug_trap.store(false, std::memory_order_relaxed);
     } else if (signal == -4) {
@@ -300,10 +317,14 @@ void ZshTrapScope::remember(int signal) {
         return;
     }
     const bool local = signal == 0 || shell->get_shell_option(ShellOption::LocalTraps);
-    auto& change = changes.emplace_back(Change{signal, local, std::nullopt});
-    const auto& traps = trap_manager_state().traps;
-    if (const auto it = traps.find(signal); local && it != traps.end()) {
+    auto& change = changes.emplace_back(Change{signal, local, std::nullopt, nullptr});
+    const auto& state = trap_manager_state();
+    if (const auto it = state.traps.find(signal); local && it != state.traps.end()) {
         change.action = it->second;
+        if (const auto owner = state.trap_dialects.find(signal);
+            owner != state.trap_dialects.end()) {
+            change.dialect = owner->second;
+        }
     }
 }
 
@@ -330,7 +351,7 @@ ZshTrapScope::~ZshTrapScope() {
             trap_manager_state().zerr_name = zerr_name;
         }
         if (change.action) {
-            trap_manager_set_trap(change.signal, *change.action);
+            trap_manager_set_trap(change.signal, *change.action, change.dialect);
         } else {
             trap_manager_remove_trap(change.signal);
         }
@@ -342,7 +363,11 @@ void trap_manager_execute_trap(int signal) {
     auto it = state.traps.find(signal);
     if (it != state.traps.end() && (state.shell != nullptr)) {
         const int entry_status = read_current_shell_status();
-        execute_trap_body(*state.shell, it->second, entry_status);  // the lines start at 1
+        const auto dialect_it = state.trap_dialects.find(signal);
+        const auto trap_dialect =
+            dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
+        execute_trap_body(*state.shell, it->second, entry_status, 0,
+                          trap_dialect);  // the lines start at 1
         auto* interpreter = state.shell->get_interpreter();
         if (!cjsh_env::exit_requested() &&
             (interpreter == nullptr || !interpreter->control_flow_state().pending())) {
@@ -460,7 +485,8 @@ void trap_manager_execute_exit_trap() {
     // only an EXIT trap that it set itself.
     if (state.has_exit_trap && (state.shell != nullptr) && getpid() == state.exit_trap_pid) {
         const int entry_status = read_current_shell_status();
-        execute_trap_body(*state.shell, state.exit_trap_command, entry_status);
+        execute_trap_body(*state.shell, state.exit_trap_command, entry_status, 0,
+                          state.exit_trap_dialect);
     }
 }
 
@@ -527,7 +553,10 @@ int trap_manager_execute_debug_trap() {
             flag = false;
         }
     } reset_debug{state.executing_debug_trap};
-    return execute_trap_body(*state.shell, it->second, entry_status, trap_first_line);
+    const auto dialect_it = state.trap_dialects.find(-3);
+    const auto trap_dialect =
+        dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
+    return execute_trap_body(*state.shell, it->second, entry_status, trap_first_line, trap_dialect);
 }
 
 void trap_manager_execute_return_trap(int status, bool from_source, size_t finished_func_depth) {
@@ -556,8 +585,11 @@ void trap_manager_execute_return_trap(int status, bool from_source, size_t finis
             flag = false;
         }
     } reset_return{state.executing_return_trap};
+    const auto dialect_it = state.trap_dialects.find(-4);
+    const auto trap_dialect =
+        dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
     pipeline_status_utils::set_last_status_env(status);
-    execute_trap_body(*state.shell, it->second, status, trap_first_line);
+    execute_trap_body(*state.shell, it->second, status, trap_first_line, trap_dialect);
     if (!from_source && state.return_trap_func_depth == finished_func_depth &&
         finished_func_depth > 0) {
         // The caller of the function that set the trap also runs it, but later functions do not.
@@ -574,8 +606,11 @@ bool trap_manager_execute_err_trap(int status) {
     const size_t active_line = ActiveLineScope::current_line();
     const size_t trap_first_line = active_line > 0 ? active_line - 1 : 0;
     state.executing_err_trap = true;
+    const auto dialect_it = state.trap_dialects.find(-2);
+    const auto trap_dialect =
+        dialect_it == state.trap_dialects.end() ? nullptr : dialect_it->second;
     pipeline_status_utils::set_last_status_env(status);
-    execute_trap_body(*state.shell, it->second, status, trap_first_line);
+    execute_trap_body(*state.shell, it->second, status, trap_first_line, trap_dialect);
     pipeline_status_utils::set_last_status_env(status);
     state.executing_err_trap = false;
     return true;
@@ -780,7 +815,7 @@ int trap_command(const std::vector<std::string>& args) {
             if (signal == -2) {
                 trap_manager_state().zerr_name = args[operand] == "ZERR";
             }
-            trap_manager_set_trap(signal, command);
+            trap_manager_set_trap(signal, command, config::sticky_dialect_for_definitions());
         }
     }
     return 0;

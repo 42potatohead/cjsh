@@ -325,6 +325,19 @@ complete"
     fi
 done
 
+# cjsh stops runaway signal trap recursion in zsh mode too and still runs its EXIT trap.
+status=0
+OUT=$("$CJSH_PATH" --no-config --dialect zsh -c '
+    trap "echo exit-trap" EXIT
+    trap "kill -USR1 \$\$; echo not-reached" USR1; kill -USR1 $$; echo not-reached' 2>&1) ||
+    status=$?
+if [ "$status" -eq 1 ] && [ "$OUT" = "cjsh: runtime error: trap: maximum nesting depth exceeded
+exit-trap" ]; then
+    pass_test "cjsh trap nesting guard stops runaway USR1 recursion (--dialect zsh)"
+else
+    fail_test "cjsh trap nesting guard failed (--dialect zsh, got $status '$OUT')"
+fi
+
 while IFS='|' read -r script expected_status diagnostic; do
     status=0
     OUT=$("$CJSH_PATH" --no-config -c "$script" 2>&1) || status=$?

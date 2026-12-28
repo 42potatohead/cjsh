@@ -7719,7 +7719,7 @@ void ShellScriptInterpreter::assign_declaration_array(
                 }
                 *declaration_trace += cjsh_env::quote_trace_value(element.value) + " ";
             }
-            *declaration_trace += ")";
+            declaration_trace->push_back(')');
         } else {
             trace_array_assignment(text, array, source, expansion, true);
         }

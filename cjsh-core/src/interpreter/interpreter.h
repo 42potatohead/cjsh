@@ -518,6 +518,8 @@ class ShellScriptInterpreter {
     std::optional<int> pending_assignment_exit_status;
     ControlFlowState control_flow;
     PatternMatcher pattern_matcher;
+    bool match_pattern(const std::string& text, const std::string& pattern,
+                       bool top_level_alternatives = false);
     bool skip_validation_mode = false;
     bool run_next_subshell_in_place_ = false;
     bool subshell_tail_exec_allowed_ = false;

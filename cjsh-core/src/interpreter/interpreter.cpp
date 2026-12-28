@@ -1234,6 +1234,41 @@ std::pair<long long, long long> ShellScriptInterpreter::zsh_subscript(
             last_separator ? zsh_word_range(*scalar, *last_separator, end).second : index(end)};
 }
 
+bool ShellScriptInterpreter::match_pattern(const std::string& text, const std::string& pattern,
+                                           bool top_level_alternatives) {
+    if (!config::is_zsh_mode() || pattern.find("(#") == std::string::npos) {
+        return pattern_matcher.matches_pattern(text, pattern, top_level_alternatives);
+    }
+    PatternMatcher::Captures captures;
+    if (!pattern_matcher.matches_pattern(text, pattern, top_level_alternatives, &captures)) {
+        return false;
+    }
+    const auto offset = [&](size_t byte, size_t extra) {
+        return std::to_string(
+            string_utils::character_count(std::string_view(text).substr(0, byte)) + extra);
+    };
+    if (captures.whole) {
+        variable_manager.assign_variable("MATCH", text);
+        variable_manager.assign_variable("MBEGIN", "1");
+        variable_manager.assign_variable("MEND", offset(text.size(), 0));
+    }
+    if (!captures.groups.empty()) {
+        std::vector<std::string> values;
+        std::vector<std::string> starts;
+        std::vector<std::string> ends;
+        for (const auto& [begin, end] : captures.groups) {
+            const bool missing = begin == std::string::npos;
+            values.push_back(missing ? "" : text.substr(begin, end - begin));
+            starts.push_back(missing ? "-1" : offset(begin, 1));
+            ends.push_back(missing ? "-1" : offset(end, 0));
+        }
+        variable_manager.set_indexed_array_elements("match", values);
+        variable_manager.set_indexed_array_elements("mbegin", starts);
+        variable_manager.set_indexed_array_elements("mend", ends);
+    }
+    return true;
+}
+
 // publish scalar status together with the executor's most recent pipeline vector.
 // Control requests are carried separately from the published numeric status.
 int ShellScriptInterpreter::set_last_status(int code) {
@@ -1290,7 +1325,7 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
         };
         auto pattern_match_fn = [this](const std::string& text,
                                        const std::string& pattern) -> bool {
-            return pattern_matcher.matches_pattern(text, pattern);
+            return match_pattern(text, pattern);
         };
         auto array_length_reader = [this](const std::string& name) -> std::optional<size_t> {
             if (name == "@" || name == "*") {

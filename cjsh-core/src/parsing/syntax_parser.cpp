@@ -835,7 +835,9 @@ Parser::Token Parser::lex() {
     const bool zsh_glob_group =
         rules_.dialect == config::ShellDialect::Zsh && ch == '(' &&
         (allow_zsh_glob_word_ || (in_double_bracket_ && expect_test_pattern_));
-    if (is_metachar(ch) &&
+    const bool zsh_number = ch == '<' && rules_.dialect == config::ShellDialect::Zsh &&
+                            zsh_number_pattern_size(source_.substr(pos_)) != 0;
+    if (is_metachar(ch) && !zsh_number &&
         ((!process_substitution || !rules_.process_substitution) && !zsh_glob_group)) {
         size_t end = 0;
         const std::string_view op = match_operator(end);
@@ -1103,6 +1105,13 @@ Word Parser::scan_word() {
             break;
         }
         if (subscript_close == std::string_view::npos && is_metachar(ch)) {
+            if (ch == '<' && rules_.dialect == config::ShellDialect::Zsh) {
+                if (const auto size = zsh_number_pattern_size(source_.substr(pos_))) {
+                    append_literal(word, pos_, pos_ + size);
+                    pos_ += size;
+                    continue;
+                }
+            }
             if (ch == '<' || ch == '>') {
                 const size_t paren = paren_at(pos_ + 1);
                 if (paren != std::string_view::npos && rules_.process_substitution) {
@@ -1280,6 +1289,13 @@ void Parser::scan_word_discard_ast(Token& token) {
             break;
         }
         if (is_metachar(ch)) {
+            if (ch == '<' && rules_.dialect == config::ShellDialect::Zsh) {
+                if (const auto length = zsh_number_pattern_size(source_.substr(pos_))) {
+                    note_literal(pos_, pos_ + length);
+                    pos_ += length;
+                    continue;
+                }
+            }
             if (ch == '<' || ch == '>') {
                 const size_t paren = paren_at(pos_ + 1);
                 if (paren != std::string_view::npos && rules_.process_substitution) {
@@ -3479,7 +3495,23 @@ Command Parser::parse_case() {
             fail("'case' statement missing 'esac'", command.span.begin);
         }
         CaseItem item;
-        if (peek_operator("(")) {
+        const bool zsh = rules_.dialect == config::ShellDialect::Zsh;
+        const bool previous_glob = allow_zsh_glob_word_;
+        if (zsh) {
+            // The first parenthesis can start a group inside a longer pattern.
+            // Read the whole word before deciding whether it delimits the case item.
+            pos_ = peek().span.begin;
+            peeked_.reset();
+            allow_zsh_glob_word_ = true;
+            const auto& first = peek();
+            if (first.kind == TokenKind::Word && first.word.parts.size() == 1 &&
+                first.word.parts.front().kind == WordPartKind::ExtendedGlob &&
+                source_.substr(first.span.end, 1) != ")" &&
+                source_.substr(first.span.end, 1) != "|") {
+                pos_ = first.span.begin + 1;
+                peeked_.reset();
+            }
+        } else if (peek_operator("(")) {
             next();
         }
         for (;;) {
@@ -3495,6 +3527,7 @@ Command Parser::parse_case() {
             next();
         }
         expect_operator(")");
+        allow_zsh_glob_word_ = previous_glob;
         item.body = std::make_shared<List>(parse_list(false));
         if (peek_operator(";;") || peek_operator(";&") || peek_operator(";;&")) {
             const Token terminator = next();

@@ -804,7 +804,7 @@ bool is_simple_case_literal_match(std::string_view value, std::string_view patte
         matched = true;
         return true;
     }
-    if ((!pattern.empty() && pattern.front() == '~') ||
+    if (syntax::may_have_zsh_pattern(pattern) || (!pattern.empty() && pattern.front() == '~') ||
         pattern.find_first_of("\\'\"?[()|+@!") != std::string_view::npos) {
         return false;
     }
@@ -1239,6 +1239,7 @@ int ShellScriptInterpreter::execute_tree_list(
                                                         part.span.end - part.span.begin);
                                                     if (!is_numeric_op &&
                                                         ((!raw.empty() && raw[0] == '~') ||
+                                                         syntax::may_have_zsh_pattern(raw) ||
                                                          raw.find_first_of("{}*?[]") !=
                                                              std::string_view::npos)) {
                                                         return false;
@@ -2013,7 +2014,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     if (part_idx == 0 && !text.empty() && text.front() == '~') {
                         return false;
                     }
-                    if (text.find_first_of("*?[{}") != std::string_view::npos) {
+                    if (syntax::may_have_zsh_pattern(text) ||
+                        text.find_first_of("*?[{}") != std::string_view::npos) {
                         return false;
                     }
                     break;
@@ -2562,10 +2564,9 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             trace_with(pattern);
             const bool nocasematch =
                 shell != nullptr && shell->get_shell_option(ShellOption::Nocasematch);
-            const bool match =
-                nocasematch ? pattern_matcher.matches_pattern(string_utils::to_lower_copy(left),
-                                                              string_utils::to_lower_copy(pattern))
-                            : pattern_matcher.matches_pattern(left, pattern);
+            const bool match = nocasematch ? match_pattern(string_utils::to_lower_copy(left),
+                                                           string_utils::to_lower_copy(pattern))
+                                           : match_pattern(left, pattern);
             return match == (op != "!=") ? 0 : 1;
         }
         const auto right = value(right_word);
@@ -3309,11 +3310,10 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                         own_subject();
                         const std::string pat = expand_match_word(word, source, true, true);
                         if (nocasematch) {
-                            return pattern_matcher.matches_pattern(
-                                string_utils::to_lower_copy(value_storage),
-                                string_utils::to_lower_copy(pat), false);
+                            return match_pattern(string_utils::to_lower_copy(value_storage),
+                                                 string_utils::to_lower_copy(pat), false);
                         }
-                        return pattern_matcher.matches_pattern(value_storage, pat, false);
+                        return match_pattern(value_storage, pat, false);
                     };
                     if (!std::any_of(item.patterns.begin(), item.patterns.end(), matches)) {
                         continue;
@@ -4790,6 +4790,9 @@ bool is_dynamic_parameter(std::string_view name) {
 }
 
 bool is_plain_ascii_literal_pattern(std::string_view text) {
+    if (syntax::may_have_zsh_pattern(text)) {
+        return false;
+    }
     return std::all_of(text.begin(), text.end(), [](char ch) {
         const unsigned char uc = static_cast<unsigned char>(ch);
         return uc != 0 && uc < 128 && ch != '*' && ch != '?' && ch != '[' && ch != '\\' &&
@@ -6467,7 +6470,8 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
                     if (part_idx == 0 && !raw.empty() && raw.front() == '~') {
                         return false;
                     }
-                    if (split_and_glob && raw.find_first_of("*?[{}") != std::string_view::npos) {
+                    if (split_and_glob && (syntax::may_have_zsh_pattern(raw) ||
+                                           raw.find_first_of("*?[{}") != std::string_view::npos)) {
                         return false;
                     }
                     out.append(raw);
@@ -7750,9 +7754,9 @@ class FieldBuilder {
         if (field_.braces == Braces::None && text.find('{') != std::string_view::npos) {
             field_.braces = Braces::Expand;
         }
-        field_.glob = field_.glob || std::any_of(text.begin(), text.end(), [](char ch) {
-                          return ch == '*' || ch == '?' || ch == '[';
-                      });
+        field_.glob = field_.glob || syntax::may_have_zsh_pattern(text) ||
+                      std::any_of(text.begin(), text.end(),
+                                  [](char ch) { return ch == '*' || ch == '?' || ch == '['; });
         if (text.find(kQuoteMarker) == std::string_view::npos) {
             field_.pattern.append(text);
             return;
@@ -8577,7 +8581,7 @@ bool append_plain_literal(const syntax::Word& word, std::string_view source,
     const auto& part = word.parts.front();
     const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
     if (part.kind != syntax::WordPartKind::Literal || !part.generated_text().empty() ||
-        text.empty() || text.front() == '~' ||
+        text.empty() || text.front() == '~' || syntax::may_have_zsh_pattern(text) ||
         (text != "[" && text.find_first_of("{*?[") != std::string_view::npos)) {
         return false;
     }

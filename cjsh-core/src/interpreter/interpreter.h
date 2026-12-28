@@ -153,6 +153,8 @@ class ShellScriptInterpreter {
     std::vector<SyntaxError> validate_heredoc_syntax(const std::vector<std::string>& lines);
 
     bool has_function(const std::string& name) const;
+    bool function_traced(const std::string& name) const;
+    void set_function_trace(const std::string& name, bool enabled);
     bool has_sticky_function_dialect(const std::string& name) const;
     std::vector<std::pair<std::string, config::ShellDialect>> get_sticky_function_dialects() const;
     // The first line of a function and the file that defined it.

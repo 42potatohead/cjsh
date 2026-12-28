@@ -220,11 +220,6 @@ std::optional<std::string> tilde_home(std::string_view prefix, bool slash_follow
 std::optional<std::string> tilde_home(const TildePrefix& prefix, std::string_view source);
 void check_parameter_set(std::string_view name);
 
-inline bool declaration_utility(std::string_view name) {
-    return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
-           name == "readonly" || (config::is_zsh_mode() && (name == "integer" || name == "float"));
-}
-
 inline bool scalar_special_parameter(std::string_view name) {
     return name == "*" || name == "$" || name == "!" || name == "-";
 }

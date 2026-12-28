@@ -471,6 +471,9 @@ int ShellScriptInterpreter::execute_function_call(
     if (config::is_zsh_mode()) {
         trace.emplace(shell->zsh.trace, ZshState::Trace{});
         zsh_options.emplace(*shell, function_definition->emulation);
+        if (function_definition->traced) {
+            shell->set_shell_option(ShellOption::Xtrace, true);
+        }
         zsh_traps.emplace();
     }
     const bool saved_tail_exec = std::exchange(subshell_tail_exec_allowed_, false);
@@ -1471,6 +1474,17 @@ std::vector<std::string> ShellScriptInterpreter::get_function_names() const {
     return function_evaluator::get_function_names(functions);
 }
 
+bool ShellScriptInterpreter::function_traced(const std::string& name) const {
+    const auto it = functions.find(name);
+    return it != functions.end() && it->second && it->second->traced;
+}
+
+void ShellScriptInterpreter::set_function_trace(const std::string& name, bool enabled) {
+    if (const auto it = functions.find(name); it != functions.end() && it->second) {
+        it->second->traced = enabled;
+    }
+}
+
 std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
     const std::string& name) const {
     const auto it = functions.find(name);
@@ -1478,7 +1492,7 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
         return std::nullopt;
     }
     const auto& body = it->second->tree_list->items.front().and_or.pipelines.front().commands;
-    return syntax::print_function(name, body.front(), *it->second->tree_source);
+    return syntax::print_function(name, body.front(), *it->second->tree_source, it->second->traced);
 }
 
 bool ShellScriptInterpreter::is_local_variable(const std::string& name) const {

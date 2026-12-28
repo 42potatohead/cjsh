@@ -682,6 +682,12 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - A Zsh local variable hides an exported variable of the same name. Use `local -x` to export the local value.
   With `GLOBAL_EXPORT`, `typeset -x` uses the nearest variable or creates a global one.
   Use `typeset -g` to select this scope explicitly.
+- Use `export` or `readonly` with scalar or array declarations. Use `typeset +g` to cancel the global scope option.
+- Use `local -h path` to declare an ordinary local variable without the special link to `PATH`.
+  The variable stays ordinary if you clear the attribute with `typeset +h path`.
+- Use `typeset -t name` to tag a parameter. The type string includes `tag` until you clear it with `typeset +t name`.
+- Use `typeset -f name` to print a function definition. Use `typeset +f name` to print only its name.
+  Use `typeset -ft name` to trace calls to the function. Use `typeset -f +t name` to stop the trace.
 - Use `typeset -H name` to omit a value from `typeset -p` output.
   Use `typeset +H name` to show the value again. This attribute does not restrict access to the value.
 - Use `${(o)a}` for ascending order or `${(O)a}` for descending order.

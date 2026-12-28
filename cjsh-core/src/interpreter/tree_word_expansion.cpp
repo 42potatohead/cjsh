@@ -540,47 +540,7 @@ size_t operand_prefix(const syntax::Word& word, std::string_view source) {
         return assignment_prefix(word, source);
     }
     const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
-    size_t i = 0;
-    while (i < text.size() &&
-           (std::isalnum(static_cast<unsigned char>(text[i])) != 0 || text[i] == '_')) {
-        ++i;
-    }
-    if (i == 0 || std::isdigit(static_cast<unsigned char>(text[0])) != 0) {
-        return 0;
-    }
-    if (i < text.size() && text[i] == '[') {
-        int depth = 0;
-        char quote = '\0';
-        for (; i < text.size(); ++i) {
-            const char ch = text[i];
-            if (ch == '\\' && quote != '\'' && i + 1 < text.size()) {
-                ++i;
-                continue;
-            }
-            if (quote != '\0') {
-                if (ch == quote) {
-                    quote = '\0';
-                }
-                continue;
-            }
-            if (ch == '\'' || ch == '"') {
-                quote = ch;
-                continue;
-            }
-            if (ch == '[') {
-                ++depth;
-            } else if (ch == ']' && --depth == 0) {
-                break;
-            }
-        }
-        if (i++ == text.size()) {
-            return 0;
-        }
-    }
-    if (i < text.size() && text[i] == '+') {
-        ++i;
-    }
-    return i < text.size() && text[i] == '=' ? i + 1 : 0;
+    return declaration_operand_prefix(text);
 }
 
 // The ( words ) of a declaration operand such as name=(a b), or null.
@@ -1529,6 +1489,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
     }
     size_t first = prepared.args.size();
     DeclarationArrays declaration_arrays;
+    size_t first_assignment = std::string::npos;
     // Preserve literal assignment syntax for Zsh. A quoted "x=3" is an ordinary argument.
     std::string declaration_trace;
     size_t traced_words = 0;
@@ -1557,6 +1518,10 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         if (scalar_operands) {
             const size_t prefix =
                 alias_operands ? assignment_prefix(word, source) : operand_prefix(word, source);
+            if (prefix && !alias_operands && config::is_zsh_mode() &&
+                first_assignment == std::string::npos) {
+                first_assignment = prepared.args.size() - first;
+            }
             const auto* array = prefix ? array_operand(word, prefix) : nullptr;
             if (array != nullptr && !alias_operands) {
                 const auto utility =
@@ -1717,15 +1682,25 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         prompt::write_trace_line(declaration_trace);
         prepared.traced = true;
     }
-    if (!declaration_arrays.empty()) {
-        // Only literal Zsh declarations carry array operands. Apply them in source order
-        // after expansion and after the executor installs the redirections.
+    // A literal assignment ends the function name list. Quoted or expanded
+    // arguments that contain '=' still name functions.
+    const bool function_assignment =
+        first_assignment != std::string::npos &&
+        std::any_of(prepared.args.begin() + static_cast<std::ptrdiff_t>(first),
+                    prepared.args.begin() + static_cast<std::ptrdiff_t>(first + first_assignment),
+                    [](const auto& arg) {
+                        return !arg.empty() && (arg.front() == '-' || arg.front() == '+') &&
+                               arg.find('f') != std::string::npos;
+                    });
+    if (!declaration_arrays.empty() || function_assignment) {
+        // Apply the operands after expansion and after redirection.
         std::vector<std::string> args(prepared.args.begin() + static_cast<std::ptrdiff_t>(first),
                                       prepared.args.end());
         prepared.original_text =
             source.substr(command.span.begin, command.span.end - command.span.begin);
-        prepared.tree_action = [args = std::move(args), arrays = std::move(declaration_arrays)] {
-            return declare_command(args, shell.get(), arrays);
+        prepared.tree_action = [args = std::move(args), arrays = std::move(declaration_arrays),
+                                first_assignment] {
+            return declare_command(args, shell.get(), arrays, first_assignment);
         };
     }
     // The environment of a command has no array elements.

@@ -123,10 +123,13 @@ bool apply_option_char(char prefix, char option, const std::string& command_name
             opts.print_mode = true;
             return true;
         case 'f':
-            if (prefix == '+') {
+            if (prefix == '+' && !config::is_zsh_mode()) {
                 return print_invalid_option(command_name, prefix, option);
             }
             opts.function_mode = true;
+            if (config::is_zsh_mode()) {
+                opts.function_name_only = prefix == '+';
+            }
             return true;
         case 'F':
             if (config::is_zsh_mode()) {
@@ -250,9 +253,9 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
             if (config::is_zsh_mode() &&
                 (option == 'I' || option == 'c' ||
                  (command_name == "integer" &&
-                  std::string_view("aAEFTU").find(option) != std::string_view::npos) ||
+                  std::string_view("aAEFTUf").find(option) != std::string_view::npos) ||
                  (command_name == "float" &&
-                  std::string_view("aAiTU").find(option) != std::string_view::npos) ||
+                  std::string_view("aAiTUf").find(option) != std::string_view::npos) ||
                  (command_name == "local" && (option == 'g' || option == 'f')) ||
                  (command_name == "export" && (option == 'g' || option == 'x' || option == 'A')) ||
                  (command_name == "readonly" && option == 'r'))) {
@@ -348,9 +351,10 @@ bool parse_declare_options(const std::vector<std::string>& args, const std::stri
         return false;
     }
 
-    if (opts.function_mode && (opts.array_action == AttributeAction::Set ||
-                               opts.associative_action == AttributeAction::Set ||
-                               opts.nameref_action == AttributeAction::Set)) {
+    if (!config::is_zsh_mode() && opts.function_mode &&
+        (opts.array_action == AttributeAction::Set ||
+         opts.associative_action == AttributeAction::Set ||
+         opts.nameref_action == AttributeAction::Set)) {
         print_error({ErrorType::INVALID_ARGUMENT,
                      command_name,
                      "incompatible option combination for function mode",
@@ -378,25 +382,29 @@ void print_function_attributes(const std::string& name) {
 }
 
 int handle_function_mode(const std::vector<std::string>& args, size_t operand_start,
-                         const DeclareOptions& opts, const std::string& command_name,
-                         Shell* shell) {
+                         const DeclareOptions& opts, const std::string& command_name, Shell* shell,
+                         size_t first_assignment) {
     auto* interpreter = shell->get_interpreter();
-
+    const bool zsh = config::is_zsh_mode();
+    const auto end = zsh ? std::min(args.size(), first_assignment) : args.size();
+    const bool list = operand_start >= end;
     bool success = true;
     std::vector<std::string> function_names;
-    if (operand_start >= args.size()) {
+    if (list) {
         function_names = interpreter->get_function_names();
     } else {
         function_names.assign(args.begin() + static_cast<std::ptrdiff_t>(operand_start),
-                              args.end());
+                              args.begin() + static_cast<std::ptrdiff_t>(end));
     }
 
-    std::sort(function_names.begin(), function_names.end());
+    if (list || !zsh) {
+        std::sort(function_names.begin(), function_names.end());
+    }
 
     std::vector<std::string> found_names;
     for (const std::string& function_name : function_names) {
         if (!interpreter->has_function(function_name)) {
-            if (!opts.function_name_only && !config::is_zsh_mode()) {
+            if (!opts.function_name_only && !zsh) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              command_name,
                              function_name + ": function not found",
@@ -406,6 +414,26 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
             continue;
         }
 
+        if (zsh) {
+            if (opts.tag != AttributeAction::NoChange) {
+                if (!list) {
+                    interpreter->set_function_trace(function_name,
+                                                    opts.tag == AttributeAction::Set);
+                    continue;
+                }
+                if (!interpreter->function_traced(function_name)) {
+                    continue;
+                }
+            }
+            if (opts.function_name_only || opts.tag == AttributeAction::Clear) {
+                std::cout << function_name << '\n';
+            } else {
+                std::cout << interpreter->get_function_definition_text(function_name)
+                                 .value_or(function_name)
+                          << '\n';
+            }
+            continue;
+        }
         if (opts.readonly_action == AttributeAction::Set) {
             if (operand_start >= args.size()) {
                 if (!readonly_function_manager_is(function_name)) {
@@ -911,7 +939,7 @@ bool assign_value_for_scope(VariableManager& variable_manager, bool force_global
 }  // namespace
 
 int declare_command(const std::vector<std::string>& args, Shell* shell,
-                    const DeclarationArrays& arrays) {
+                    const DeclarationArrays& arrays, size_t first_assignment) {
     const std::string command_name =
         args.empty() ? std::string("declare") : preferred_command_name(args[0]);
 
@@ -963,7 +991,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
     }
 
     if (opts.function_mode) {
-        return handle_function_mode(args, operand_start, opts, command_name, shell);
+        return handle_function_mode(args, operand_start, opts, command_name, shell,
+                                    first_assignment);
     }
 
     if (config::is_zsh_mode() && !opts.global_scope.has_value() && command_name != "local" &&

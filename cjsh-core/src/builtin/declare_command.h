@@ -42,6 +42,7 @@ class Shell;
 using DeclarationArrays = std::unordered_map<size_t, std::vector<VariableManager::ArrayElement>>;
 
 int declare_command(const std::vector<std::string>& args, Shell* shell,
-                    const DeclarationArrays& arrays = {});
+                    const DeclarationArrays& arrays = {},
+                    size_t first_assignment = std::string::npos);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_DECLARE_COMMAND_H

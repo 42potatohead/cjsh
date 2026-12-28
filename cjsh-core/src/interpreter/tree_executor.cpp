@@ -60,6 +60,7 @@
 #include "interpreter_utils.h"
 #include "numeric_utils.h"
 #include "parser.h"
+#include "parser_utils.h"
 #include "pipeline_status_utils.h"
 #include "pipeline_timer.h"
 #include "readonly_command.h"

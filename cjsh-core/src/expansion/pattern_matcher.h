@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 class PatternMatcher {
@@ -45,8 +46,12 @@ class PatternMatcher {
     PatternMatcher& operator=(PatternMatcher&&) = default;
 
     static bool can_match_substitution(const std::string& pattern);
+    struct Captures {
+        bool whole = false;
+        std::vector<std::pair<size_t, size_t>> groups;
+    };
     bool matches_pattern(const std::string& text, const std::string& pattern,
-                         bool top_level_alternatives = false) const;
+                         bool top_level_alternatives = false, Captures* captures = nullptr) const;
 
     // One endpoint per starting byte, or string::npos when no substring matches.
     // Repeating/negated extended groups return nullopt for the general matcher;

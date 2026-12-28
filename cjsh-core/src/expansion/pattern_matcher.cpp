@@ -44,6 +44,7 @@
 #include <utility>
 #include <vector>
 
+#include "grammar_rules.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -73,14 +74,20 @@ struct ClassItem {
 
 struct PatternNode {
     PatternNodeKind kind = PatternNodeKind::Literal;
-    char value = '\0';      // the literal byte, or the operator of a group
+    char value = '\0';  // the literal byte, or the operator of a group
+    char case_mode = 0;
     std::string character;  // a literal character of more than one byte
     std::string bracket;    // the source text of a bracket expression
     bool negated = false;   // a bracket expression that starts with ! or ^
     std::vector<ClassItem> items;
     std::array<std::uint64_t, 2> ascii_bitmap{};
     std::vector<std::vector<PatternNode>> alternatives;
+    size_t capture = 0;
 };
+
+bool zsh_extended_glob() {
+    return config::is_zsh_mode() && shell && shell->get_shell_option(ShellOption::Extglob);
+}
 
 // The offset of the character after the one at POS.
 size_t character_end(std::string_view text, size_t pos) {
@@ -256,10 +263,23 @@ class GlobPatternParser {
         return parse_alternatives(false);
     }
 
+    size_t capture_count() const {
+        return captures_;
+    }
+
+    bool capture_whole() const {
+        return whole_;
+    }
+
    private:
     const std::string& pattern_;
     bool top_level_alternatives_ = false;
     size_t position_ = 0;
+    bool capturing_ = false;
+    char case_mode_ = 0;
+    bool whole_ = false;
+    size_t captures_ = 0;
+    const bool extended_ = zsh_extended_glob();
     // A group that has no closing ')' stays unclosed, so the parser does not parse it again.
     std::vector<bool> unclosed_groups_;
 
@@ -267,7 +287,10 @@ class GlobPatternParser {
         return ch == '?' || ch == '*' || ch == '+' || ch == '@' || ch == '!';
     }
 
-    std::vector<std::vector<PatternNode>> parse_alternatives(bool stop_at_close) {
+    std::vector<std::vector<PatternNode>> parse_alternatives(bool stop_at_close,
+                                                             bool subpattern = false) {
+        const auto initial_case = case_mode_;
+        const auto initial_capture = capturing_;
         std::vector<std::vector<PatternNode>> alternatives;
         alternatives.emplace_back();
 
@@ -275,7 +298,9 @@ class GlobPatternParser {
             char ch = pattern_[position_];
             if ((ch == '|' && (stop_at_close || top_level_alternatives_)) ||
                 (stop_at_close && ch == ')')) {
-                if (ch == '|') {
+                if (ch == '|' && !subpattern) {
+                    case_mode_ = initial_case;
+                    capturing_ = initial_capture;
                     ++position_;
                     alternatives.emplace_back();
                     continue;
@@ -284,17 +309,80 @@ class GlobPatternParser {
             }
 
             PatternNode node;
-            if (ch == '\\' && position_ + 1 < pattern_.size()) {
+            if (extended_ && ch == '(' && zsh_groups_enabled() && position_ + 3 < pattern_.size() &&
+                pattern_[position_ + 1] == '#') {
+                const auto end = pattern_.find_first_not_of("bBmMiIl", position_ + 2);
+                if (end != std::string::npos && end > position_ + 2 && pattern_[end] == ')') {
+                    for (size_t i = position_ + 2; i < end; ++i) {
+                        const char flag = pattern_[i];
+                        if (flag == 'b' || flag == 'B') {
+                            capturing_ = flag == 'b';
+                        } else if (flag == 'm' || flag == 'M') {
+                            whole_ = flag == 'm';
+                        } else {
+                            case_mode_ = flag == 'I' ? 0 : flag;
+                        }
+                    }
+                    position_ = end + 1;
+                    continue;
+                }
+                const auto anchor = pattern_[position_ + 2];
+                if ((anchor == 's' || anchor == 'e') && pattern_[position_ + 3] == ')') {
+                    node.kind = PatternNodeKind::ExtendedGroup;
+                    node.value = anchor;
+                    position_ += 4;
+                    alternatives.back().push_back(std::move(node));
+                    continue;
+                }
+            }
+            if (extended_ && ch == '~' && position_ + 1 < pattern_.size() &&
+                pattern_[position_ + 1] != ')' && pattern_[position_ + 1] != '|') {
+                if (subpattern) {
+                    break;
+                }
+                if (!alternatives.back().empty()) {
+                    node.kind = PatternNodeKind::ExtendedGroup;
+                    node.value = '~';
+                    node.alternatives.push_back(std::move(alternatives.back()));
+                    alternatives.back().clear();
+                    ++position_;
+                    auto excluded = parse_alternatives(stop_at_close, true);
+                    node.alternatives.push_back(std::move(excluded.front()));
+                    alternatives.back().push_back(std::move(node));
+                    continue;
+                }
+            }
+            if (extended_ && ch == '^') {
+                node.kind = PatternNodeKind::ExtendedGroup;
+                node.value = '!';
+                ++position_;
+                node.alternatives = parse_alternatives(stop_at_close, true);
+                alternatives.back().push_back(std::move(node));
+                continue;
+            }
+            const auto range =
+                ch == '<' && zsh_groups_enabled()
+                    ? syntax::zsh_number_pattern_size(std::string_view(pattern_).substr(position_))
+                    : 0;
+            if (range) {
+                node.kind = PatternNodeKind::ExtendedGroup;
+                node.value = '<';
+                node.bracket = pattern_.substr(position_ + 1, range - 2);
+                position_ += range;
+            } else if (ch == '\\' && position_ + 1 < pattern_.size()) {
                 ++position_;
                 read_literal(node);
             } else if ((config::extglob_enabled && is_extglob_operator(ch) &&
                         position_ + 1 < pattern_.size() && pattern_[position_ + 1] == '(' &&
                         !unclosed_groups_[position_]) ||
-                       (ch == '(' && zsh_groups_enabled())) {
+                       (ch == '(' && zsh_groups_enabled() && !unclosed_groups_[position_])) {
                 const size_t group_start = position_;
                 node.kind = PatternNodeKind::ExtendedGroup;
                 const bool bare_zsh_group = ch == '(';
                 node.value = bare_zsh_group ? '@' : ch;
+                if (bare_zsh_group && capturing_) {
+                    node.capture = ++captures_;
+                }
                 position_ += bare_zsh_group ? 1 : 2;
                 node.alternatives = parse_alternatives(true);
                 if (position_ < pattern_.size() && pattern_[position_] == ')') {
@@ -322,9 +410,21 @@ class GlobPatternParser {
             } else {
                 read_literal(node);
             }
+            if (extended_ && position_ < pattern_.size() && pattern_[position_] == '#') {
+                ++position_;
+                const bool positive = position_ < pattern_.size() && pattern_[position_] == '#';
+                position_ += positive ? 1 : 0;
+                PatternNode repeat;
+                repeat.kind = PatternNodeKind::ExtendedGroup;
+                repeat.value = positive ? '+' : '*';
+                repeat.alternatives.emplace_back().push_back(std::move(node));
+                node = std::move(repeat);
+            }
             alternatives.back().push_back(std::move(node));
         }
 
+        case_mode_ = initial_case;
+        capturing_ = initial_capture;
         return alternatives;
     }
 
@@ -332,6 +432,7 @@ class GlobPatternParser {
         const size_t end = character_end(pattern_, position_);
         node.kind = PatternNodeKind::Literal;
         node.value = pattern_[position_];
+        node.case_mode = case_mode_;
         if (end > position_ + 1) {
             node.character = pattern_.substr(position_, end - position_);
         }
@@ -442,6 +543,19 @@ size_t match_character(const PatternNode& node, const std::string& text, size_t 
     const auto byte = static_cast<unsigned char>(text[pos]);
     switch (node.kind) {
         case PatternNodeKind::Literal:
+            if (node.case_mode) {
+                const auto end = character_end(text, pos);
+                const auto actual = wide_character(std::string_view(text).substr(pos, end - pos));
+                const auto expected =
+                    node.character.empty()
+                        ? static_cast<wchar_t>(static_cast<unsigned char>(node.value))
+                        : wide_character(node.character);
+                const bool fold = node.case_mode == 'i' || std::iswlower(expected);
+                return (actual == expected ||
+                        (fold && std::towlower(actual) == std::towlower(expected)))
+                           ? end
+                           : std::string::npos;
+            }
             if (!node.character.empty()) {
                 return text.compare(pos, node.character.size(), node.character) == 0
                            ? pos + node.character.size()
@@ -546,8 +660,58 @@ std::vector<size_t> repeat_group(const PatternNode& node, const std::string& tex
     return endpoints;
 }
 
+// Compare normalized decimal strings so a range has no machine-integer limit.
+std::vector<size_t> match_number(std::string_view bounds, std::string_view text, size_t start) {
+    const auto normalize = [](std::string_view number) {
+        while (number.size() > 1 && number.front() == '0') {
+            number.remove_prefix(1);
+        }
+        return number;
+    };
+    const auto less = [](std::string_view left, std::string_view right) {
+        return left.size() == right.size() ? left < right : left.size() < right.size();
+    };
+    const auto dash = bounds.find('-');
+    const auto lower = normalize(bounds.substr(0, dash));
+    const auto upper = normalize(bounds.substr(dash + 1));
+    std::vector<size_t> result;
+    size_t first = start;
+    for (size_t i = start; i < text.size() && text[i] >= '0' && text[i] <= '9'; ++i) {
+        if (first < i && text[first] == '0') {
+            ++first;
+        }
+        const auto value = text.substr(first, i + 1 - first);
+        if (!upper.empty() && less(upper, value)) {
+            break;
+        }
+        if (!less(value, lower)) {
+            result.push_back(i + 1);
+        }
+    }
+    return result;
+}
+
 std::vector<size_t> match_group(const PatternNode& node, const std::string& text,
                                 size_t text_index) {
+    if (node.value == 's' || node.value == 'e') {
+        return text_index == (node.value == 's' ? 0 : text.size()) ? std::vector<size_t>{text_index}
+                                                                   : std::vector<size_t>{};
+    }
+    if (node.value == '~') {
+        auto accepted = match_sequence(node.alternatives.front(), 0, text, text_index);
+        const auto excluded = match_sequence(node.alternatives.back(), 0, text, text_index);
+        std::vector<bool> skip(text.size() + 1, false);
+        for (const auto offset : excluded) {
+            skip[offset] = true;
+        }
+        accepted.erase(
+            std::remove_if(accepted.begin(), accepted.end(), [&](size_t pos) { return skip[pos]; }),
+            accepted.end());
+        return accepted;
+    }
+    if (node.value == '<') {
+        return match_number(node.bracket, text, text_index);
+    }
     std::vector<size_t> direct = match_alternatives(node.alternatives, text, text_index);
     if (node.value == '@') {
         return direct;
@@ -630,6 +794,68 @@ std::vector<size_t> match_sequence(const std::vector<PatternNode>& sequence, siz
     return positions;
 }
 
+bool reaches(const std::vector<PatternNode>& nodes, size_t first, const std::string& text,
+             size_t begin, size_t end) {
+    if (first == nodes.size()) {
+        return begin == end;
+    }
+    const auto positions = match_sequence(nodes, first, text, begin);
+    return std::find(positions.begin(), positions.end(), end) != positions.end();
+}
+
+// Trace only successful patterns that request captures. Prefer the longest match for
+// each node that still lets the rest of the sequence reach the required endpoint.
+void capture_sequence(const std::vector<PatternNode>& nodes, const std::string& text, size_t pos,
+                      size_t end, PatternMatcher::Captures& captures) {
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const auto& node = nodes[i];
+        if (node.kind == PatternNodeKind::AnyString) {
+            size_t last = pos;
+            for (size_t next = pos; next < end; next = character_end(text, next)) {
+                if (reaches(nodes, i + 1, text, next, end)) {
+                    last = next;
+                }
+            }
+            pos = reaches(nodes, i + 1, text, end, end) ? end : last;
+            continue;
+        }
+        if (node.kind != PatternNodeKind::ExtendedGroup) {
+            pos = match_character(node, text, pos);
+            continue;
+        }
+        auto positions = match_group(node, text, pos);
+        std::sort(positions.rbegin(), positions.rend());
+        const auto last = std::find_if(positions.begin(), positions.end(), [&](size_t next) {
+            return next <= end && reaches(nodes, i + 1, text, next, end);
+        });
+        if (last == positions.end()) {
+            return;
+        }
+        if (node.capture != 0) {
+            captures.groups[node.capture - 1] = {pos, *last};
+        }
+        if (node.value == '*' || node.value == '+') {
+            // Zsh keeps the captures from the last iteration of a repeated group.
+            for (const auto begin : positions) {
+                if (begin < *last) {
+                    const auto ends = match_alternatives(node.alternatives, text, begin);
+                    if (std::find(ends.begin(), ends.end(), *last) != ends.end()) {
+                        pos = begin;
+                        break;
+                    }
+                }
+            }
+        }
+        for (const auto& alternative : node.alternatives) {
+            if (reaches(alternative, 0, text, pos, *last)) {
+                capture_sequence(alternative, text, pos, *last, captures);
+                break;
+            }
+        }
+        pos = *last;
+    }
+}
+
 enum class SimplePatternKind : std::uint8_t {
     General,
     MatchAny,
@@ -649,6 +875,9 @@ struct CompiledPattern {
     std::string pattern;
     bool extglob_enabled = false;
     bool zsh_groups = false;
+    bool zsh_extended = false;
+    size_t captures = 0;
+    bool capture_whole = false;
     bool top_level_alternatives = false;
     bool ascii_ranges = false;
     size_t character_limit = 0;
@@ -659,7 +888,8 @@ struct CompiledPattern {
 // Return true if the endpoint search accepts the groups of the sequence.
 bool is_supported_endpoint_sequence(const std::vector<PatternNode>& sequence) {
     return std::all_of(sequence.begin(), sequence.end(), [](const PatternNode& node) {
-        return node.kind != PatternNodeKind::ExtendedGroup ||
+        return node.kind != PatternNodeKind::ExtendedGroup || node.value == 's' ||
+               node.value == 'e' ||
                ((node.value == '@' || node.value == '?') &&
                 std::all_of(node.alternatives.begin(), node.alternatives.end(),
                             is_supported_endpoint_sequence));
@@ -670,7 +900,7 @@ CompiledAlternative compile_alternative(std::vector<PatternNode> nodes) {
     CompiledAlternative alt;
     alt.nodes = std::move(nodes);
     const auto is_literal = [](const PatternNode& node) {
-        return node.kind == PatternNodeKind::Literal;
+        return node.kind == PatternNodeKind::Literal && !node.case_mode;
     };
     const auto append_literal = [&](const PatternNode& node) {
         if (node.character.empty()) {
@@ -728,7 +958,8 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
     const bool ascii_ranges = has_ascii_ranges();
     auto& slot = cache[h & (kCacheSize - 1)];
     if (!slot || slot->pattern != pattern || slot->extglob_enabled != extglob_enabled ||
-        slot->zsh_groups != zsh_groups || slot->top_level_alternatives != top_level_alternatives ||
+        slot->zsh_groups != zsh_groups || slot->zsh_extended != zsh_extended_glob() ||
+        slot->top_level_alternatives != top_level_alternatives ||
         slot->character_limit != character_limit || slot->ascii_ranges != ascii_ranges) {
         GlobPatternParser parser(pattern, top_level_alternatives);
         auto parsed = parser.parse();
@@ -736,6 +967,9 @@ const CompiledPattern& compiled_pattern_for(const std::string& pattern,
         compiled.pattern = pattern;
         compiled.extglob_enabled = extglob_enabled;
         compiled.zsh_groups = zsh_groups;
+        compiled.zsh_extended = zsh_extended_glob();
+        compiled.captures = parser.capture_count();
+        compiled.capture_whole = parser.capture_whole();
         compiled.top_level_alternatives = top_level_alternatives;
         compiled.ascii_ranges = ascii_ranges;
         compiled.character_limit = character_limit;
@@ -780,10 +1014,10 @@ bool PatternMatcher::can_match_substitution(const std::string& pattern) {
 }
 
 bool PatternMatcher::matches_pattern(const std::string& text, const std::string& pattern,
-                                     bool top_level_alternatives) const {
+                                     bool top_level_alternatives, Captures* captures) const {
     const auto& compiled = compiled_pattern_for(pattern, top_level_alternatives);
     for (const auto& alternative : compiled.alternatives) {
-        if (!alternative.has_extended_group) {
+        if (!alternative.has_extended_group && !compiled.capture_whole) {
             switch (alternative.simple_kind) {
                 case SimplePatternKind::MatchAny:
                     return true;
@@ -816,6 +1050,14 @@ bool PatternMatcher::matches_pattern(const std::string& text, const std::string&
         }
         auto endpoints = match_sequence(alternative.nodes, 0, text, 0);
         if (std::find(endpoints.begin(), endpoints.end(), text.size()) != endpoints.end()) {
+            if (captures) {
+                captures->whole = compiled.capture_whole;
+                if (compiled.captures) {
+                    captures->groups.assign(compiled.captures,
+                                            {std::string::npos, std::string::npos});
+                    capture_sequence(alternative.nodes, text, 0, text.size(), *captures);
+                }
+            }
             return true;
         }
     }
@@ -827,7 +1069,25 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
                                                                        bool longest) const {
     const auto& compiled = compiled_pattern_for(pattern, false);
     if (!compiled.has_endpoints) {
-        return std::nullopt;
+        if (!compiled.zsh_extended || (pattern.find("(#s)") == std::string::npos &&
+                                       pattern.find("(#e)") == std::string::npos)) {
+            return std::nullopt;
+        }
+        // Anchors refer to the original value, including inside repetitions and exclusions.
+        std::vector<size_t> ends(text.size() + 1, std::string::npos);
+        for (size_t start = 0;; start = character_end(text, start)) {
+            for (const auto& alternative : compiled.alternatives) {
+                for (size_t end : match_sequence(alternative.nodes, 0, text, start)) {
+                    if (ends[start] == std::string::npos ||
+                        (longest ? end > ends[start] : end < ends[start])) {
+                        ends[start] = end;
+                    }
+                }
+            }
+            if (start == text.size()) {
+                return ends;
+            }
+        }
     }
 
     const size_t no_match = std::string::npos;
@@ -857,6 +1117,13 @@ std::optional<std::vector<size_t>> PatternMatcher::match_end_positions(const std
         // so choose the best final endpoint, not the longest/shortest branch.
         for (auto node = sequence.rbegin(); node != sequence.rend(); ++node) {
             if (node->kind == PatternNodeKind::ExtendedGroup) {
+                if (node->value == 's' || node->value == 'e') {
+                    const size_t boundary = node->value == 's' ? 0 : text.size();
+                    std::fill(current.begin(), current.end(), no_match);
+                    current[boundary] = next[boundary];
+                    next.swap(current);
+                    continue;
+                }
                 if (node->value == '?') {
                     current = next;
                 } else {

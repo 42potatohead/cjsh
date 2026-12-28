@@ -3063,7 +3063,9 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 return saved;
             };
             const auto saved_error = save_flag("TRY_BLOCK_ERROR", error);
-            const auto saved_interrupt = save_flag("TRY_BLOCK_INTERRUPT", status == 128 + SIGINT);
+            const auto saved_interrupt = save_flag(
+                "TRY_BLOCK_INTERRUPT",
+                shell_script_interpreter::detail::is_terminating_signal_exit_code(status));
             (void)set_last_status(status);
             (void)run(command.lists.back());
             const bool unhandled =

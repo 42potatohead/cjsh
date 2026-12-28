@@ -507,6 +507,17 @@ def check_zsh_blocks(check):
         check("a sticky Zsh cleanup keeps the return status and both flags",
               f"cjshopt dialect eval zsh {quote(definition)}; leave; {RESULT}; {flags}",
               normal + "rc=17\n" + cleanup + f"zsh\nrc=17\n{session}\n" + outer, session)
+        for label, command, status in (
+                ("a function", "failcode() { return 130; }; failcode", 130),
+                ("a subshell", "(exit 130)", 130),
+                ("an external command", "/bin/sh -c 'exit 130'", 130),
+                ("an interrupted child", "/bin/sh -c 'kill -s INT $$'", 130),
+                ("an ignored signal", "trap '' INT; kill -s INT $$", 0),
+                ("a trapped signal", "trap ':' INT; kill -s INT $$", 0)):
+            body = f'{{ {command}; }} always {{ echo "rc=$?"; {flags}; }}; echo "after=$?"'
+            check(f"a Zsh cleanup distinguishes {label} from a shell interrupt",
+                  f"cjshopt dialect eval zsh {quote(body)}; {flags}; {STATUS}",
+                  f"rc={status}\n" + cleanup + f"after={status}\n" + outer + session + "\n", session)
 
         recovery = ('{ { echo $((1/0)); echo unreachable; } always { '
                     f'{flags}; TRY_BLOCK_ERROR=0; }}; echo "handled=$?"; {flags}; }} 2>/dev/null')

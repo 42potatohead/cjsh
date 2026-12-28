@@ -55,6 +55,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "builtin.h"
@@ -383,7 +384,8 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
                                            const std::function<void()>& progress_callback,
                                            unsigned int progress_interval_ms,
                                            const std::function<bool()>& cancellation_callback = {},
-                                           bool separate_stderr = false) {
+                                           bool separate_stderr = false,
+                                           std::string_view stdin_content = {}) {
     if (args.empty()) {
         return {"", -1, false};
     }
@@ -391,6 +393,14 @@ CommandOutput execute_args_for_output_impl(const std::vector<std::string>& args,
     std::string cached_exec_path = cjsh_filesystem::resolve_executable_for_execution(args[0]);
     return execute_with_stdout_capture_impl(
         [&]() -> int {
+            if (!stdin_content.empty()) {
+                auto input =
+                    cjsh_filesystem::setup_here_document_stdin(stdin_content, STDIN_FILENO);
+                if (input.is_error()) {
+                    print_error({ErrorType::RUNTIME_ERROR, "agent-mode", input.error(), {}});
+                    return 1;
+                }
+            }
             const char* exec_override =
                 cached_exec_path.empty() ? nullptr : cached_exec_path.c_str();
             exec_external_child(args, exec_override);
@@ -643,9 +653,10 @@ CommandOutput execute_with_stdout_capture(const std::function<int()>& child_exec
 
 CommandOutput execute_command_vector_for_output_with_progress(
     const std::vector<std::string>& args, const std::function<void()>& progress_callback,
-    unsigned int progress_interval_ms, const std::function<bool()>& cancellation_callback) {
+    unsigned int progress_interval_ms, const std::function<bool()>& cancellation_callback,
+    std::string_view stdin_content) {
     return execute_args_for_output_impl(args, progress_callback, progress_interval_ms,
-                                        cancellation_callback, true);
+                                        cancellation_callback, true, stdin_content);
 }
 
 std::vector<std::string> environment_snapshot() {

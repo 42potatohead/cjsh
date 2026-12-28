@@ -173,7 +173,8 @@ class ShellScriptInterpreter {
     std::string get_variable_value(const std::string& var_name);
 
     long long evaluate_arithmetic_expression(std::string_view expr,
-                                             std::optional<double>* real = nullptr);
+                                             std::optional<double>* real = nullptr,
+                                             int* literal_base = nullptr);
     static std::string format_decimal(double value, bool fixed, int precision = -1);
     // Evaluate the subscript of an indexed array. Errors throw SubscriptError.
     long long evaluate_subscript(std::string_view expr);
@@ -488,6 +489,7 @@ class ShellScriptInterpreter {
     const char* expanded_alias_source = nullptr;
     size_t eval_execution_depth = 0;
     size_t sourced_file_depth = 0;
+    size_t eval_depth_at_source_ = 0;
     size_t substitution_depth = 0;
     size_t alias_text_depth_ = 0;  // the levels of bodies that run from a text with an alias
     std::string error_source;

@@ -139,6 +139,7 @@ enum class ShellOption : std::uint8_t {
     LocalPatterns,
     LocalTraps,
     PosixBuiltins,
+    GlobalExport,
     ShGlob,
     PromptSubst,
     PromptPercent,

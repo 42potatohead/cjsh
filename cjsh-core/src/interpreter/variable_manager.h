@@ -61,14 +61,16 @@ class VariableManager {
     using ExportedLocalsStack = std::vector<std::vector<std::string>>;
     using AttributeMap = std::unordered_map<std::string, std::uint16_t>;
     using AttributeStack = std::vector<AttributeMap>;
-    struct FloatState {
+    struct DisplayState {
         int precision = 10;
         std::optional<double> number;
+        size_t width = 0;
+        int base = 0;
     };
-    using FloatPrecisionMap = std::unordered_map<std::string, FloatState>;
-    using FloatPrecisionStack = std::vector<FloatPrecisionMap>;
+    using DisplayMap = std::unordered_map<std::string, DisplayState>;
+    using DisplayStack = std::vector<DisplayMap>;
 
-    enum VariableAttr : std::uint8_t {
+    enum VariableAttr : std::uint16_t {
         AttrNone = 0,
         AttrInteger = 1U << 0U,
         AttrLowercase = 1U << 1U,
@@ -77,7 +79,13 @@ class VariableManager {
         AttrCapitalize = 1U << 4U,
         AttrFloat = 1U << 5U,
         AttrExponent = 1U << 6U,
-        AttrUnique = 1U << 7U
+        AttrUnique = 1U << 7U,
+        AttrHideValue = 1U << 8U,
+        AttrTied = 1U << 9U,  // The named side of a Zsh command prefix can survive alone.
+        AttrLeft = 1U << 10U,
+        AttrRight = 1U << 11U,
+        AttrZeros = 1U << 12U,
+        AttrJustify = AttrLeft | AttrRight | AttrZeros,
     };
 
     // One element of an array literal. The key is the expanded text of [key]= or [key]+=.
@@ -107,6 +115,27 @@ class VariableManager {
     void declare_local_unset(const std::string& name);
     // Declare a global scalar slot without assigning a value, keeping any existing value.
     void declare_global_unset(const std::string& name);
+    struct ZshTie {
+        std::string scalar;
+        std::string array;
+        size_t depth;
+        char separator;
+        bool special = false;
+    };
+    std::optional<ZshTie> zsh_tie(const std::string& name) const;
+    struct TiedPrefix {
+        ZshTie tie;
+        IndexedArray elements;
+        bool exported;
+        bool scalar = false;
+        bool array = false;
+    };
+    void assign_tied_prefix(const ZshTie& tie, const std::string& name, const std::string& value,
+                            std::vector<TiedPrefix>& backups);
+    void restore_tied_prefix(TiedPrefix& backup);
+    bool tie_zsh_parameters(const std::string& scalar, const std::string& array, char separator,
+                            bool local, const std::optional<std::string>& value, bool array_value);
+    std::string zsh_parameter_type(const std::string& name) const;
     bool is_declared_unset(const std::string& name, bool force_global = false) const;
     void set_variable_attribute(const std::string& name, std::uint16_t mask, bool enable,
                                 bool local_scope, bool force_global);
@@ -114,6 +143,10 @@ class VariableManager {
     void set_float_precision(const std::string& name, int precision, bool local_scope,
                              bool force_global);
     int get_float_precision(const std::string& name) const;
+    DisplayState display_state(const std::string& name) const;
+    void set_zsh_format(const std::string& name, bool local, std::optional<size_t> width,
+                        std::optional<int> base);
+    std::string export_value(const std::string& name) const;
     std::optional<double> get_float_value(const std::string& name) const;
     bool is_global_indexed_array(const std::string& name) const;
     bool is_global_associative_array(const std::string& name) const;
@@ -148,7 +181,7 @@ class VariableManager {
         std::optional<AssociativeArray> associative;
         std::optional<std::string> nameref;
         std::optional<std::uint16_t> attributes;
-        std::optional<FloatState> precision;
+        std::optional<DisplayState> display;
         bool declared_unset = false;
         bool declared_readonly = false;
         bool from_executor = true;
@@ -250,6 +283,7 @@ class VariableManager {
     bool assign_numeric_variable(const std::string& name, long long value);
 
     std::string get_variable_value(const std::string& var_name) const;
+    std::string get_declared_value(const std::string& name) const;
     // The value, or nullopt when the variable is unset. One lookup does both checks.
     std::optional<std::string> get_variable_if_set(const std::string& var_name) const;
     std::string get_indirect_value(const std::string& var_name) const;
@@ -268,6 +302,24 @@ class VariableManager {
     }
 
    private:
+    // Depth zero denotes the global scope. Local ties stay with their declaring function.
+    std::vector<ZshTie> zsh_ties_;
+    struct ZshSpecialArray {
+        IndexedArray values;
+        std::optional<std::string> origin;
+    };
+    mutable std::unordered_map<std::string, ZshSpecialArray> zsh_special_arrays_;
+    std::optional<ZshTie> zsh_tie(const std::string& name, size_t frame) const;
+    IndexedArray* zsh_special_array(const std::string& name, bool writing = false) const;
+    bool unset_binding(const std::string& name, size_t frame);
+    bool unset_global_binding(const std::string& name);
+    void remove_zsh_tie(const ZshTie& tie);
+    void export_shadowed_tie(const ZshTie& tie, size_t frame, const IndexedArray& array) const;
+    std::optional<std::string>* hidden_export(const std::string& name, size_t frame);
+    void update_tied_scalar(const ZshTie& tie, size_t frame, const IndexedArray& array);
+    void finish_indexed_assignment(const std::string& name, size_t frame, IndexedArray& array);
+    void assign_zsh_tie(const ZshTie& tie, size_t frame, const std::string& name,
+                        const std::string& value, bool append);
     struct VariableLookup {
         std::string value;
         bool is_set = false;
@@ -277,7 +329,10 @@ class VariableManager {
         const AssociativeArray* associative = nullptr;
         bool has_scalar = false;
     };
-    VariableLookup lookup_variable(const std::string& name, bool include_value) const;
+    VariableLookup lookup_variable(const std::string& name, bool include_value,
+                                   bool format = true) const;
+    static std::string apply_case(std::string text, std::uint16_t attrs);
+    void export_local_value(const std::string& name, size_t frame, const std::string& value) const;
     VariableLookup lookup_global_scalar(const std::string& name, bool include_value) const;
     ArrayLookup lookup_array_join(const std::string& reference) const;
 
@@ -303,9 +358,9 @@ class VariableManager {
     AssociativeArrayMap global_associative_array_variables;
     NamerefStack local_nameref_stack;
     AttributeStack local_attribute_stack;
-    FloatPrecisionStack local_float_precision_stack;
+    DisplayStack local_display_stack;
     AttributeMap global_variable_attributes;
-    FloatPrecisionMap global_float_precision;
+    DisplayMap global_display;
     std::unordered_set<std::string> global_declared_unset;
     std::vector<std::vector<std::string>> local_readonly_stack;
     mutable size_t lookup_depth_ = 0;
@@ -344,13 +399,15 @@ class VariableManager {
     size_t find_local_frame(const std::string& name) const;
     size_t find_local_frame(const std::string& name, size_t limit) const;
     std::uint16_t attributes_for_frame(const std::string& name, size_t frame) const;
-    FloatState float_state(const std::string& name, size_t frame) const;
+    DisplayState display_state(const std::string& name, size_t frame) const;
     std::string transform_scalar(const std::string& name, size_t frame, const std::string& current,
                                  const std::string& value, bool append);
     std::string transform_assigned_value(const std::string& name, size_t frame,
                                          const std::string& current, const std::string& value,
-                                         bool append,
-                                         std::optional<double>* scalar = nullptr) const;
+                                         bool append, std::optional<double>* scalar = nullptr,
+                                         int* literal_base = nullptr) const;
+    std::string format_zsh_value(const std::string& name, size_t frame, std::string value,
+                                 bool padding) const;
     void store_global_scalar(const std::string& name, const std::string& stored);
     bool is_dynamic_bash_scalar(std::string_view name) const;
     // True for a dynamic scalar that an assignment changes and that unset removes.

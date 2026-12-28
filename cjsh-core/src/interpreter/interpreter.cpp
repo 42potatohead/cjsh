@@ -238,7 +238,11 @@ int ShellScriptInterpreter::stop_failed_expansion() {
         // An assignment alone can bypass with_tree_command. Use the input's own depth.
         list_abort_ = true;
         input_stop_depth = active_input_depth_;
-        return config::is_zsh_mode() && sourced_file_depth ? 126 : 1;
+        // A nested eval reports its own error even when a sourced file invoked it.
+        return config::is_zsh_mode() && sourced_file_depth &&
+                       eval_execution_depth == eval_depth_at_source_
+                   ? 126
+                   : 1;
     }
     abandon_line();
     return cjsh_env::script_error_exit(1);
@@ -876,7 +880,8 @@ std::string ShellScriptInterpreter::format_decimal(double value, bool fixed, int
 }
 
 long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_view expr,
-                                                                 std::optional<double>* real) {
+                                                                 std::optional<double>* real,
+                                                                 int* literal_base) {
     // A variable's value is itself an expression, as in bash: x=1+2; $((x*2)) is 6.
     static const auto read_value = [](void* context, std::string_view name_view,
                                       std::optional<double>* decimal) -> long long {
@@ -950,7 +955,8 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         }
         std::string value_storage;
         if (!known_set) {
-            value_storage = variables.get_variable_value(name);
+            value_storage = bare && decimal ? variables.get_declared_value(name)
+                                            : variables.get_variable_value(name);
             var_value = value_storage;
             if (var_value.empty()) {
                 // Bash accepts a missing element of an array that has a value.
@@ -1067,6 +1073,9 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         }
     };
     const auto result = evaluator.evaluate(expr, &floating);
+    if (literal_base) {
+        *literal_base = floating.literal_base;
+    }
     if (real) {
         *real = floating.result;
     } else if (floating.result) {

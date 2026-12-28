@@ -181,6 +181,7 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::LocalPatterns, 0, "localpatterns", true, false, true},
          {ShellOption::LocalTraps, 0, "localtraps", true, false, true},
          {ShellOption::PosixBuiltins, 0, "posixbuiltins", true, false, true},
+         {ShellOption::GlobalExport, 0, "globalexport", true, false, true},
          {ShellOption::ShGlob, 0, "shglob", true, false, true},
          {ShellOption::PromptSubst, 0, "promptsubst", true, false, true},
          {ShellOption::PromptPercent, 0, "promptpercent", true, false, true},
@@ -1251,6 +1252,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::PromptPercent:
             case ShellOption::Multibyte:
             case ShellOption::FunctionArgZero:
+            case ShellOption::GlobalExport:
             case ShellOption::BgNice:
             case ShellOption::AutoList:
             case ShellOption::Beep:

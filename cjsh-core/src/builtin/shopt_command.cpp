@@ -198,6 +198,7 @@ constexpr ZshOption zsh_options[] = {
     {"extendedglob", ShellOption::Extglob},
     {"functionargzero", ShellOption::FunctionArgZero, 0, true},
     {"glob", ShellOption::Noglob, 'F', true, true},
+    {"globalexport", ShellOption::GlobalExport, 0, true},
     {"globdots", ShellOption::Dotglob, '4'},
     {"globsubst", ShellOption::GlobSubst},
     {"hashcmds", ShellOption::Hashall, 0, true},
@@ -251,6 +252,8 @@ bool emulation_default(const ZshOption& entry, std::string_view mode) {
         case ShellOption::FunctionArgZero:
         case ShellOption::PromptPercent:
             return !sh;
+        case ShellOption::GlobalExport:
+            return mode == "zsh";
         case ShellOption::BraceExpand:
             return mode == "sh";
         case ShellOption::GlobSubst:

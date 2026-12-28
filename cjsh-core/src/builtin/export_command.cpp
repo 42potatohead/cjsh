@@ -214,7 +214,8 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                     current.append(value);
                     value = std::move(current);
                 }
-                if (interpreter != nullptr && interpreter->is_local_variable(name)) {
+                if (interpreter != nullptr && (interpreter->is_local_variable(name) ||
+                                               interpreter->get_variable_manager().zsh_tie(name))) {
                     (void)interpreter->get_variable_manager().assign_variable(name, value, false);
                 } else {
                     env_vars[name] = value;
@@ -242,6 +243,23 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
         }
         if (interpreter != nullptr) {
             auto& variables = interpreter->get_variable_manager();
+            const auto tie = variables.zsh_tie(name);
+            if ((tie && tie->scalar == name) ||
+                (config::is_zsh_mode() &&
+                 (variables.get_variable_attributes(name) &
+                  (VariableManager::AttrUppercase | VariableManager::AttrLowercase |
+                   VariableManager::AttrInteger | VariableManager::AttrJustify)) &&
+                 !variables.is_indexed_array(name) && !variables.is_associative_array(name))) {
+                if (operand.has_assignment &&
+                    !variables.assign_variable(name, operand.value, append)) {
+                    all_successful = false;
+                    continue;
+                }
+                interpreter->mark_local_as_exported(name);
+                (void)cjsh_env::set_process_env(name.c_str(), variables.export_value(name).c_str(),
+                                                1);
+                continue;
+            }
             // The process environment holds scalars only.
             if (variables.is_indexed_array(name) || variables.is_associative_array(name)) {
                 interpreter->mark_local_as_exported(name);

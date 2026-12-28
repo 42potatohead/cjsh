@@ -708,6 +708,9 @@ size_t printable_length(std::string_view value, size_t offset) {
 
 // Bash treats these characters as special in a word that it prints for reuse.
 bool has_shell_meta(std::string_view value) {
+    if (config::is_zsh_mode()) {
+        return value.find_first_of(" \t\n'\"\\|&;()<>{}*[?]^$`#=~") != std::string_view::npos;
+    }
     for (size_t i = 0; i < value.size(); ++i) {
         const char c = value[i];
         if (std::string_view(" \t\n'\"\\|&;()<>!{}*[?]^$`").find(c) != std::string_view::npos) {
@@ -1407,6 +1410,12 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             if (deduplicate && !saved.insert(name).second) {
                 continue;
             }
+            if (variables != nullptr) {
+                const auto tie = variables->zsh_tie(name);
+                if (tie && !tie->special) {
+                    continue;
+                }
+            }
             Backup backup{name, std::nullopt, std::nullopt};
             if (mirror_process_env_ && process_env_may_have(name)) {
                 if (const char* process_value = getenv(name.c_str())) {
@@ -1423,6 +1432,17 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
         }
     }
     for (const auto& [name, value] : assignments) {
+        if (variables != nullptr) {
+            const auto tie = variables->zsh_tie(name);
+            if (tie && !tie->special) {
+                if (persist) {
+                    (void)variables->assign_variable(name, value);
+                } else {
+                    variables->assign_tied_prefix(*tie, name, value, tied_backups_);
+                }
+                continue;
+            }
+        }
         if (persist && variables != nullptr && variables->is_local_variable(name)) {
             (void)variables->assign_variable(name, value);
         } else {
@@ -1442,6 +1462,9 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
 // shell map. a persistent scope has no backups and leaves its assignments in place.
 TemporaryEnvAssignmentScope::~TemporaryEnvAssignmentScope() {
     active_ = outer_;
+    for (auto& backup : tied_backups_) {
+        shell_->get_interpreter()->get_variable_manager().restore_tied_prefix(backup);
+    }
     for (auto it = backups_.rbegin(); it != backups_.rend(); ++it) {
         restore(*it);
     }

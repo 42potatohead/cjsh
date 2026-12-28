@@ -2155,15 +2155,19 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         ShellScriptInterpreter& self;
         bool file;
         int previous_depth;
+        size_t previous_eval_depth;
         ~InputScope() {
             self.active_input_depth_ = previous_depth;
             if (file) {
                 --self.sourced_file_depth;
+                self.eval_depth_at_source_ = previous_eval_depth;
             }
         }
-    } input_scope{*this, sourced_file, std::exchange(active_input_depth_, block_depth() + 1)};
+    } input_scope{*this, sourced_file, std::exchange(active_input_depth_, block_depth() + 1),
+                  eval_depth_at_source_};
     if (sourced_file) {
         ++sourced_file_depth;
+        eval_depth_at_source_ = eval_execution_depth;
     }
     const auto input_rules = [input_text, sourced_file] {
         auto rules = syntax::current_grammar_rules();
@@ -3768,6 +3772,7 @@ struct ShellScriptInterpreter::ArrayFields {
     bool preserve_empty = false;
     bool nested = false;
     bool indirect_value = false;
+    bool parameter_type = false;
     bool unquote = false;
 };
 
@@ -4273,6 +4278,11 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
     if (!array.operation.empty() && array.operation.front() == '[') {
         return {};  // A Zsh subscript reads only the selected range.
     }
+    if (array.parameter_type) {
+        auto type = variables.zsh_parameter_type(array.name);
+        return type.empty() ? std::vector<std::string>{}
+                            : std::vector<std::string>{std::move(type)};
+    }
     if (array.prefix_names) {
         std::vector<std::string> matches;
         auto names = variables.get_variable_names();
@@ -4360,6 +4370,8 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
                 ++i;
             }
             array.quote = flags.substr(begin, i + 1 - begin);
+        } else if (ch == 't') {
+            array.parameter_type = true;
         } else if (ch == 'k' && associative) {
             array.key_values = flags.find('v') != std::string_view::npos;
             array.keys = !array.key_values;
@@ -5728,8 +5740,18 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
                         source_subscript != "*" &&
                         source_subscript.find(',') == std::string_view::npos;
         const bool length = parameter_name(text).front() == '#';
-        if (config::is_zsh_mode() && !zsh_search_flags(source_subscript).empty() &&
-            !zsh_search_flags(key).empty()) {
+        if (array.parameter_type) {
+            const auto type = variable_manager.zsh_parameter_type(array.name);
+            const auto size = static_cast<long long>(type.size());
+            const auto [begin, end] = zsh_subscript(key, size, false, type);
+            const auto first = std::max(0LL, begin);
+            const auto last = std::min(end, size - 1);
+            if (first <= last) {
+                values.push_back(
+                    type.substr(static_cast<size_t>(first), static_cast<size_t>(last - first + 1)));
+            }
+        } else if (config::is_zsh_mode() && !zsh_search_flags(source_subscript).empty() &&
+                   !zsh_search_flags(key).empty()) {
             values = zsh_search(variable_manager, pattern_matcher, array, key);
         } else if (variable_manager.is_associative_array(array.name) ||
                    (variable_manager.is_indexed_array(array.name) &&
@@ -9377,7 +9399,15 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                     assign_declaration_array(*utility, {utility + 1, last}, target, *array, source);
                     target.pop_back();
                     bool append = false;
-                    prepared.args.push_back(normalize_assignment_target(target, append));
+                    auto operand = normalize_assignment_target(target, append);
+                    // An initialized array supplies the value of a tie. A bare name does not.
+                    if (config::is_zsh_mode() &&
+                        std::any_of(utility + 1, last, [](const auto& option) {
+                            return option.find('T') != std::string::npos;
+                        })) {
+                        operand += "=()";
+                    }
+                    prepared.args.push_back(std::move(operand));
                     continue;
                 }
             }

@@ -228,7 +228,7 @@ void ShellScriptInterpreter::check_expansion_signals() {
     }
 }
 
-int ShellScriptInterpreter::stop_failed_expansion() {
+int ShellScriptInterpreter::stop_failed_expansion(int status) {
     if (zsh_try_error_.has_value()) {
         zsh_try_error_ = true;
         list_abort_ = true;
@@ -238,10 +238,14 @@ int ShellScriptInterpreter::stop_failed_expansion() {
         // An assignment alone can bypass with_tree_command. Use the input's own depth.
         list_abort_ = true;
         input_stop_depth = active_input_depth_;
-        return config::is_zsh_mode() && sourced_file_depth ? 126 : 1;
+        // In Zsh, eval and source report their own status only in the process that read the input.
+        if (config::is_zsh_mode() && input_pid_ == getpid()) {
+            return input_from_file_ ? 126 : 1;
+        }
+        return status;
     }
     abandon_line();
-    return cjsh_env::script_error_exit(1);
+    return cjsh_env::script_error_exit(status);
 }
 
 // Translate expansion and evaluation failures into shell diagnostics and statuses.
@@ -252,9 +256,9 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
     bool is_arithmetic = false;
     switch (kind) {
         case InterpreterError::Kind::SignalExit:
-            return failure->signal_status;
+            return failure->exit_status;
         case InterpreterError::Kind::InputAbort:
-            status = stop_failed_expansion();
+            status = stop_failed_expansion(failure->exit_status);
             break;
         case InterpreterError::Kind::Nounset:
         case InterpreterError::Kind::Parameter:
@@ -461,10 +465,15 @@ int ShellScriptInterpreter::execute_function_call(
     if (function_definition->sticky_dialect) {
         sticky_dialect_scope.emplace(function_definition->sticky_dialect, true);
     }
+    std::optional<ZshState::TraceScope> trace;
     std::optional<Shell::ZshOptionScope> zsh_options;
     std::optional<ZshTrapScope> zsh_traps;
     if (config::is_zsh_mode()) {
+        trace.emplace(shell->zsh.trace, ZshState::Trace{});
         zsh_options.emplace(*shell, function_definition->emulation);
+        if (function_definition->traced) {
+            shell->set_shell_option(ShellOption::Xtrace, true);
+        }
         zsh_traps.emplace();
     }
     const bool saved_tail_exec = std::exchange(subshell_tail_exec_allowed_, false);
@@ -652,7 +661,9 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
             return set_last_status(shell->execute_command(std::move(args)));
         }
         if (const auto function = resolve_function(program); function != functions.end()) {
-            shell->trace_command(args, first);
+            if (!command.traced) {
+                shell->trace_command(args, first);
+            }
             if (first != 0) {
                 return run_pipeline({std::move(command)});
             }
@@ -662,6 +673,7 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
     }
 
     prepared.set_args(std::move(args), first);
+    prepared.traced = command.traced;
     prepared.tail_exec = command.tail_exec;
     prepared.job_text = std::move(command.job_text);
     return set_last_status(shell->execute_prepared_command(std::move(prepared)));
@@ -876,7 +888,8 @@ std::string ShellScriptInterpreter::format_decimal(double value, bool fixed, int
 }
 
 long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_view expr,
-                                                                 std::optional<double>* real) {
+                                                                 std::optional<double>* real,
+                                                                 int* literal_base) {
     // A variable's value is itself an expression, as in bash: x=1+2; $((x*2)) is 6.
     static const auto read_value = [](void* context, std::string_view name_view,
                                       std::optional<double>* decimal) -> long long {
@@ -950,7 +963,8 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         }
         std::string value_storage;
         if (!known_set) {
-            value_storage = variables.get_variable_value(name);
+            value_storage = bare && decimal ? variables.get_declared_value(name)
+                                            : variables.get_variable_value(name);
             var_value = value_storage;
             if (var_value.empty()) {
                 // Bash accepts a missing element of an array that has a value.
@@ -1067,6 +1081,9 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         }
     };
     const auto result = evaluator.evaluate(expr, &floating);
+    if (literal_base) {
+        *literal_base = floating.literal_base;
+    }
     if (real) {
         *real = floating.result;
     } else if (floating.result) {
@@ -1457,6 +1474,17 @@ std::vector<std::string> ShellScriptInterpreter::get_function_names() const {
     return function_evaluator::get_function_names(functions);
 }
 
+bool ShellScriptInterpreter::function_traced(const std::string& name) const {
+    const auto it = functions.find(name);
+    return it != functions.end() && it->second && it->second->traced;
+}
+
+void ShellScriptInterpreter::set_function_trace(const std::string& name, bool enabled) {
+    if (const auto it = functions.find(name); it != functions.end() && it->second) {
+        it->second->traced = enabled;
+    }
+}
+
 std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
     const std::string& name) const {
     const auto it = functions.find(name);
@@ -1464,7 +1492,7 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
         return std::nullopt;
     }
     const auto& body = it->second->tree_list->items.front().and_or.pipelines.front().commands;
-    return syntax::print_function(name, body.front(), *it->second->tree_source);
+    return syntax::print_function(name, body.front(), *it->second->tree_source, it->second->traced);
 }
 
 bool ShellScriptInterpreter::is_local_variable(const std::string& name) const {

@@ -92,6 +92,7 @@ struct Command {
     std::function<int()> tree_action;
     // Expand a downstream stage after its child connects the pipeline input.
     std::function<int(Command&)> prepare_in_child;
+    bool zsh_simple_command = false;
     bool subshell_job = false;
     // The stage is a ( ... ) subshell: a forked stage child can run it without another fork.
     bool subshell_stage = false;
@@ -102,6 +103,8 @@ struct Command {
     bool negate_pipeline = false;
     // The final command of a forked subshell can replace that process directly with exec.
     bool tail_exec = false;
+    // A declaration can consume assignment operands before dispatch.
+    bool traced = false;
 
     std::vector<CommandRedirection> redirection_order;
     std::vector<ProcessSubstitution> process_substitutions;

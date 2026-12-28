@@ -631,7 +631,7 @@ ProcessSubstitutionResources setup_process_substitutions(
             field.replace(slot.byte_offset, slot.spelling.size(), paths[i]);
         }
         // The trace shows the path that the command gets, as in Bash.
-        if (!cmd.args.empty() && !cmd.tree_action) {
+        if (!cmd.args.empty() && !cmd.tree_action && !cmd.traced) {
             shell->trace_command(cmd.args, cmd.assignment_word_count);
         }
     } catch (...) {
@@ -941,6 +941,15 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         proc_resources.close_descriptors(true);
         proc_resources.pass_argument_descriptors();
 
+        std::optional<ZshState::TraceScope> trace;
+        if (cmd.zsh_simple_command && shell && shell->zsh.trace.output == STDERR_FILENO) {
+            for (const auto& saved : saved_descriptors) {
+                if (saved.fd == STDERR_FILENO) {
+                    trace.emplace(shell->zsh.trace, ZshState::Trace{saved.backup});
+                    break;
+                }
+            }
+        }
         int exit_code = 0;
         try {
             exit_code = action();

@@ -60,6 +60,7 @@
 #include "interpreter_utils.h"
 #include "numeric_utils.h"
 #include "parser.h"
+#include "parser_utils.h"
 #include "pipeline_status_utils.h"
 #include "pipeline_timer.h"
 #include "readonly_command.h"
@@ -1106,6 +1107,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         }
         pending_assignment_exit_status.reset();
         try {
+            prepared.zsh_simple_command =
+                config::is_zsh_mode() && stage.kind == syntax::CommandKind::Simple;
             std::optional<TreeNode> deferred_node;
             bool redirections_first = false;
             if (stage.kind == syntax::CommandKind::Subshell) {
@@ -1134,6 +1137,27 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         source.substr(stage.span.begin, stage.span.end - stage.span.begin);
                 }
                 deferred_node = node;
+            } else if (config::is_zsh_mode() && !stage.assignments.empty() &&
+                       declaration_utility(source.substr(
+                           stage.words.front().span.begin,
+                           stage.words.front().span.end - stage.words.front().span.begin))) {
+                // Zsh expands declaration operands inside the temporary assignment scope.
+                prepared.original_text =
+                    source.substr(stage.span.begin, stage.span.end - stage.span.begin);
+                prepared.tree_action = [this, &stage, source] {
+                    VariableManager::ZshCommandScope bindings(variable_manager);
+                    const auto result = try_tree_assignments(stage, source, true, 0, &bindings);
+                    if (!result || *result != 0) {
+                        return result.value_or(1);
+                    }
+                    Command declaration;
+                    expand_arguments(stage, source, declaration, ArgumentPhase::Words,
+                                     bindings.trace);
+                    if (declaration.tree_action) {
+                        return declaration.tree_action();
+                    }
+                    return dispatch_arguments(std::move(declaration));
+                };
             } else {
                 // XCU 2.9.1 does the redirections of a command before it expands the prefix
                 // assignments. yash and Zsh do the same. Only an expansion and the
@@ -1341,7 +1365,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         return status;
                     };
                 }
-            } else if (!prepared.tree_action && prepared.process_substitutions.empty() &&
+            } else if (!prepared.traced && !prepared.tree_action &&
+                       prepared.process_substitutions.empty() &&
                        (stage_count != 1 || pipeline.negated || !terminator.empty() ||
                         !prepared.redirection_order.empty())) {
                 // The direct dispatch traces its own command. A command with a
@@ -1570,15 +1595,24 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         ShellScriptInterpreter& self;
         bool file;
         int previous_depth;
+        pid_t previous_pid;
+        bool previous_file;
         ~InputScope() {
             self.active_input_depth_ = previous_depth;
+            self.input_pid_ = previous_pid;
+            self.input_from_file_ = previous_file;
             if (file) {
                 --self.sourced_file_depth;
             }
         }
-    } input_scope{*this, sourced_file, std::exchange(active_input_depth_, block_depth() + 1)};
+    } input_scope{*this, sourced_file, std::exchange(active_input_depth_, block_depth() + 1),
+                  input_pid_, input_from_file_};
     if (sourced_file) {
         ++sourced_file_depth;
+    }
+    if (sourced_file || eval_execution_depth) {
+        input_pid_ = getpid();
+        input_from_file_ = sourced_file;
     }
     const auto input_rules = [input_text, sourced_file] {
         auto rules = syntax::current_grammar_rules();

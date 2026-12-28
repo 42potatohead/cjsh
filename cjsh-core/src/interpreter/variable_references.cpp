@@ -69,7 +69,7 @@ bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const 
 
 // unset removes the special meaning of LINENO, as in Bash and yash.
 bool VariableManager::is_line_number(std::string_view name) const {
-    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0;
+    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0 && !zsh_hides_special(name);
 }
 
 void VariableManager::enter_subshell() {
@@ -118,10 +118,12 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
     }
     if (name == "UID" || name == "EUID" ||
         ((name == "GID" || name == "EGID") && policy.zsh_dynamic_vars)) {
-        return !has_global_scalar_binding(std::string(name));
+        return !zsh_hides_special(name) && !has_global_scalar_binding(std::string(name));
     }
-    return (name == "ZSH_SUBSHELL" && policy.zsh_dynamic_vars) || name == "HISTCMD" ||
-           ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
+    if ((name == "ZSH_SUBSHELL" && policy.zsh_dynamic_vars) || name == "HISTCMD") {
+        return !zsh_hides_special(name);
+    }
+    return ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
              name == "SHELLOPTS" || name == "BASHOPTS") &&
             policy.bash_dynamic_vars);
 }
@@ -316,7 +318,7 @@ void VariableManager::swap_dialect_binding(const std::string& name, DialectBindi
         swap_slot(vm.global_associative_array_variables, binding.associative);
         swap_slot(vm.global_nameref_variables, binding.nameref);
         swap_slot(vm.global_variable_attributes, binding.attributes);
-        swap_slot(vm.global_float_precision, binding.precision);
+        swap_slot(vm.global_display, binding.display);
         const bool declared_unset = vm.global_declared_unset.erase(name) != 0;
         if (std::exchange(binding.declared_unset, declared_unset)) {
             vm.global_declared_unset.insert(name);

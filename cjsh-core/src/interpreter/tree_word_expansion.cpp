@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "builtin.h"
+#include "declare_command.h"
 #include "error_out.h"
 #include "expansion_engine.h"
 #include "flags.h"
@@ -52,6 +53,7 @@
 #include "parameter_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
+#include "prompt.h"
 #include "quote_info.h"
 #include "readonly_command.h"
 #include "shell.h"
@@ -512,11 +514,6 @@ bool command_wrapper(std::string_view name) {
     return name == "command" || name == "builtin" || name == "exec";
 }
 
-bool declaration_utility(std::string_view name) {
-    return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
-           name == "readonly" || (config::is_zsh_mode() && (name == "integer" || name == "float"));
-}
-
 bool is_text_assignment_utility(std::string_view name) {
     return name == "eval" || name == "let" || name == "alias";
 }
@@ -543,47 +540,7 @@ size_t operand_prefix(const syntax::Word& word, std::string_view source) {
         return assignment_prefix(word, source);
     }
     const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
-    size_t i = 0;
-    while (i < text.size() &&
-           (std::isalnum(static_cast<unsigned char>(text[i])) != 0 || text[i] == '_')) {
-        ++i;
-    }
-    if (i == 0 || std::isdigit(static_cast<unsigned char>(text[0])) != 0) {
-        return 0;
-    }
-    if (i < text.size() && text[i] == '[') {
-        int depth = 0;
-        char quote = '\0';
-        for (; i < text.size(); ++i) {
-            const char ch = text[i];
-            if (ch == '\\' && quote != '\'' && i + 1 < text.size()) {
-                ++i;
-                continue;
-            }
-            if (quote != '\0') {
-                if (ch == quote) {
-                    quote = '\0';
-                }
-                continue;
-            }
-            if (ch == '\'' || ch == '"') {
-                quote = ch;
-                continue;
-            }
-            if (ch == '[') {
-                ++depth;
-            } else if (ch == ']' && --depth == 0) {
-                break;
-            }
-        }
-        if (i++ == text.size()) {
-            return 0;
-        }
-    }
-    if (i < text.size() && text[i] == '+') {
-        ++i;
-    }
-    return i < text.size() && text[i] == '=' ? i + 1 : 0;
+    return declaration_operand_prefix(text);
 }
 
 // The ( words ) of a declaration operand such as name=(a b), or null.
@@ -1411,7 +1368,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
 
 void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                                               std::string_view source, Command& prepared,
-                                              ArgumentPhase phase) {
+                                              ArgumentPhase phase, std::string_view prefix_trace) {
     const auto emit_assignment = [&](const syntax::Word& word, size_t prefix) {
         const size_t value_begin = word.span.begin + prefix;
         std::string value = syntax::join_word_prefix(word, source, value_begin);
@@ -1531,10 +1488,23 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         prepend_assignments();
         return;
     }
-    if (!words_first) {
+    if (!words_first && phase != ArgumentPhase::Words) {
         expand_assignments();
     }
     size_t first = prepared.args.size();
+    DeclarationArrays declaration_arrays;
+    size_t first_assignment = std::string::npos;
+    // Preserve literal assignment syntax for Zsh. A quoted "x=3" is an ordinary argument.
+    std::string declaration_trace;
+    size_t traced_words = 0;
+    const auto trace_words = [&] {
+        while (traced_words < prepared.args.size()) {
+            if (!declaration_trace.empty()) {
+                declaration_trace.push_back(' ');
+            }
+            declaration_trace += cjsh_env::quote_trace_value(prepared.args[traced_words++]);
+        }
+    };
     bool scalar_operands = false;
     // True for alias. Its NAME=value operands expand as assignments, as in Bash.
     bool alias_operands = false;
@@ -1552,6 +1522,10 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         if (scalar_operands) {
             const size_t prefix =
                 alias_operands ? assignment_prefix(word, source) : operand_prefix(word, source);
+            if (prefix && !alias_operands && config::is_zsh_mode() &&
+                first_assignment == std::string::npos) {
+                first_assignment = prepared.args.size() - first;
+            }
             const auto* array = prefix ? array_operand(word, prefix) : nullptr;
             if (array != nullptr && !alias_operands) {
                 const auto utility =
@@ -1563,15 +1537,51 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                     };
                     const auto last = std::find_if(utility + 1, prepared.args.end(), is_operand);
                     std::string target(source.substr(word.span.begin, prefix));
-                    assign_declaration_array(*utility, {utility + 1, last}, target, *array, source);
-                    target.pop_back();
-                    bool append = false;
-                    prepared.args.push_back(normalize_assignment_target(target, append));
+                    if (config::is_zsh_mode()) {
+                        const auto index = prepared.args.size() - first;
+                        const std::string name = target.substr(0, target.size() - 1);
+                        if (!is_valid_identifier(name)) {
+                            throw InterpreterError(name + ": not valid in this context",
+                                                   InterpreterError::Kind::ListAbort);
+                        }
+                        const bool associative =
+                            variable_manager.is_associative_array(name) ||
+                            std::any_of(utility + 1, last, [](const auto& option) {
+                                return option.find('A') != std::string::npos;
+                            });
+                        auto elements = expand_array_assignment(*array, source, associative);
+                        if (traces()) {
+                            trace_words();
+                            declaration_trace += " " + target;
+                            append_zsh_trace_array(declaration_trace, elements);
+                        }
+                        declaration_arrays.emplace(index, std::move(elements));
+                        prepared.args.push_back(std::move(target));
+                    } else {
+                        assign_declaration_array(*utility, {utility + 1, last}, target, *array,
+                                                 source);
+                        target.pop_back();
+                        bool append = false;
+                        prepared.args.push_back(normalize_assignment_target(target, append));
+                    }
+                    traced_words = prepared.args.size();
                     continue;
                 }
             }
             if (prefix && literal_utility && array == nullptr) {
+                const bool trace = !alias_operands && config::is_zsh_mode() && traces();
+                if (trace) {
+                    trace_words();
+                }
                 emit_assignment(word, prefix);
+                if (trace) {
+                    const std::string_view value = prepared.args.back();
+                    const size_t start = value.find('=') + 1;
+                    declaration_trace.push_back(' ');
+                    declaration_trace.append(value.substr(0, start));
+                    declaration_trace += cjsh_env::quote_trace_value(value.substr(start));
+                    traced_words = prepared.args.size();
+                }
                 continue;
             }
             if (!alias_operands && special_parameter_operand(word, source)) {
@@ -1667,6 +1677,36 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         }
     }
 
+    if (!declaration_trace.empty()) {
+        trace_words();
+        if (!prefix_trace.empty()) {
+            declaration_trace.insert(0, prompt::render_trace_prompt());
+            declaration_trace.insert(0, prefix_trace);
+        }
+        prompt::write_trace_line(declaration_trace);
+        prepared.traced = true;
+    }
+    // A literal assignment ends the function name list. Quoted or expanded
+    // arguments that contain '=' still name functions.
+    const bool function_assignment =
+        first_assignment != std::string::npos &&
+        std::any_of(prepared.args.begin() + static_cast<std::ptrdiff_t>(first),
+                    prepared.args.begin() + static_cast<std::ptrdiff_t>(first + first_assignment),
+                    [](const auto& arg) {
+                        return !arg.empty() && (arg.front() == '-' || arg.front() == '+') &&
+                               arg.find('f') != std::string::npos;
+                    });
+    if (!declaration_arrays.empty() || function_assignment) {
+        // Apply the operands after expansion and after redirection.
+        std::vector<std::string> args(prepared.args.begin() + static_cast<std::ptrdiff_t>(first),
+                                      prepared.args.end());
+        prepared.original_text =
+            source.substr(command.span.begin, command.span.end - command.span.begin);
+        prepared.tree_action = [args = std::move(args), arrays = std::move(declaration_arrays),
+                                first_assignment] {
+            return declare_command(args, shell.get(), arrays, first_assignment);
+        };
+    }
     // The environment of a command has no array elements.
     if (config::dialect_policy().extended_assignments && prepared.args.size() > first) {
         for (size_t i = first; i-- > 0;) {

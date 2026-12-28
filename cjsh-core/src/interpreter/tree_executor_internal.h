@@ -98,9 +98,49 @@ std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipel
                                                    std::string_view source, bool check_execution,
                                                    bool check_builtins = true);
 
+std::string here_document_body(std::string_view source, const syntax::HereDocument& document);
 CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect);
 std::string arithmetic_text(std::string_view source, size_t begin, size_t end);
 std::string substitution_output(std::string value);
+
+inline bool part_has_process_substitution(const syntax::WordPart& part) {
+    return part.kind == syntax::WordPartKind::ProcessSubstitution ||
+           std::any_of(part.parts().begin(), part.parts().end(), part_has_process_substitution);
+}
+
+inline bool word_has_process_substitution(const syntax::Word& word) {
+    return std::any_of(word.parts.begin(), word.parts.end(), part_has_process_substitution);
+}
+
+inline bool parse_fast_signed_decimal(std::string_view text, long long& out) {
+    const size_t len = text.size();
+    if (len == 0) {
+        return false;
+    }
+    size_t pos = 0;
+    bool negative = false;
+    if (text[0] == '-') {
+        negative = true;
+        pos = 1;
+        if (pos == len) {
+            return false;
+        }
+    }
+    const size_t digits = len - pos;
+    if (digits > 18) {
+        return false;
+    }
+    long long value = 0;
+    for (size_t i = pos; i < len; ++i) {
+        const char ch = text[i];
+        if (ch < '0' || ch > '9') {
+            return false;
+        }
+        value = value * 10 + (ch - '0');
+    }
+    out = negative ? -value : value;
+    return true;
+}
 
 // True for a word that is one <( ) or >( ).
 inline bool process_substitution(const syntax::Word& word) {
@@ -179,6 +219,11 @@ syntax::Word word_after_tilde_prefix(const syntax::Word& word, const TildePrefix
 std::optional<std::string> tilde_home(std::string_view prefix, bool slash_follows = false);
 std::optional<std::string> tilde_home(const TildePrefix& prefix, std::string_view source);
 void check_parameter_set(std::string_view name);
+
+inline bool declaration_utility(std::string_view name) {
+    return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
+           name == "readonly" || (config::is_zsh_mode() && (name == "integer" || name == "float"));
+}
 
 inline bool scalar_special_parameter(std::string_view name) {
     return name == "*" || name == "$" || name == "!" || name == "-";

@@ -405,6 +405,8 @@ void setup_environment_variables(const char* argv0) {
     (void)cjsh_env::set_process_env("SHELL", shell_value.c_str(), 1);
     if (config::is_zsh_mode()) {
         env_vars().insert_or_assign("_", "");
+        env_vars().insert_or_assign("TRY_BLOCK_ERROR", "-1");
+        env_vars().insert_or_assign("TRY_BLOCK_INTERRUPT", "-1");
     } else if (!config::is_dash_mode() && !config::is_ksh_mode()) {
         (void)cjsh_env::set_process_env("_", shell_value.c_str(), 1);
     }

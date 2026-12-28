@@ -307,7 +307,7 @@ class ShellScriptInterpreter {
     int run_pipeline(const std::vector<Command>& cmds);
 
     function_evaluator::FunctionMap::const_iterator resolve_function(const std::string& name) const;
-    int execute_function_call(function_evaluator::FunctionMap::const_iterator function,
+    int execute_function_call(const function_evaluator::FunctionMap::value_type& function,
                               std::vector<std::string> parameters);
     int assign_array_values(const std::string& name,
                             const std::vector<VariableManager::ArrayElement>& elements, bool append,
@@ -525,6 +525,7 @@ class ShellScriptInterpreter {
     // commands applied errexit and the ERR trap, so the status does not again.
     bool tree_status_exempt = false;
     bool zsh_err_handled_ = false;
+    std::optional<bool> zsh_try_error_;
     bool compound_header_failed_ = false;
     bool list_abort_ = false;
     bool arithmetic_abort_ = false;  // an arithmetic error set list_abort_

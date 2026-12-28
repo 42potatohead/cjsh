@@ -249,10 +249,11 @@ void test_dash_integer_operations(test_support::Counts& counts) {
     for (const char* op : {"+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "=",
                            "+=", "-=", "*=", "/=", "%=", "++", "--"}) {
         const std::string expression = std::string("x") + op + "y";
+        std::string direct = padding;
+        direct.append("(").append(expression).append(")");
         for (long long x : {LLONG_MIN, -7LL, 0LL, 7LL, LLONG_MAX}) {
             for (long long y : {-1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
-                const bool same =
-                    evaluate(expression, x, y) == evaluate(padding + "(" + expression + ")", x, y);
+                const bool same = evaluate(expression, x, y) == evaluate(direct, x, y);
                 if (!counts.check(same)) {
                     (void)std::fprintf(stderr, "[FAIL] dash %s with x=%lld and y=%lld\n",
                                        expression.c_str(), x, y);
@@ -289,8 +290,9 @@ void test_dash_integer_operations(test_support::Counts& counts) {
                                    "0 && ++x",
                                    "x ? y++ : --y"}) {
         (void)evaluate(expression, 2, 3, false);
+        const std::string padded = padding + expression;
         for (long long x : {-1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
-            const auto direct = evaluate(padding + expression, x, 3);
+            const auto direct = evaluate(padded, x, 3);
             if (!counts.check(evaluate(expression, x, 3) == direct)) {
                 (void)std::fprintf(stderr, "[FAIL] dash after native %s with x=%lld\n", expression,
                                    x);

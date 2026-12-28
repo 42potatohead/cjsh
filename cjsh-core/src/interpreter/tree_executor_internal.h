@@ -186,21 +186,22 @@ inline bool is_dynamic_parameter(std::string_view name) {
     if (name == "PPID" || name == "LINENO" || name == "OPTIND") {
         return true;
     }
-    if (config::is_posix_mode()) {
+    const auto policy = config::dialect_policy();
+    if (!policy.extended_dynamic_vars) {
         return false;
     }
     if (name == "RANDOM") {
-        return config::shell_dialect() != config::ShellDialect::Cjsh;
+        return policy.dynamic_random;
     }
 
-    if (config::is_zsh_mode()) {
+    if (policy.zsh_dynamic_vars) {
         return name == "ZSH_SUBSHELL" || name == "SECONDS" || name == "HISTCMD" || name == "UID" ||
                name == "EUID" || name == "GID" || name == "EGID" || name == "OSTYPE" ||
                name == "MACHTYPE";
     }
     if (name == "BASHPID" || name == "BASH_SUBSHELL" || name == "SHELLOPTS" || name == "BASHOPTS" ||
         name == "BASH_COMMAND" || name == "BASH_VERSINFO") {
-        return config::uses_bash_variables();
+        return policy.bash_dynamic_vars;
     }
     return name == "SRANDOM" || name == "SECONDS" || name == "EPOCHSECONDS" ||
            name == "EPOCHREALTIME" || name == "HISTCMD" || name == "DIRSTACK" || name == "UID" ||

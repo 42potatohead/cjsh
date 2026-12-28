@@ -709,7 +709,7 @@ Command Parser::parse_command() {
                     }
                     const auto name = next();
                     return parse_function(begin, &name, true);
-                } else if (word == "function" && rules_.dialect == config::ShellDialect::Posix) {
+                } else if (word == "function" && config::uses_posix_grammar(rules_.dialect)) {
                     not_available("'function'", token.span.begin);
                 } else if (word == "fi") {
                     unexpected(token);
@@ -763,7 +763,7 @@ Command Parser::parse_command() {
                 if (word == "[[") {
                     if (rules_.double_bracket_test) {
                         command = parse_test();
-                    } else if (rules_.dialect == config::ShellDialect::Posix) {
+                    } else if (config::uses_posix_grammar(rules_.dialect)) {
                         not_available("'[['", token.span.begin);
                     }
                 }
@@ -943,7 +943,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         if (token.kind != TokenKind::Word) {
             break;
         }
-        if (command.words.empty() && rules_.dialect == config::ShellDialect::Posix &&
+        if (command.words.empty() && config::uses_posix_grammar(rules_.dialect) &&
             !rules_.array_assignment && !token.word.parts.empty() &&
             token.word.parts.front().kind == WordPartKind::Literal) {
             const Span first = token.word.parts.front().span;

@@ -71,12 +71,12 @@ Run the manual timing scripts on an idle machine.
 Run `python3 tests/time_startup_binaries.py --external` to measure elapsed time from launch to the first prompt input marker.
 The timer sends `exit 42` at the marker and checks the exit status.
 
-Run `python3 tests/time_test_binaries.py` to compare the release build in all six dialects with available shells on `PATH`.
+Run `python3 tests/time_test_binaries.py` to compare the release build in `cjsh`, `posix`, `bash`, and `zsh` modes with available shells on `PATH`.
 Use `--help` to list the shell and workload names.
-For example, compare noninteractive startup and pipelines with Bash and Dash.
+For example, compare noninteractive startup and pipelines with Bash and Zsh.
 
 ```sh
-python3 tests/time_test_binaries.py --shell bash --shell dash \
+python3 tests/time_test_binaries.py --shell bash --shell zsh \
     --workload exit --workload pipeline --warmup 2 --runs 50 --csv samples.csv
 ```
 
@@ -93,12 +93,12 @@ StdDev shows the population standard deviation of wall time.
 The CSV file contains one row per measured run for each shell that completed the workload.
 
 The `vampire_numbers` workload uses CJsh, Bash 4 or later, Zsh, and OSH to find vampire numbers up to 125460.
-It skips the POSIX, dash, and ksh93 dialects because the script needs both `[[` and `local`.
+It skips POSIX mode because the script needs both `[[` and `local`.
 
 ## README measurements
 
 Use a quiet Mac with Homebrew and the release build.
-Install Bash 5.3, dash, and fish with `brew install bash dash-shell fish`.
+Install Bash 5.3 and fish with `brew install bash fish`.
 Use the system Zsh. Put the Homebrew binaries first on `PATH`.
 Configure the [pinned suites](#conformance-corpus-and-crash-matrix-tests).
 Export `CJSH_OILS_SPEC_DIR` and `CJSH_YASH_SRC_DIR`.

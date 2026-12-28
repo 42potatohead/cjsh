@@ -57,7 +57,7 @@ Take the geometric mean of those ratios. Each task has equal weight.
 The runner checks output before timing. It discards five warmups and measures 50 runs per shell and task.
 It rotates the shell order and runs one process at a time.
 Each time includes noninteractive startup. These measurements do not predict how quickly the first interactive prompt appears.
-Fish uses its own syntax for the same tasks. The comparison excludes `vampire_numbers` because dash and fish lack that workload.
+Fish uses its own syntax for the same tasks. The comparison excludes `vampire_numbers` because fish lacks that workload.
 
 To reproduce the report on macOS, use the commit above.
 Follow the [test guide](https://github.com/cjshell/cjsh/blob/master/tests/README.md#readme-measurements).

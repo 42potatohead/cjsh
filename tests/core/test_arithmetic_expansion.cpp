@@ -147,8 +147,8 @@ void test_arithmetic_cases(test_support::Counts& counts) {
         }
     }
 
-    // Exercise bytecode compiler fallbacks: deep unary, deep assignment, >64 ops, and reentrancy.
-    {
+    // Repeat each case so the bytecode compiler sees the same input twice.
+    for (int pass = 0; pass < 2; ++pass) {
         std::map<std::string, long long> vars;
         ArithmeticEvaluator eval(
             [&](const std::string& name) { return vars[name]; },
@@ -175,7 +175,7 @@ void test_arithmetic_cases(test_support::Counts& counts) {
         counts.check(test_support::expect(eval.evaluate(many_ops) == 71,
                                           "expressions over 64 ops fall back cleanly"));
 
-        // Reentrant evaluation of the exact same expression exercises slot.active > 0.
+        // A variable read can reenter the same expression.
         int depth = 0;
         const std::string reentrant_expr = "(r + 1) * 2";
         ArithmeticEvaluator reentrant_eval(
@@ -262,6 +262,18 @@ void test_dash_integer_operations(test_support::Counts& counts) {
         }
     }
 
+    const auto compare = [&](const std::string& expression) {
+        const std::string padded = padding + expression;
+        for (bool dash : {true, false, true, false}) {
+            for (long long x : {LLONG_MIN, -1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
+                const auto direct = evaluate(padded, x, 3, dash);
+                if (!counts.check(evaluate(expression, x, 3, dash) == direct)) {
+                    (void)std::fprintf(stderr, "[FAIL] %s %s with x=%lld\n",
+                                       dash ? "dash" : "native", expression.c_str(), x);
+                }
+            }
+        }
+    };
     // Check the first parse, repeated reads, and both directions of a dialect switch.
     for (const char* expression : {"x + y * 3",
                                    "x % 2 ? (y += x) : (y *= 2)",
@@ -312,15 +324,21 @@ void test_dash_integer_operations(test_support::Counts& counts) {
                                    "x ? y : (1 + )",
                                    "0 && ++x",
                                    "x ? y++ : --y"}) {
-        const std::string padded = padding + expression;
-        for (bool dash : {true, false, true, false}) {
-            for (long long x : {LLONG_MIN, -1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
-                const auto direct = evaluate(padded, x, 3, dash);
-                if (!counts.check(evaluate(expression, x, 3, dash) == direct)) {
-                    (void)std::fprintf(stderr, "[FAIL] %s %s with x=%lld\n",
-                                       dash ? "dash" : "native", expression, x);
-                }
-            }
+        compare(expression);
+    }
+
+    // Cross the limits of 64 instructions and 512 bytes under both grammars.
+    std::string sum = "(++x)";
+    for (int i = 1; i <= 32; ++i) {
+        sum += "+1";
+        if (i >= 31) {
+            compare(sum);
+            compare("y=" + sum);
+        }
+    }
+    for (size_t size : {511U, 512U, 513U}) {
+        for (const std::string expression : {"(++x) + y", "y ** x + 2", "x ? (y += 2) : --y"}) {
+            compare(std::string(size - expression.size(), ' ') + expression);
         }
     }
 }

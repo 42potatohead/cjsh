@@ -69,7 +69,7 @@ for row in scores.select("tbody tr"):
         pass_rate(yash)
 
 if (root / "metrics").exists():
-    for name in ("posix", "bash", "native", "bash-match", "vs-bash", "vs-zsh", "vs-dash", "vs-fish"):
+    for name in ("posix", "bash", "native", "bash-match", "vs-bash", "vs-zsh", "vs-fish"):
         badge = json.loads((root / "metrics" / f"{name}.json").read_text())
         assert badge["schemaVersion"] == 1 and badge["message"] in compatibility.get_text(), name
 

@@ -63,6 +63,7 @@ struct CommandRedirection {
     int fd{-1};
     int target_fd{-1};
     std::string value;
+    bool input_duplicate = false;
 
     int destination_fd() const;
 };
@@ -113,6 +114,8 @@ struct Command {
         size_t program = 0;
     };
     std::shared_ptr<ZshTrace> zsh_trace;
+    bool pipeline_input = false;
+    bool pipeline_output = false;
 
     std::vector<CommandRedirection> redirection_order;
     std::vector<ProcessSubstitution> process_substitutions;

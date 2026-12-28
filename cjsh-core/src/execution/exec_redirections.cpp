@@ -70,6 +70,7 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
+#include "zsh_multios.h"
 
 using namespace exec_internal;
 
@@ -330,7 +331,7 @@ void trace_redirected_command(const Command& cmd) {
 // descriptor duplication observes the source as it exists at that point, so summary
 // fields cannot replace this sequence. callers decide how to report or unwind errors.
 template <typename ErrorHandler>
-bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
+bool apply_ordered_redirections(const Command& cmd, ZshMultios& multios, ErrorHandler&& on_error) {
     auto fail = [&](ErrorType type, const std::string& message) {
         on_error(type, message);
         return false;
@@ -353,6 +354,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
     };
 
     for (const auto& redirection : cmd.redirection_order) {
+        multios.before(redirection);
         switch (redirection.type) {
             case CommandRedirectionType::ReadWrite:
                 if (!redirect_file(redirection.value, redirection.fd, O_RDWR | O_CREAT, true)) {
@@ -451,6 +453,7 @@ bool apply_ordered_redirections(const Command& cmd, ErrorHandler&& on_error) {
         }
     }
 
+    multios.connect();
     return true;
 }
 
@@ -763,9 +766,17 @@ void apply_child_redirections(const Command& command) {
         }
         shell->zsh.trace.output = copy;
     }
-    (void)apply_ordered_redirections(command, [](ErrorType type, const std::string& message) {
+    ZshMultios multios(command);
+    const auto fail = [&](ErrorType type, const std::string& message) {
+        multios.wait(true);
         child_exit_with_error(type, "", message, EXIT_FAILURE);
-    });
+    };
+    try {
+        (void)apply_ordered_redirections(command, multios, fail);
+        multios.supervise_child();
+    } catch (const std::runtime_error& error) {
+        fail(ErrorType::RUNTIME_ERROR, error.what());
+    }
     trace_redirected_command(command);
 }
 
@@ -908,6 +919,7 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
     }
 
     ProcessSubstitutionResources proc_resources;
+    ZshMultios multios(cmd);
     // The descriptors close before the wait, so a >( ) reader sees the end of its input.
     auto restore_descriptors = [&](bool terminate_process_subs) {
         read_command_flush_buffer();
@@ -930,6 +942,9 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
             }
         }
         close_backups();
+        if (!persist_fd_changes || terminate_process_subs) {
+            multios.wait(terminate_process_subs);
+        }
         if (persist_fd_changes && !terminate_process_subs) {
             detach_redirected_substitutions(proc_resources);
         }
@@ -943,9 +958,10 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         proc_resources = setup_process_substitutions(cmd);
 
         ErrorInfo redirection_error;
-        if (!apply_ordered_redirections(cmd, [&](ErrorType type, const std::string& message) {
-                redirection_error = {type, "", message, {}};
-            })) {
+        if (!apply_ordered_redirections(cmd, multios,
+                                        [&](ErrorType type, const std::string& message) {
+                                            redirection_error = {type, "", message, {}};
+                                        })) {
             // Report the error while the earlier redirections of the command apply, as Bash does.
             // A negated pipeline gives status 0, and no later step prints the
             // error of a status 0.

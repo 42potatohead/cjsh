@@ -74,6 +74,7 @@
 #include "string_utils.h"
 #include "trap_command.h"
 #include "wait_status_utils.h"
+#include "zsh_multios.h"
 
 // execute prepared commands and pipelines in the appropriate process context.
 // this layer owns launch-time descriptors, child setup, and redirection scopes.
@@ -1115,10 +1116,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         pid_t pid = -1;
 #if defined(__APPLE__) || defined(__linux__)
-        if (!monitor_mode && !shell_is_interactive && !commands.back().background &&
-            !has_temporary_env && !cmd.zsh_trace && cmd.process_substitutions.empty() &&
-            !output_pty.has_value() && !cached_exec_path.empty() &&
-            !SignalHandler::in_substitution() &&
+        if (!(cmd.pipeline_input && ZshMultios::enabled()) && !monitor_mode &&
+            !shell_is_interactive && !commands.back().background && !has_temporary_env &&
+            !cmd.zsh_trace && cmd.process_substitutions.empty() && !output_pty.has_value() &&
+            !cached_exec_path.empty() && !SignalHandler::in_substitution() &&
             !script_dispatch::build_extension_interpreter_args(cmd.args, cached_exec_path.c_str())
                  .has_value()) {
             pid = exec_internal::spawn_external_command_with_actions(cmd.args, cached_exec_path, -1,
@@ -1518,6 +1519,10 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         shell->inherit_job_process_group();
                     }
 
+                    // A stage with process substitutions can run in a nested executor.
+                    // Its original pipe ends still participate in multiple redirections.
+                    cmd.pipeline_input = cmd.pipeline_input || i > 0;
+                    cmd.pipeline_output = cmd.pipeline_output || i + 1 < commands.size();
                     if ((output_pty.has_value() && i == commands.size() - 1 &&
                          !command_has_stdout_redirection(cmd)) &&
                         (dup2(output_pty->slave_fd, STDOUT_FILENO) == -1)) {
@@ -1692,6 +1697,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 }
                 if (ready) {
                     stage.negate_pipeline = false;
+                    stage.pipeline_input = true;
                     const auto last_argument = stage.tree_action || stage.args.empty()
                                                    ? std::nullopt
                                                    : std::optional<std::string>(stage.args.back());

@@ -618,134 +618,218 @@ std::optional<BraceRange> parse_brace_range(const std::string& text) {
 ExpansionEngine::ExpansionEngine(Shell* shell) : shell(shell) {
 }
 
+std::optional<size_t> ExpansionEngine::brace_range_size(std::string_view text) {
+    const auto range = parse_brace_range(remove_escape_markers(std::string(text)));
+    if (!range) {
+        return std::nullopt;
+    }
+    if (range->step == 0) {
+        return size_t{1};
+    }
+    return static_cast<size_t>(std::llabs(range->last - range->first) / range->step) + 1U;
+}
+
 std::vector<std::string> ExpansionEngine::expand_braces(const std::string& pattern) {
-    std::vector<std::string> result;
-
-    result.reserve(8);
-
     if (config::is_posix_mode() || (shell && !shell->get_shell_option(ShellOption::BraceExpand))) {
-        result.push_back(pattern);
-        return result;
+        return {pattern};
     }
 
+    bool exceeded = false;
+    std::vector<std::string> expanded =
+        expand_braces_impl(pattern, 0, MAX_BRACE_PRODUCT_SIZE, exceeded);
+    if (exceeded) {
+        return {pattern};
+    }
+    return expanded;
+}
+
+std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& pattern,
+                                                             size_t depth, size_t max_results,
+                                                             bool& exceeded) {
     struct BraceGroup {
         size_t open;
         bool comma = false;
         bool dot = false;
     };
-    std::vector<BraceGroup> groups;
-    std::optional<BraceGroup> selected;
-    std::optional<BraceRange> range;
-    size_t close_pos = 0;
-    for (size_t pos = 0; pos < pattern.size(); ++pos) {
-        if (pattern[pos] == '\x1F') {
-            ++pos;
-        } else if (pattern[pos] == '{') {
-            groups.push_back({pos});
-        } else if (!groups.empty()) {
-            auto& group = groups.back();
-            if (pattern[pos] == '}') {
-                if (!selected || group.open < selected->open) {
-                    std::optional<BraceRange> candidate;
-                    if (!group.comma && group.dot) {
-                        candidate = parse_brace_range(remove_escape_markers(
-                            pattern.substr(group.open + 1, pos - group.open - 1)));
+    struct BraceSegment {
+        std::string prefix;
+        std::vector<std::string> items;
+        bool is_range = false;
+    };
+
+    std::vector<BraceSegment> segments;
+    size_t cursor = 0;
+    size_t total_count = 1;
+
+    while (cursor < pattern.size()) {
+        std::vector<BraceGroup> groups;
+        std::optional<BraceGroup> selected;
+        std::optional<BraceRange> range;
+        size_t close_pos = 0;
+        for (size_t pos = cursor; pos < pattern.size(); ++pos) {
+            if (pattern[pos] == '\x1F') {
+                ++pos;
+            } else if (pattern[pos] == '{') {
+                groups.push_back({pos});
+            } else if (!groups.empty()) {
+                auto& group = groups.back();
+                if (pattern[pos] == '}') {
+                    if (!selected || group.open < selected->open) {
+                        std::optional<BraceRange> candidate;
+                        if (!group.comma && group.dot) {
+                            candidate = parse_brace_range(remove_escape_markers(
+                                pattern.substr(group.open + 1, pos - group.open - 1)));
+                        }
+                        if (group.comma || candidate) {
+                            selected = group;
+                            range = candidate;
+                            close_pos = pos;
+                        }
                     }
-                    if (group.comma || candidate) {
-                        selected = group;
-                        range = candidate;
-                        close_pos = pos;
+                    groups.pop_back();
+                    if (groups.empty() && selected) {
+                        break;
                     }
+                } else if (pattern[pos] == ',') {
+                    group.comma = true;
+                } else if (pattern[pos] == '.') {
+                    group.dot = true;
                 }
-                groups.pop_back();
-                if (groups.empty() && selected) {
-                    break;
-                }
-            } else if (pattern[pos] == ',') {
-                group.comma = true;
-            } else if (pattern[pos] == '.') {
-                group.dot = true;
             }
         }
-    }
-    if (!selected) {
-        result.push_back(pattern);
-        return result;
-    }
+        if (!selected) {
+            break;
+        }
+        if (depth >= MAX_BRACE_NESTING_DEPTH) {
+            exceeded = true;
+            return {};
+        }
 
-    const size_t open_pos = selected->open;
-    std::string prefix = pattern.substr(0, open_pos);
-    std::string content = pattern.substr(open_pos + 1, close_pos - open_pos - 1);
-    std::string suffix = pattern.substr(close_pos + 1);
-    std::vector<std::string> expanded_suffixes =
-        suffix.empty() ? std::vector<std::string>{std::string{}} : expand_braces(suffix);
+        const size_t open_pos = selected->open;
+        std::string prefix = pattern.substr(cursor, open_pos - cursor);
+        std::string content = pattern.substr(open_pos + 1, close_pos - open_pos - 1);
+        const size_t max_group_items = std::min(MAX_EXPANSION_SIZE, max_results / total_count);
+        if (max_group_items == 0) {
+            exceeded = true;
+            return {};
+        }
 
-    if (range) {
-        const auto& [first, last, step, width, characters] = *range;
-        if (step == 0) {
-            const auto literal = prefix + content;
-            for (const auto& tail : expanded_suffixes) {
-                result.push_back(literal + tail);
+        std::vector<std::string> items;
+        if (range) {
+            const auto& [first, last, step, width, characters] = *range;
+            if (step == 0) {
+                items.push_back(std::move(content));
+            } else {
+                const auto size = static_cast<size_t>(std::llabs(last - first) / step) + 1U;
+                if (size > max_group_items) {
+                    exceeded = true;
+                    return {};
+                }
+                items.reserve(size);
+                if (characters) {
+                    expand_range(static_cast<char>(first), static_cast<char>(last), items, step);
+                } else {
+                    expand_range(first, last, items, step, width);
+                }
             }
-            return result;
-        }
-        const auto size = static_cast<size_t>(std::llabs(last - first) / step) + 1U;
-        if (size > MAX_EXPANSION_SIZE / expanded_suffixes.size()) {
-            return {pattern};
-        }
-        result.reserve(size * expanded_suffixes.size());
-        if (characters) {
-            expand_range(static_cast<char>(first), static_cast<char>(last), prefix,
-                         expanded_suffixes, result, step);
         } else {
-            expand_range(first, last, prefix, expanded_suffixes, result, step, width);
+            std::vector<std::string> options;
+            size_t start = 0;
+            int brace_depth = 0;
+            for (size_t i = 0; i <= content.size(); ++i) {
+                if (i == content.size() || (content[i] == ',' && brace_depth == 0)) {
+                    (void)options.emplace_back(content.substr(start, i - start));
+                    start = i + 1;
+                } else if (content[i] == '\x1F') {
+                    ++i;
+                } else if (content[i] == '{') {
+                    brace_depth++;
+                } else if (content[i] == '}') {
+                    brace_depth--;
+                }
+            }
+            if (options.size() > max_group_items) {
+                exceeded = true;
+                return {};
+            }
+            items.reserve(options.size());
+            for (const auto& option : options) {
+                if (items.size() >= max_group_items) {
+                    exceeded = true;
+                    return {};
+                }
+                if (option.find('{') == std::string::npos) {
+                    items.push_back(option);
+                    continue;
+                }
+                std::vector<std::string> expanded_options =
+                    expand_braces_impl(option, depth + 1, max_group_items - items.size(), exceeded);
+                if (exceeded || expanded_options.size() > max_group_items - items.size()) {
+                    exceeded = true;
+                    return {};
+                }
+                for (auto& expanded_option : expanded_options) {
+                    items.push_back(std::move(expanded_option));
+                }
+            }
         }
-        return result;
-    }
 
-    std::vector<std::string> options;
-    size_t start = 0;
-    int depth = 0;
-
-    for (size_t i = 0; i <= content.size(); ++i) {
-        if (i == content.size() || (content[i] == ',' && depth == 0)) {
-            (void)options.emplace_back(content.substr(start, i - start));
-            start = i + 1;
-        } else if (content[i] == '\x1F') {
-            ++i;
-        } else if (content[i] == '{') {
-            depth++;
-        } else if (content[i] == '}') {
-            depth--;
+        if (items.empty() || items.size() > max_group_items) {
+            exceeded = true;
+            return {};
         }
+        total_count *= items.size();
+        segments.push_back({std::move(prefix), std::move(items), range.has_value()});
+        cursor = close_pos + 1;
     }
 
-    if (options.size() > MAX_EXPANSION_SIZE) {
-        result.push_back(pattern);
-        return result;
+    if (segments.empty()) {
+        return {pattern};
     }
 
-    if (!expanded_suffixes.empty() &&
-        options.size() <= std::numeric_limits<size_t>::max() / expanded_suffixes.size()) {
-        result.reserve(options.size() * expanded_suffixes.size());
+    // Preserve the MAX_EXPANSION_SIZE ceiling for each range multiplied by its suffix.
+    size_t suffix_count = 1;
+    for (size_t seg_idx = segments.size(); seg_idx > 0; --seg_idx) {
+        const auto& segment = segments[seg_idx - 1];
+        if (segment.is_range && segment.items.size() > MAX_EXPANSION_SIZE / suffix_count) {
+            exceeded = true;
+            return {};
+        }
+        suffix_count *= segment.items.size();
     }
 
-    for (const auto& option : options) {
-        std::vector<std::string> expanded_options =
-            option.empty() ? std::vector<std::string>{std::string{}} : expand_braces(option);
-        for (const auto& expanded_option : expanded_options) {
-            for (const auto& expanded_suffix : expanded_suffixes) {
-                std::string combined;
-                combined.reserve(prefix.size() + expanded_option.size() + expanded_suffix.size());
-                combined = prefix;
-                combined += expanded_option;
-                combined += expanded_suffix;
-                result.push_back(std::move(combined));
+    const std::string_view tail = std::string_view(pattern).substr(cursor);
+    std::vector<std::string> result;
+    result.reserve(total_count);
+    std::vector<size_t> indices(segments.size(), 0);
+
+    for (;;) {
+        size_t combined_len = tail.size();
+        for (size_t seg_idx = 0; seg_idx < segments.size(); ++seg_idx) {
+            combined_len +=
+                segments[seg_idx].prefix.size() + segments[seg_idx].items[indices[seg_idx]].size();
+        }
+        std::string combined;
+        combined.reserve(combined_len);
+        for (size_t seg_idx = 0; seg_idx < segments.size(); ++seg_idx) {
+            combined += segments[seg_idx].prefix;
+            combined += segments[seg_idx].items[indices[seg_idx]];
+        }
+        combined += tail;
+        result.push_back(std::move(combined));
+
+        size_t pos = segments.size();
+        while (pos > 0) {
+            --pos;
+            if (++indices[pos] < segments[pos].items.size()) {
+                break;
+            }
+            indices[pos] = 0;
+            if (pos == 0) {
+                return result;
             }
         }
     }
-
-    return result;
 }
 
 std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pattern) {
@@ -987,10 +1071,8 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
 }
 
 template <typename T>
-void ExpansionEngine::expand_range(T start, T end, const std::string& prefix,
-                                   const std::vector<std::string>& expanded_suffixes,
-                                   std::vector<std::string>& result, long long stride,
-                                   size_t numeric_width) {
+void ExpansionEngine::expand_range(T start, T end, std::vector<std::string>& result,
+                                   long long stride, size_t numeric_width) {
     auto append_value = [&](T value) {
         std::string token;
         if constexpr (std::is_same_v<T, long long>) {
@@ -1001,14 +1083,7 @@ void ExpansionEngine::expand_range(T start, T end, const std::string& prefix,
         } else if constexpr (std::is_same_v<T, char>) {
             token.assign(1, value);
         }
-        for (const auto& suffix : expanded_suffixes) {
-            std::string combined;
-            combined.reserve(prefix.size() + token.size() + suffix.size());
-            combined = prefix;
-            combined += token;
-            combined += suffix;
-            result.push_back(std::move(combined));
-        }
+        result.push_back(std::move(token));
     };
 
     // compare the remaining distance with the step, so no value passes the limits of T.

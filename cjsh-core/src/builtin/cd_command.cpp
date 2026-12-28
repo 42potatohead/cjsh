@@ -300,6 +300,9 @@ std::string normalize_logical_directory(const std::filesystem::path& path) {
 }
 
 bool logical_components_exist(const std::filesystem::path& path) {
+    if (path.native().find("..") == std::string::npos) {
+        return true;
+    }
     std::filesystem::path prefix = path.root_path();
     for (const auto& component : path.relative_path()) {
         if (component == ".") {
@@ -424,7 +427,7 @@ int change_directory(const std::string& dir, std::string& current_directory,
 
         std::string next_directory;
         if (logical_mode) {
-            next_directory = normalize_logical_directory(dir_path);
+            next_directory = dir_path.string();
         } else {
             std::error_code error;
             next_directory = std::filesystem::current_path(error).string();

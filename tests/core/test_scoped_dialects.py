@@ -473,6 +473,26 @@ def check_zsh_emulation(check):
               f"zsh\nrc=9\n{session}\n{inner}\n", session)
 
 
+def check_directories(check):
+    setup = ('unset CDPATH; base=$PWD; physical=$(pwd -P); mkdir -p nested/real/sub nested/d..t; '
+             'ln -s real/sub nested/link; : >nested/real/file; ')
+    body = ('cd -L ./nested///d..t/. && [ "$PWD" = "$base/nested/d..t" ] && '
+            '[ "$OLDPWD" = "$base" ] && echo literal; '
+            'cd -L ../link/.. && [ "$PWD" = "$base/nested" ] && echo logical; '
+            'cd -P link/.. && [ "$PWD" = "$physical/nested/real" ] && echo physical; '
+            'cd -L missing/.. 2>/dev/null; echo "missing=$?"; '
+            'cd -L file/.. 2>/dev/null; echo "file=$?"; '
+            'cd -P missing/.. 2>/dev/null || echo rejected')
+    for session, target in product(PROBES, repeat=2):
+        # Dash removes a logical parent step before it checks the directory.
+        code = 0 if target == "dash" else 1
+        check(f"{target} cd follows its own parent rules and keeps the new directory",
+              f"{setup}cjshopt dialect eval {target} {quote(body)}; "
+              f'[ "$PWD" = "$physical/nested/real" ] && echo kept; {STATUS}',
+              f"literal\nlogical\nphysical\nmissing={code}\nfile={code}\nrejected\nkept\n{session}\n",
+              session)
+
+
 def check_zsh_blocks(check):
     flags = 'echo "flags=${TRY_BLOCK_ERROR-unset}:${TRY_BLOCK_INTERRUPT-unset}"'
     normal = "flags=-1:-1\n"
@@ -629,6 +649,7 @@ def main(binary):
     check_pipestatus(check)
     check_options(check)
     check_zsh_emulation(check)
+    check_directories(check)
     check_zsh_blocks(check)
     check_definitions(check)
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")

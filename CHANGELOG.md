@@ -41,7 +41,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Added
 
-- Use `cjshopt agent-mode session` to keep a conversation open while you run shell commands. Choose Codex, OpenCode, Antigravity, or another ACP server.
+- Use `cjshopt agent-mode session` to keep a conversation open while you run shell commands. Supply a name, protocol, command, prefix and two keys.
 
 ### Changed
 

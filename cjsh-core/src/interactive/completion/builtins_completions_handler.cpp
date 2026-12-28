@@ -630,22 +630,24 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                  make_option("--system-prompt", "Guidance added after CJSH's protocol prompt"),
                  make_option("--trigger-prefix", "Input prefix that selects this executor")});
 
-        add_doc("cjshopt-agent-mode-session", "Configure a persistent agent session",
-                {make_subcommand("codex", "Use Codex App Server"),
-                 make_subcommand("opencode", "Use OpenCode through ACP"),
-                 make_subcommand("agy", "Use Antigravity through ACP"),
-                 make_subcommand("acp", "Use another ACP server with --command"),
-                 make_subcommand("off", "Stop the session and remove its configuration")});
-        for (const auto* harness : {"codex", "opencode", "agy", "acp"}) {
-            add_doc(std::string("cjshopt-agent-mode-session-") + harness,
-                    "Configure the agent session",
-                    {make_option("--command", "Start this protocol server"),
-                     make_option("--trigger-prefix", "Select the session with this prefix"),
-                     make_option("--key", "Send the current buffer"),
-                     make_option("--review-key", "Review a pending request"),
-                     make_option("--model", "Require this model before sending a prompt"),
-                     make_option("--resume", "Resume this session in its original directory")});
-        }
+        auto protocol =
+            make_value_option("--protocol", {}, "Select a protocol", ValueRequirement::Required,
+                              ValueType::Enum, "PROTOCOL", ValueSeparator::Either);
+        protocol.value.choices = {"codex", "acp"};
+        auto session_value = [](const char* option, const char* description, const char* name) {
+            return make_value_option(option, {}, description, ValueRequirement::Required,
+                                     ValueType::Text, name, ValueSeparator::Either);
+        };
+        add_doc("cjshopt-agent-mode-session", "Choose a display name and configure the session",
+                {make_subcommand("off", "Stop the session and remove its configuration"),
+                 std::move(protocol),
+                 session_value("--command", "Specify the server command", "COMMAND"),
+                 session_value("--trigger-prefix", "Select the session with this prefix", "PREFIX"),
+                 session_value("--key", "Send the current buffer", "KEY"),
+                 session_value("--review-key", "Review a pending request", "KEY"),
+                 make_option("--steer", "Send messages during a turn if the server supports it"),
+                 session_value("--model", "Require this model before sending a prompt", "MODEL"),
+                 session_value("--resume", "Resume this session in its original directory", "ID")});
 
         add_doc("cjshopt-agent-mode-key", "Configure the agent activation key",
                 {make_subcommand("default", "Restore the default Alt+A binding"),

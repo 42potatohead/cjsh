@@ -139,17 +139,15 @@ std::string preview_text;
 
 struct Session {
     explicit Session(const Config& config)
-        : harness(config.harness),
-          label("[" + harness + "] "),
+        : label("[" + config.name + "] "),
           directory(working_directory()),
           review_key(config.review_key),
-          acp(config.acp),
+          acp(config.protocol == "acp"),
           steering(config.steering),
           model(config.model) {
     }
 
     const pid_t owner{getpid()};
-    const std::string harness;
     const std::string label;
     const std::string directory;
     const std::string review_key;

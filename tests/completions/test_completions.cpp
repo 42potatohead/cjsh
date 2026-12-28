@@ -4537,12 +4537,24 @@ static bool test_builtin_docs() {
     }
     const auto* session_doc =
         builtin_completions::lookup_builtin_command_doc("cjshopt-agent-mode-session");
-    EXPECT_TRUE(session_doc != nullptr, test_name,
-                "agent-mode session should explain the harnesses");
+    EXPECT_TRUE(session_doc != nullptr, test_name, "agent-mode session should explain the options");
     if (session_doc) {
-        for (const auto* harness : {"codex", "opencode", "agy", "acp", "off"}) {
-            EXPECT_TRUE(has_entry(session_doc, harness, builtin_completions::EntryKind::Subcommand),
-                        test_name, "agent-mode session should include each harness");
+        EXPECT_TRUE(has_entry(session_doc, "off", builtin_completions::EntryKind::Subcommand),
+                    test_name, "session off should remove the configuration");
+        for (const auto* option : {"--protocol", "--command", "--trigger-prefix", "--key",
+                                   "--review-key", "--steer", "--model", "--resume"}) {
+            EXPECT_TRUE(has_entry(session_doc, option, builtin_completions::EntryKind::Option),
+                        test_name, "session completion should list configuration options");
+        }
+        const auto protocol =
+            std::find_if(session_doc->entries.begin(), session_doc->entries.end(),
+                         [](const auto& entry) { return entry.text == "--protocol"; });
+        EXPECT_TRUE(protocol != session_doc->entries.end() &&
+                        protocol->value.choices == std::vector<std::string>({"codex", "acp"}),
+                    test_name, "complete the supported protocols for a user-defined name");
+        for (const auto* name : {"codex", "opencode", "agy", "acp"}) {
+            EXPECT_TRUE(!has_entry(session_doc, name, builtin_completions::EntryKind::Subcommand),
+                        test_name, "session completion should not offer provider presets");
         }
     }
 

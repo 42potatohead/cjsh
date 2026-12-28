@@ -363,15 +363,24 @@ Use
 .B cjshopt keybind profile set vi
 for modal Vi editing.
 .PP
+Persistent sessions have no preset servers or controls.
+Choose a display name, protocol, server command, prefix and two keys.
+.PP
+.nf
+cjshopt agent\-mode session work \-\-protocol codex \e
+  \-\-command 'codex app\-server' \-\-trigger\-prefix '@@' \e
+  \-\-key alt\-g \-\-review\-key alt\-v \-\-steer
+.fi
+.PP
 Use
-.B cjshopt agent\-mode session codex
-to configure a persistent conversation.
-Other choices include
-.BR opencode ,
-.BR agy ,
-and
-.BR "acp \-\-command 'server command'" .
-Type
+.B \-\-protocol acp
+for Agent Client Protocol servers.
+Add
+.B \-\-steer
+only if the server accepts messages during an active turn.
+Otherwise, cjsh keeps the draft until you send it.
+.PP
+In the example, type
 .B @@
 before a message or press
 .B Alt+G

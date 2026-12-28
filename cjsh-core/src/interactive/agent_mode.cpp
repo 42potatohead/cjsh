@@ -92,7 +92,7 @@ struct ExecutorConfig {
 
 struct SessionConfig {
     agent_session::Config config;
-    std::string key_spec{"alt-g"};
+    std::string key_spec;
     ic_keycode_t key{IC_KEY_NONE};
     ic_keycode_t review{IC_KEY_NONE};
 };
@@ -740,12 +740,14 @@ void print_usage() {
         "Subcommands:",
         "  set --command <command> [--system-prompt <text>] [--trigger-prefix <prefix>]",
         "      Add or replace an executor. CJSH sends the request to executor stdin.",
-        "  session codex|opencode|agy|acp [--command <server>] [--trigger-prefix <prefix>]",
-        "      [--key <key>] [--review-key <key>] [--resume <id>] [--model <id>]",
-        "      Configure one persistent session. The first message starts the server.",
-        "      For other ACP servers, use session acp with --command.",
+        "  session <name> --protocol codex|acp --command <server> --trigger-prefix <prefix>",
+        "      --key <send> --review-key <review> [--steer] [--resume <id>] [--model <id>]",
+        "      Choose a display name, protocol, command, prefix and two keys.",
+        "      The name selects no settings. The first message starts the server.",
+        "      Choose codex for Codex App Server. Choose acp for Agent Client Protocol v1.",
+        "      Use --steer only if the server accepts input during a turn.",
+        "      Without --steer, cjsh keeps your draft while the server is busy.",
         "      Use --model to require a specific model before cjsh sends a prompt.",
-        "      Type @@ message or press Alt+G to send. Press Alt+V to review requests.",
         "      Confirm a grant with the review key. Ctrl+C still controls the editor or job.",
         "  interrupt                 Interrupt the current turn and keep the conversation",
         "  stop                      End the session and retain its configuration",
@@ -769,7 +771,8 @@ void print_usage() {
         "  Press Enter again in the editor to run the command.",
         "",
         "Example:",
-        "  cjshopt agent-mode session codex",
+        "  cjshopt agent-mode session work --protocol codex --command 'codex app-server' \\",
+        "    --trigger-prefix '@@' --key alt-g --review-key alt-v --steer",
         "  cjshopt agent-mode set --trigger-prefix 'ask:' \\",
         "    --system-prompt 'Prefer portable commands and flag destructive behavior.' \\",
         "    --command '/path/to/agent-executor'",
@@ -793,14 +796,17 @@ void print_status() {
     std::cout << '\n';
     if (state.session) {
         const auto& options = *state.session;
-        std::cout << "Session: " << options.config.harness << "  " << agent_session::status();
+        std::cout << "Session: " << options.config.name << "  " << agent_session::status();
         if (!agent_session::running() && !options.config.model.empty()) {
             std::cout << "  Requested model " << options.config.model;
         }
         if (!options.config.resume_id.empty()) {
             std::cout << "  Resume " << options.config.resume_id;
         }
-        std::cout << "\nPrefix: " << std::quoted(options.config.prefix)
+        std::cout << "\nProtocol: " << options.config.protocol
+                  << "  Program: " << std::quoted(options.config.command.front())
+                  << "  Steering: " << (options.config.steering ? "on" : "off")
+                  << "\nPrefix: " << std::quoted(options.config.prefix)
                   << "  Send: " << options.key_spec << "  Review: " << options.config.review_key
                   << '\n';
     }
@@ -857,30 +863,37 @@ int configure_session(const std::vector<std::string>& args) {
         apply_key_bindings();
         return 0;
     }
-    if (args.size() < 3 ||
-        (args[2] != "codex" && args[2] != "opencode" && args[2] != "agy" && args[2] != "acp")) {
-        return session_error("Select a session harness.");
+    if (args.size() < 3 || args[2].empty() || args[2] == "off" || args[2].front() == '-' ||
+        args[2].size() > 64 || args[2].find_first_of("[]") != std::string::npos ||
+        trim_copy(args[2]).empty() || prompt::caret_notation(args[2], false) != args[2] ||
+        !agent_json::valid_utf8(args[2])) {
+        return session_error("Supply a short display name for the session.");
     }
     SessionConfig options;
     auto& config = options.config;
-    config.harness = args[2];
-    config.acp = config.harness != "codex";
-    config.steering = config.harness == "codex" || config.harness == "agy";
-    if (config.harness != "acp") {
-        config.command = {config.harness, config.acp ? "acp" : "app-server"};
-    }
+    config.name = args[2];
     std::set<std::string> seen;
     for (size_t i = 3; i < args.size(); ++i) {
         const std::string option = args[i].substr(0, args[i].find('='));
         if (!seen.insert(option).second) {
             return session_error("Specify each session option once.");
         }
+        if (args[i] == "--steer") {
+            config.steering = true;
+            continue;
+        }
+        if (args[i] == option && i + 1 < args.size() && args[i + 1].rfind("--", 0) == 0) {
+            return session_error(
+                "Supply a value. Use --option=value for values that start with --.");
+        }
         const auto value = option_value(args, &i, option);
         if (!value || trim_copy(*value).empty() ||
             prompt::caret_notation(*value, false) != *value || !agent_json::valid_utf8(*value)) {
             return session_error("Supply a single line of text for each session option.");
         }
-        if (option == "--command") {
+        if (option == "--protocol") {
+            config.protocol = *value;
+        } else if (option == "--command") {
             config.command = cjsh_env::parse_shell_command(*value);
         } else if (option == "--trigger-prefix") {
             config.prefix = *value;
@@ -896,8 +909,14 @@ int configure_session(const std::vector<std::string>& args) {
             return session_error("Unknown session option.");
         }
     }
+    if (config.protocol != "acp" && config.protocol != "codex") {
+        return session_error("Specify --protocol codex or --protocol acp.");
+    }
     if (config.command.empty() || config.command.front().empty()) {
-        return session_error("Supply a session command.");
+        return session_error("Specify the server command with --command.");
+    }
+    if (config.prefix.empty() || options.key_spec.empty() || config.review_key.empty()) {
+        return session_error("Specify --trigger-prefix, --key and --review-key.");
     }
     for (const auto& executor : settings().executors) {
         if (trim_copy(prefix_for(executor)) == trim_copy(config.prefix)) {

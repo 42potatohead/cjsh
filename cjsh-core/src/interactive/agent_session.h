@@ -35,14 +35,14 @@
 
 namespace agent_session {
 struct Config {
-    std::string harness;
-    bool acp{false};
+    std::string name;
+    std::string protocol;
     bool steering{false};
     std::string model;
     std::string resume_id;
     std::vector<std::string> command;
-    std::string prefix{"@@"};
-    std::string review_key{"alt-v"};
+    std::string prefix;
+    std::string review_key;
 };
 
 bool submit(Config& config, const std::string& query, const std::string& entry);

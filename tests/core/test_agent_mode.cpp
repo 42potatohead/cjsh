@@ -773,21 +773,58 @@ bool test_private_pipes() {
 
 bool test_session_controls() {
     bool ok = expect_command({"agent-mode", "reset"}, 0, "prepare the session settings");
-    ok &= expect_command({"agent-mode", "session"}, 1, "require a harness");
-    ok &= expect_command({"agent-mode", "session", "other"}, 1, "reject unknown harnesses");
-    ok &= expect_command({"agent-mode", "session", "acp"}, 1, "require a generic ACP command");
+    ok &= expect_command({"agent-mode", "session"}, 1, "require a label");
+    for (const auto* name : {"codex", "opencode", "agy", "acp"}) {
+        ok &= expect_command({"agent-mode", "session", name}, 1, "never infer session settings");
+    }
+    const std::vector<std::string> setup{"agent-mode",
+                                         "session",
+                                         "review",
+                                         "--protocol=codex",
+                                         "--command=codex app-server",
+                                         "--trigger-prefix=@@",
+                                         "--key=alt-g",
+                                         "--review-key=alt-v"};
+    for (auto it = setup.begin() + 2; it != setup.end(); ++it) {
+        auto missing = setup;
+        missing.erase(missing.begin() + (it - setup.begin()));
+        ok &= expect_command(missing, 1, "require each session setting");
+    }
+    for (const auto* label : {"off", "--command", "[spoof]", "bad\nname", ""}) {
+        auto invalid = setup;
+        invalid[2] = label;
+        ok &= expect_command(invalid, 1, "reject a reserved or invalid display name");
+    }
+    auto missing_value = setup;
+    missing_value.insert(missing_value.end(), {"--model", "--steer"});
+    ok &= expect_command(missing_value, 1, "a switch cannot supply a missing option value");
+    ok &= expect(
+        !agent_mode::matching_trigger_prefix_length("@@ prompt") &&
+            !key_uses_action("alt-g", IC_KEY_ACTION_RUNOFF) &&
+            !key_uses_action("alt-v", IC_KEY_ACTION_RUNOFF) &&
+            capture_command_output({"agent-mode", "status"}).find("Session:") == std::string::npos,
+        "incomplete configurations must leave the prefix and bindings free");
     ok &= expect_command({"agent-mode", "interrupt"}, 1, "require a running turn");
     ok &= expect_command({"agent-mode", "stop"}, 0, "allow repeated stop requests");
-    for (const auto* option :
-         {"--unknown=1", "--command", "--command=''", "--review-key=alt-a",
-          "--trigger-prefix=  ", "--trigger-prefix=a\nb", "--key=enter", "--key=ctrl-c",
-          "--key=ctrl-d", "--key=x", "--key=alt-v", "--resume="}) {
-        ok &= expect_command({"agent-mode", "session", "codex", option}, 1,
-                             "reject an invalid session option");
+    for (const auto* option : {"--unknown=1", "--command", "--command=''", "--review-key=alt-a",
+                               "--trigger-prefix=  ", "--trigger-prefix=a\nb", "--key=enter",
+                               "--key=ctrl-c", "--key=ctrl-d", "--key=x", "--key=alt-v",
+                               "--resume=", "--protocol=other", "--steer=yes"}) {
+        auto invalid = setup;
+        const std::string name = std::string(option).substr(0, std::string_view(option).find('='));
+        invalid.erase(
+            std::remove_if(invalid.begin(), invalid.end(),
+                           [&](const auto& word) { return word.rfind(name + "=", 0) == 0; }),
+            invalid.end());
+        invalid.emplace_back(option);
+        ok &= expect_command(invalid, 1, "reject an invalid session option");
     }
-    ok &= expect_command({"agent-mode", "session", "codex", "--resume=x", "--resume=y"}, 1,
-                         "reject ambiguous session IDs");
-    ok &= expect_command({"agent-mode", "session", "codex"}, 0, "configure a Codex session");
+    for (const auto* option : {"--steer", "--protocol=acp", "--resume=x"}) {
+        auto duplicate = setup;
+        duplicate.insert(duplicate.end(), {option, option});
+        ok &= expect_command(duplicate, 1, "reject duplicate session options");
+    }
+    ok &= expect_command(setup, 0, "configure a session with an arbitrary label");
     ok &= expect(!agent_session::running() && !agent_session::interrupt(),
                  "configuration must leave the harness stopped");
     ok &= expect(agent_mode::matching_trigger_prefix_length("@@ prompt") == 2 &&
@@ -799,9 +836,12 @@ bool test_session_controls() {
     ok &= expect_command({"agent-mode", "set", "--command=true", "--trigger-prefix=@@ "}, 1,
                          "reject a one-shot prefix that would intercept session history");
     ok &= expect_command({"agent-mode", "key", "alt-v"}, 1, "reserve the review key");
-    ok &= expect(capture_command_output({"agent-mode", "status"}).find("codex  stopped") !=
-                     std::string::npos,
-                 "report the configured harness and state");
+    ok &= expect_command({"agent-mode", "session", "agy"}, 1, "reject a partial reconfiguration");
+    const auto status = capture_command_output({"agent-mode", "status"});
+    ok &= expect(status.find("review  stopped") != std::string::npos &&
+                     status.find("Protocol: codex") != std::string::npos &&
+                     status.find("Steering: off") != std::string::npos,
+                 "retain the explicit settings after a rejected change");
     config::set_shell_dialect(config::ShellDialect::Posix);
     ok &= expect(!agent_mode::matching_trigger_prefix_length("@@ prompt"), "respect POSIX mode");
     config::set_shell_dialect(config::ShellDialect::Cjsh);
@@ -812,10 +852,14 @@ bool test_session_controls() {
                  "release session bindings");
     ok &= expect_command({"agent-mode", "set", "--command=true", "--trigger-prefix=@@"}, 0,
                          "configure an existing one-shot prefix");
-    ok &= expect_command({"agent-mode", "session", "codex"}, 1, "keep the one-shot prefix");
-    ok &= expect_command({"agent-mode", "session", "opencode", "--trigger-prefix=ask:", "--key=F3",
-                          "--review-key=F4"},
-                         0, "accept distinct custom controls");
+    ok &= expect_command(setup, 1, "keep the one-shot prefix");
+    ok &= expect_command(
+        {"agent-mode", "session", "custom-agent", "--protocol=acp", "--command=wrapper --stdio",
+         "--trigger-prefix=ask:", "--key=F3", "--review-key=F4", "--steer"},
+        0, "accept distinct custom controls");
+    ok &= expect(
+        capture_command_output({"agent-mode", "status"}).find("Steering: on") != std::string::npos,
+        "enable steering only on request");
     ok &= expect(agent_mode::matching_trigger_prefix_length("ask:hello") == 4 &&
                      key_uses_action("F3", IC_KEY_ACTION_RUNOFF) &&
                      key_uses_action("F4", IC_KEY_ACTION_RUNOFF),

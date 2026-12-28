@@ -363,7 +363,8 @@ def check_acp(binary, root):
         case = root / app
         case.mkdir()
         options = "--resume acp-fixture" if app == "agy" else ""
-        with fixture(binary, case, harness=app, options=options) as (shell, gate):
+        with fixture(binary, case, protocol="acp", name=app,
+                     steer=app == "agy", options=options) as (shell, gate):
             shell.enter_text(b"@@ first")
             shell.wait_for_normalized(b"ACP got first")
             shell.run_command(b"printf ok > shell")
@@ -406,7 +407,7 @@ def check_acp(binary, root):
 def check_steering_order(binary, root):
     # Antigravity can acknowledge the original prompt before the steering prompt.
     (root / "replace-prompt").touch()
-    with fixture(binary, root, harness="agy") as (shell, gate):
+    with fixture(binary, root, protocol="acp", name="custom", steer=True) as (shell, gate):
         shell.enter_text(b"@@ first")
         shell.wait_for_normalized(b"ACP got first")
         shell.enter_text(b"steer it", SEND)
@@ -429,8 +430,12 @@ def check_session_options(binary, root):
         options = "--model missing" if scenario == "unavailable" else "--model small"
         if app == "acp":
             options += " --resume acp-fixture"
-        with fixture(binary, case, harness=app, options=options) as (shell, gate):
+        # A familiar name must not select a protocol or enable steering.
+        with fixture(binary, case, protocol=app, name="codex", steer=False,
+                     options=options) as (shell, gate):
             shell.run_command(b"cjshopt agent-mode status")
+            shell.wait_for_normalized(b"Protocol: " + app.encode())
+            shell.wait_for_normalized(b"Steering: off")
             shell.wait_for_normalized(b"Requested model " + options.split()[1].encode())
             if app == "acp":
                 shell.wait_for_normalized(b"Resume acp-fixture")
@@ -446,8 +451,12 @@ def check_session_options(binary, root):
             if app == "codex":
                 shell.wait_for_normalized(b"received turn 1")
                 assert requests(case)[-2]["params"]["model"] == "small"
+                shell.enter_text(b"@@ keep this")
+                shell.wait_for_normalized(b"busy")
+                shell.write(b"\x15")
+                assert requests(case)[-1]["method"] == "turn/start"
             else:
-                shell.wait_for_normalized(b"ACP got literal message")
+                shell.wait_for_normalized(b"[codex] ACP got literal message")
                 assert [r["method"] for r in requests(case)][-3:] == [
                     "session/load", "session/set_model", "session/prompt"]
                 assert b"old transcript" not in shell.output
@@ -467,11 +476,14 @@ def responses(root):
 
 
 @contextmanager
-def fixture(binary, root, *, flags=(), config="", options="", harness="codex"):
+def fixture(binary, root, *, flags=(), config="", options="", name="codex", protocol="codex",
+            steer=True, controls="--trigger-prefix '@@' --key alt-g --review-key alt-v"):
     os.mkfifo(root / "gate")
-    command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--server" if harness == "codex" else "--acp"])
+    command = shlex.join([sys.executable, str(Path(__file__).resolve()),
+                          "--server" if protocol == "codex" else "--acp"])
     (root / ".cjshrc").write_text(
-        config + f"cjshopt agent-mode session {harness} --command {shlex.quote(command)} {options}\n"
+        config + f"cjshopt agent-mode session {name} --protocol {protocol} "
+        f"--command {shlex.quote(command)} {controls} {'--steer' if steer else ''} {options}\n"
     )
     shell = Session(binary, str(root), cwd=str(root), no_color=True, shell_args=flags)
     try:
@@ -730,7 +742,7 @@ def check_mismatch(binary, root):
 
 def check_disabled(binary, root):
     options = "--key F3 --trigger-prefix 'talk:' --review-key F4"
-    with fixture(binary, root, flags=("--no-agent",), options=options) as (shell, gate):
+    with fixture(binary, root, flags=("--no-agent",), controls=options) as (shell, gate):
         shell.run_command(b"talk: printf disabled")
         assert not (root / "server.pid").exists()
         shell.run_command(b"cjshopt agent-mode on")

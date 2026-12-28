@@ -223,31 +223,77 @@ void test_arithmetic_cases(test_support::Counts& counts) {
 }
 
 void test_dash_integer_operations(test_support::Counts& counts) {
-    const auto evaluate = [](const std::string& expression, long long x, long long y) {
+    const auto evaluate = [](const std::string& expression, long long x, long long y,
+                             bool dash = true) {
+        std::vector<std::string> effects;
         ArithmeticEvaluator evaluator(
-            [&](const std::string& name) { return name == "x" ? x : y; },
-            [&](const std::string& name, long long value) { (name == "x" ? x : y) = value; });
+            [&](const std::string& name) {
+                effects.push_back(name);
+                return name == "x" ? x : y;
+            },
+            [&](const std::string& name, long long value) {
+                effects.push_back(name + "=" + std::to_string(value));
+                (name == "x" ? x : y) = value;
+            });
         std::optional<long long> result;
         std::string error;
         try {
-            result = evaluator.evaluate(expression, nullptr, true);
+            result = evaluator.evaluate(expression, nullptr, dash);
         } catch (const ArithmeticError& e) {
             error = e.what();
         }
-        return std::make_tuple(result, x, y, error);
+        return std::make_tuple(result, x, y, error, effects);
     };
-    // Parentheses force the general parser. Compare its result, writes and errors.
+    // Parentheses skip the simple evaluator. Padding keeps the expression above the cache limit.
+    const std::string padding(1024, ' ');
     for (const char* op : {"+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "=",
                            "+=", "-=", "*=", "/=", "%=", "++", "--"}) {
         const std::string expression = std::string("x") + op + "y";
         for (long long x : {LLONG_MIN, -7LL, 0LL, 7LL, LLONG_MAX}) {
             for (long long y : {-1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
                 const bool same =
-                    evaluate(expression, x, y) == evaluate("(" + expression + ")", x, y);
+                    evaluate(expression, x, y) == evaluate(padding + "(" + expression + ")", x, y);
                 if (!counts.check(same)) {
                     (void)std::fprintf(stderr, "[FAIL] dash %s with x=%lld and y=%lld\n",
                                        expression.c_str(), x, y);
                 }
+            }
+        }
+    }
+
+    // Prime the cache in native mode before dash evaluates the same expression.
+    for (const char* expression : {"x + y * 3",
+                                   "x % 2 ? (y += x) : (y *= 2)",
+                                   "x && (y = 3)",
+                                   "x || (y ^= 4)",
+                                   "x = y = 7",
+                                   "x <<= y + 1",
+                                   "(x=2) + (y=x*3)",
+                                   "y / (x - 1)",
+                                   "y % (x + 1)",
+                                   "x && (y / 0)",
+                                   "x ? y : (1/0)",
+                                   "x + 0x10 - 010",
+                                   "(x * y + 3) & 255",
+                                   "++x + y",
+                                   "--x + y",
+                                   "x++",
+                                   "x--",
+                                   "x+++y",
+                                   "x---y",
+                                   "x+ +y",
+                                   "x- -y",
+                                   "x**y",
+                                   "x=1,y=2",
+                                   "2#101 + x",
+                                   "0 && ++x",
+                                   "x ? y++ : --y"}) {
+        (void)evaluate(expression, 2, 3, false);
+        for (long long x : {-1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
+            const auto direct = evaluate(padding + expression, x, 3);
+            if (!counts.check(evaluate(expression, x, 3) == direct)) {
+                (void)std::fprintf(stderr, "[FAIL] dash after native %s with x=%lld\n", expression,
+                                   x);
             }
         }
     }

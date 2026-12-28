@@ -32,7 +32,6 @@
 #include "parser_utils.h"
 #include "shell_dialect.h"
 #include "validation_common.h"
-#include "word_scanner.h"
 
 #include <cctype>
 #include <cstddef>

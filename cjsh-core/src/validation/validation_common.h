@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_VALIDATION_VALIDATION_COMMON_H
 #define CJSH_CORE_SRC_VALIDATION_VALIDATION_COMMON_H
 
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "word_scanner.h"
 

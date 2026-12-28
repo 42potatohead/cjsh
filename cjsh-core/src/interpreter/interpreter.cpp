@@ -1006,6 +1006,11 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
                 --value;
             }
         } scope{++self->arithmetic_recursion_depth_};
+        // The expression can assign to the variable that holds its own text.
+        if (known_set) {
+            value_storage.assign(var_value);
+            var_value = value_storage;
+        }
         return self->evaluate_arithmetic_expression(var_value, decimal);
     };
     auto read_var = [](void* context, std::string_view name) {

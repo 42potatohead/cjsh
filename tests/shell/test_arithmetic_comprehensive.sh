@@ -277,6 +277,14 @@ expect_output "A compound assignment evaluates each subscript once" \
     'a=(2 3 4); i=0; echo "$((a[i++] += a[i++] * a[i++]))" "$i" "${a[*]}"' \
     "14 3 14 3 4"
 
+expect_output "A recursive expression can replace its own text during an assignment" \
+    'a=(0 1); x="a[0] = (x=9)"; echo "$((x)):$x:${a[*]}"' \
+    "9:9:9 1"
+
+expect_output "A local expression keeps the array target after its value changes" \
+    'f() { local x="  a[1] += (x=12345) + 2  "; echo "$((x)):$x:${a[*]}"; }; a=(2 3); f' \
+    "12350:12345:2 12350"
+
 # x and y use the same cache slot. The inner y compiles at a nesting depth of 256 x runs.
 expect_output "Arithmetic cache keeps an expression that runs 256 levels deep" \
     'ww=5; n=256; x="((n-=1) > 0 ? x : (y)) + ww"; y="((m-=1) > 0 ? q : (r)) + vw"; echo $((x))' \

@@ -30,9 +30,11 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "arithmetic_evaluator.h"
@@ -220,6 +222,82 @@ void test_arithmetic_cases(test_support::Counts& counts) {
     }
 }
 
+void test_dash_integer_operations(test_support::Counts& counts) {
+    const auto evaluate = [](const std::string& expression, long long x, long long y) {
+        ArithmeticEvaluator evaluator(
+            [&](const std::string& name) { return name == "x" ? x : y; },
+            [&](const std::string& name, long long value) { (name == "x" ? x : y) = value; });
+        std::optional<long long> result;
+        std::string error;
+        try {
+            result = evaluator.evaluate(expression, nullptr, true);
+        } catch (const ArithmeticError& e) {
+            error = e.what();
+        }
+        return std::make_tuple(result, x, y, error);
+    };
+    // Parentheses force the general parser. Compare its result, writes and errors.
+    for (const char* op : {"+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "=",
+                           "+=", "-=", "*=", "/=", "%=", "++", "--"}) {
+        const std::string expression = std::string("x") + op + "y";
+        for (long long x : {LLONG_MIN, -7LL, 0LL, 7LL, LLONG_MAX}) {
+            for (long long y : {-1LL, 0LL, 1LL, 3LL, LLONG_MAX}) {
+                const bool same =
+                    evaluate(expression, x, y) == evaluate("(" + expression + ")", x, y);
+                if (!counts.check(same)) {
+                    (void)std::fprintf(stderr, "[FAIL] dash %s with x=%lld and y=%lld\n",
+                                       expression.c_str(), x, y);
+                }
+            }
+        }
+    }
+}
+
+void test_resolved_targets(test_support::Counts& counts) {
+    struct State {
+        int resolutions = 0;
+        std::map<std::string, long long> variables;
+    } state;
+    ArithmeticEvaluator evaluator(
+        &state,
+        [](void* context, std::string_view name) {
+            return static_cast<State*>(context)->variables.at(std::string(name));
+        },
+        [](void* context, std::string_view name, long long value) {
+            static_cast<State*>(context)->variables[std::string(name)] = value;
+        },
+        [](void* context, std::string_view name) {
+            const int index = static_cast<State*>(context)->resolutions++;
+            return name == "a[next]" ? "a[" + std::to_string(index) + "]" : std::string(name);
+        });
+    for (int round = 0; round < 3; ++round) {
+        state = {0, {{"a[0]", 2}, {"a[1]", 3}, {"a[2]", 4}}};
+        counts.check(
+            test_support::expect(evaluator.evaluate("a[next] += a[next] * a[next]") == 14 &&
+                                     state.resolutions == 3 && state.variables.at("a[0]") == 14,
+                                 "later subscripts preserve the first target"));
+        state.resolutions = 0;
+        counts.check(test_support::expect(
+            evaluator.evaluate("a[next] = a[next] = a[2]") == 4 && state.resolutions == 3 &&
+                state.variables.at("a[0]") == 4 && state.variables.at("a[1]") == 4,
+            "chained assignments keep both targets"));
+        state.resolutions = 0;
+        counts.check(test_support::expect(evaluator.evaluate("0 && a[next]") == 0 &&
+                                              evaluator.evaluate("1 || a[next]") == 1 &&
+                                              state.resolutions == 0,
+                                          "short circuit operators skip subscript resolution"));
+        bool rejected = false;
+        try {
+            (void)evaluator.evaluate("a[next] /= 0");
+        } catch (const ArithmeticError&) {
+            rejected = true;
+        }
+        counts.check(test_support::expect(
+            rejected && state.resolutions == 1 && state.variables.at("a[0]") == 4,
+            "division by zero preserves the target"));
+    }
+}
+
 void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
     ArithmeticEvaluator evaluator([](const std::string&) { return 20; },
                                   [](const std::string&, long long) {});
@@ -317,6 +395,8 @@ void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
 int main() {
     test_support::Counts counts;
     test_arithmetic_cases(counts);
+    test_dash_integer_operations(counts);
+    test_resolved_targets(counts);
     test_arithmetic_errors_and_recovery(counts);
     counts.report();
     return counts.failed == 0 ? 0 : 1;

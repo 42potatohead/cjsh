@@ -185,6 +185,14 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
             return cached;
         }
     }
+    // Release this expression's names on success or error. A nested call can have a live caller.
+    struct ResolvedNameScope {
+        std::forward_list<std::string>& names;
+        std::forward_list<std::string>::iterator first;
+        ~ResolvedNameScope() {
+            names.erase_after(names.before_begin(), first);
+        }
+    } scope{resolved_names_, resolved_names_.begin()};
     const Value result = comma();
     skip_spaces();
     if (pos_ < text_.size()) {
@@ -1032,7 +1040,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(Op prefix) {
     std::string_view name = text_.substr(start, pos_ - start);
     if (has_subscript && skip_ == 0 && fast_target_resolver_ != nullptr) {
         std::string resolved = fast_target_resolver_(fast_context_, name);
-        if (!resolved.empty()) {
+        if (!resolved.empty() && resolved != name) {
             resolved_names_.push_front(std::move(resolved));
             name = resolved_names_.front();
         }

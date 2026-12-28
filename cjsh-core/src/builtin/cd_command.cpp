@@ -104,6 +104,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
     }
 
     bool logical_mode = shell == nullptr || !shell->get_shell_option(ShellOption::Physical);
+    bool quiet = false;
     const bool zsh = config::is_zsh_mode();
     bool check_physical_path = false;
     size_t operand_index = 1;
@@ -140,7 +141,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
                 } else if (token[i] == 'P') {
                     logical_mode = false;
                 } else if (zsh && token[i] == 'q') {
-                    continue;
+                    quiet = true;
                 } else if (!zsh && token[i] == 'e') {
                     check_physical_path = true;
                 } else {
@@ -176,7 +177,8 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
         }
         auto target = current_directory;
         target.replace(pos, old.size(), args.back());
-        return change_directory(target, current_directory, previous_directory, shell, logical_mode);
+        return change_directory(target, current_directory, previous_directory, shell, logical_mode,
+                                nullptr, quiet);
     }
     if (!config::is_dash_mode() && args.size() > operand_index + 1) {
         ErrorInfo error = {ErrorType::INVALID_ARGUMENT,
@@ -204,10 +206,10 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
                     stack.pop_back();
                 }
                 return change_directory(current_directory, current_directory, previous_directory,
-                                        shell, logical_mode);
+                                        shell, logical_mode, nullptr, quiet);
             }
             const int status = change_directory(stack[index], current_directory, previous_directory,
-                                                shell, logical_mode);
+                                                shell, logical_mode, nullptr, quiet);
             if (status == 0) {
                 stack.erase(stack.begin() + static_cast<std::ptrdiff_t>(index));
             }
@@ -261,7 +263,7 @@ int cd_command(const std::vector<std::string>& args, std::string& current_direct
 
     std::error_code physical_path_error;
     if (change_directory(target, current_directory, previous_directory, shell, logical_mode,
-                         &physical_path_error) != 0) {
+                         &physical_path_error, quiet) != 0) {
         return error_status;
     }
     if (require_physical_path && physical_path_error) {
@@ -322,7 +324,7 @@ bool logical_components_exist(const std::filesystem::path& path) {
 
 int change_directory(const std::string& dir, std::string& current_directory,
                      std::string& previous_directory, Shell* shell, bool logical_mode,
-                     std::error_code* physical_path_error) {
+                     std::error_code* physical_path_error, bool quiet) {
     const int failure_status = config::is_dash_mode() ? 2 : 1;
     std::string target_dir = dir;
     std::string requested_dir = dir;
@@ -443,8 +445,8 @@ int change_directory(const std::string& dir, std::string& current_directory,
 
         previous_directory = old_directory;
 
-        if (shell != nullptr && old_directory != current_directory &&
-            !config::is_session_posix_mode()) {
+        if (!quiet && shell != nullptr && !config::is_session_posix_mode() &&
+            (config::is_zsh_mode() || old_directory != current_directory)) {
             shell->execute_hooks(HookType::Chpwd);
         }
 

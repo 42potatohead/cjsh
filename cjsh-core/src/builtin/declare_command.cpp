@@ -382,7 +382,7 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
     std::vector<std::string> found_names;
     for (const std::string& function_name : function_names) {
         if (!interpreter->has_function(function_name)) {
-            if (!opts.function_name_only) {
+            if (!opts.function_name_only && !config::is_zsh_mode()) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              command_name,
                              function_name + ": function not found",

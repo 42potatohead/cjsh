@@ -33,6 +33,7 @@
 #include <iterator>
 #include <string_view>
 
+#include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 
@@ -71,6 +72,7 @@ GrammarRules grammar_rules(config::ShellDialect dialect, bool extended_glob) {
     }
     rules.reject_in_loop_variable = (dialect == config::ShellDialect::Cjsh);
     rules.check_zsh_substitutions = dialect == config::ShellDialect::Zsh;
+    rules.short_loops = dialect == config::ShellDialect::Zsh;
     // ksh93 -n permits a command operand that execution checks after alias expansion.
     rules.array_literal_operand = dialect == config::ShellDialect::Ksh93;
     rules.extended_glob = extended_glob;
@@ -195,7 +197,12 @@ bool has_zsh_unclosed_glob_bracket(std::string_view text) {
 }
 
 GrammarRules current_grammar_rules() {
-    return grammar_rules(config::shell_dialect(), config::extglob_enabled);
+    auto rules = grammar_rules(config::shell_dialect(), config::extglob_enabled);
+    if (rules.dialect == config::ShellDialect::Zsh && shell) {
+        rules.short_loops = shell->get_shell_option(ShellOption::ShortLoops);
+        rules.short_repeat = shell->get_shell_option(ShellOption::ShortRepeat);
+    }
+    return rules;
 }
 
 bool is_condition_unary_operator(std::string_view word) {
@@ -219,7 +226,9 @@ bool is_reserved_word(std::string_view word, const GrammarRules& rules) {
             return true;
         }
     }
-    return (rules.double_bracket_test && (word == "[[" || word == "]]")) ||
+    return (rules.dialect == config::ShellDialect::Zsh &&
+            (word == "repeat" || word == "foreach" || word == "end")) ||
+           (rules.double_bracket_test && (word == "[[" || word == "]]")) ||
            (rules.function_keyword && word == "function") ||
            (rules.select_loop && !config::uses_posix_grammar(rules.dialect) && word == "select");
 }

@@ -229,6 +229,11 @@ void ShellScriptInterpreter::check_expansion_signals() {
 }
 
 int ShellScriptInterpreter::stop_failed_expansion() {
+    if (zsh_try_error_.has_value()) {
+        zsh_try_error_ = true;
+        list_abort_ = true;
+        return 1;
+    }
     if (eval_execution_depth || sourced_file_depth) {
         // An assignment alone can bypass with_tree_command. Use the input's own depth.
         list_abort_ = true;
@@ -289,8 +294,12 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             if (config::is_bash_mode()) {
                 list_abort_ = true;
             } else if (config::is_zsh_mode()) {
-                status = cjsh_env::script_error_exit(1);
-                abandon_line();
+                if (zsh_try_error_.has_value()) {
+                    status = stop_failed_expansion();
+                } else {
+                    status = cjsh_env::script_error_exit(1);
+                    abandon_line();
+                }
             }
             break;
         case InterpreterError::Kind::Runtime:
@@ -439,15 +448,16 @@ int ShellScriptInterpreter::execute_subshell_body(cjsh::FunctionRef<int()> body,
 // function-local variable scope. return is consumed here rather than escaping as
 // an unwind request to the function's caller.
 int ShellScriptInterpreter::execute_function_call(
-    function_evaluator::FunctionMap::const_iterator function, std::vector<std::string> parameters) {
+    const function_evaluator::FunctionMap::value_type& function,
+    std::vector<std::string> parameters) {
     // stop runaway recursion before it overflows the stack, as zsh's FUNCNEST does.
     if (cjsh_env::stack_nearly_exhausted()) {
-        throw InterpreterError(function->first + ": maximum nesting depth exceeded",
+        throw InterpreterError(function.first + ": maximum nesting depth exceeded",
                                InterpreterError::Kind::Nesting);
     }
 
     // keep the active definition alive if the body unsets or redefines itself.
-    const auto function_definition = function->second;
+    const auto function_definition = function.second;
     std::optional<config::ScopedDialect> sticky_dialect_scope;
     if (function_definition->sticky_dialect) {
         sticky_dialect_scope.emplace(function_definition->sticky_dialect, true);
@@ -484,7 +494,7 @@ int ShellScriptInterpreter::execute_function_call(
         !function_definition->defined_source.empty()
             ? function_definition->defined_source
             : (!error_source.empty() ? error_source : variable_manager.get_variable_value("0"));
-    push_call_frame(function->first, call_source, ActiveLineScope::current_line());
+    push_call_frame(function.first, call_source, ActiveLineScope::current_line());
     struct PopCallFrame {
         ShellScriptInterpreter& interp;
         bool shared;
@@ -503,7 +513,7 @@ int ShellScriptInterpreter::execute_function_call(
     int exit_code;
     {
         const flags::ScopedParameterZero parameter_zero(
-            function->first,
+            function.first,
             (config::is_ksh_mode() && !shared) ||
                 (config::is_zsh_mode() && shell->get_shell_option(ShellOption::FunctionArgZero)));
         flags::ScopedPositionalParameters positional_params(std::move(parameters));
@@ -512,7 +522,7 @@ int ShellScriptInterpreter::execute_function_call(
         const auto& body = tree.items.front().and_or.pipelines.front().commands.front();
         // The braces that define a Zsh function do not run an extra DEBUG trap.
         const bool group = config::is_zsh_mode() && body.kind == syntax::CommandKind::Group &&
-                           body.redirections.empty();
+                           body.lists.size() == 1 && body.redirections.empty();
         exit_code = execute_tree_list(group ? body.lists.front() : tree, *definition.tree_source, 0,
                                       config::is_zsh_mode() || config::is_dash_mode()
                                           ? definition.header_lines
@@ -550,7 +560,7 @@ int ShellScriptInterpreter::invoke_function(const std::vector<std::string>& args
         return set_last_status(127);
     }
 
-    return execute_function_call(it, {args.begin() + 1, args.end()});
+    return execute_function_call(*it, {args.begin() + 1, args.end()});
 }
 
 int ShellScriptInterpreter::assign_array_values(
@@ -667,7 +677,7 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
                 return run_pipeline({std::move(command)});
             }
             args.erase(args.begin());
-            return execute_function_call(function, std::move(args));
+            return execute_function_call(*function, std::move(args));
         }
     }
 

@@ -39,11 +39,13 @@ namespace syntax {
 // The parser uses the same extension flags for syntax checks and execution.
 struct GrammarRules {
     config::ShellDialect dialect = config::ShellDialect::Posix;
-    bool double_bracket_test = false;        // [[ expression ]]
-    bool function_keyword = false;           // function name { list; }
-    bool bracket_arithmetic = false;         // $[expression]
-    bool arithmetic_command = false;         // (( expression )) and for (( ...; ...; ... ))
-    bool coprocess = false;                  // coproc [name] pipeline
+    bool double_bracket_test = false;  // [[ expression ]]
+    bool function_keyword = false;     // function name { list; }
+    bool bracket_arithmetic = false;   // $[expression]
+    bool arithmetic_command = false;   // (( expression )) and for (( ...; ...; ... ))
+    bool coprocess = false;            // coproc [name] pipeline
+    bool short_loops = false;
+    bool short_repeat = false;
     bool brace_loop_body = false;            // for name in words; { list; }
     bool select_loop = false;                // select name in words; do list; done
     bool array_assignment = false;           // name=( words ), name+=value, name[i]=value

@@ -66,14 +66,15 @@ class Printer {
         }
         indent_ += kIndentWidth;
         indent();
-        if (body.kind == CommandKind::Group) {
+        const bool plain_group = body.kind == CommandKind::Group && body.lists.size() == 1;
+        if (plain_group) {
             list(body.lists.front());
         } else {
             command(body);
         }
         flush_documents();
         end_block("}");
-        if (body.kind == CommandKind::Group) {
+        if (plain_group) {
             redirections(body);
         }
         after_document_ = false;
@@ -120,8 +121,16 @@ class Printer {
             out_ += "case " + word(value.words.front()) + " in ";
             return;
         }
+        if (value.kind == CommandKind::Repeat) {
+            out_ += "repeat " + word(value.words.front());
+            return;
+        }
         out_ += value.kind == CommandKind::For ? "for " : "select ";
-        out_ += value.name + " in";
+        out_ += value.name;
+        for (const auto& name : value.additional_loop_names) {
+            out_ += " " + name;
+        }
+        out_ += " in";
         if (!value.has_in) {
             out_ += " \"$@\"";
             return;
@@ -297,6 +306,10 @@ class Printer {
                 break;
             case CommandKind::Group:
                 group(value.lists.front());
+                if (value.lists.size() == 2) {
+                    out_ += " always ";
+                    group(value.lists.back());
+                }
                 break;
             case CommandKind::If:
                 conditional(value, 0);
@@ -307,6 +320,7 @@ class Printer {
                 condition(value.lists.front(), "do");
                 block(value.lists.back(), "done");
                 break;
+            case CommandKind::Repeat:
             case CommandKind::For:
             case CommandKind::Select:
                 head(value);
@@ -329,8 +343,14 @@ class Printer {
                 cases(value);
                 break;
             case CommandKind::Function:
-                out_ += "function ";
-                function(value.name, value.children.front());
+                if (value.name.empty()) {
+                    out_ += "() ";
+                    command(value.children.front());
+                    words(value.words);
+                } else {
+                    out_ += "function ";
+                    function(value.name, value.children.front());
+                }
                 break;
             case CommandKind::Arithmetic:
                 out_ += word(value.words.front());

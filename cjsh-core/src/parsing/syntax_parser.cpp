@@ -1068,8 +1068,26 @@ std::optional<size_t> Parser::find_subscript_close(size_t open_bracket, bool arr
     return std::nullopt;
 }
 
+// Only an unmatched closing brace ends a Zsh group. Keep a{b,c} in one word.
+size_t Parser::compact_literal_end(size_t begin, size_t& braces) const {
+    size_t pos = begin;
+    while (pos < source_.size() && !is_word_special(source_[pos])) {
+        if (source_[pos] == '}') {
+            if (braces == 0) {
+                break;
+            }
+            --braces;
+        } else if (source_[pos] == '{' && rules_.dialect == config::ShellDialect::Zsh) {
+            ++braces;
+        }
+        ++pos;
+    }
+    return pos;
+}
+
 Word Parser::scan_word() {
     Word word;
+    size_t braces = 0;
     word.span.begin = pos_;
     size_t subscript_close = std::string_view::npos;
     if (std::exchange(array_element_, false)) {
@@ -1080,7 +1098,7 @@ Word Parser::scan_word() {
             subscript_close = std::string_view::npos;
         }
         const char ch = source_[pos_];
-        if (subscript_close == std::string_view::npos && compact_function_brace_body_ &&
+        if (subscript_close == std::string_view::npos && compact_function_brace_body_ && !braces &&
             ch == '}') {
             break;
         }
@@ -1189,9 +1207,7 @@ Word Parser::scan_word() {
                         ++pos;
                     }
                 } else if (compact_function_brace_body_) {
-                    while (pos < size && !is_word_special(data[pos]) && data[pos] != '}') {
-                        ++pos;
-                    }
+                    pos = compact_literal_end(begin, braces);
                 } else {
                     while (pos < size && !is_word_special(data[pos])) {
                         if (allow_assignment_subscript_spaces_ && rules_.array_assignment &&
@@ -1227,6 +1243,7 @@ bool Parser::at_zsh_qualifier(size_t begin) const {
 
 void Parser::scan_word_discard_ast(Token& token) {
     const size_t word_begin = pos_;
+    size_t braces = 0;
     bool all_literal = true;
     size_t literal_count = 0;
     Span first_literal{0, 0};
@@ -1259,7 +1276,7 @@ void Parser::scan_word_discard_ast(Token& token) {
     const size_t size = source_.size();
     while (pos_ < size) {
         const char ch = data[pos_];
-        if (compact_function_brace_body_ && ch == '}') {
+        if (compact_function_brace_body_ && !braces && ch == '}') {
             break;
         }
         if (is_metachar(ch)) {
@@ -1340,9 +1357,7 @@ void Parser::scan_word_discard_ast(Token& token) {
                 const size_t begin = pos_;
                 size_t pos = begin + 1;
                 if (compact_function_brace_body_) {
-                    while (pos < size && !is_word_special(data[pos]) && data[pos] != '}') {
-                        ++pos;
-                    }
+                    pos = compact_literal_end(begin, braces);
                 } else {
                     while (pos < size && !is_word_special(data[pos])) {
                         ++pos;
@@ -2371,7 +2386,9 @@ bool Parser::at_list_end() {
                    (!token.text.empty() && token.text[0] == ';' &&
                     (token.text == ";;" || token.text == ";&" || token.text == ";;&"));
         case TokenKind::Word:
-            return token.literal && !closing_word_opener(token.text).empty();
+            return token.literal &&
+                   (!closing_word_opener(token.text).empty() ||
+                    (rules_.dialect == config::ShellDialect::Zsh && token.text == "end"));
     }
     return false;
 }
@@ -2502,7 +2519,7 @@ List Parser::parse_compound_list(std::string_view closer) {
     List list = parse_list(false);
     // Execution accepts an empty then or do body, as the legacy executor did.
     const bool empty_body_allowed =
-        (function_body_group_ ||
+        (function_body_group_ || (rules_.dialect == config::ShellDialect::Zsh && closer == "}") ||
          (rules_.empty_compound_list && (closer == "fi" || closer == "done"))) &&
         peek_keyword(closer);
     if (list.items.empty() && !empty_body_allowed) {
@@ -2612,7 +2629,9 @@ Command Parser::parse_command() {
     const Token& token = peek();
     const DepthGuard guard = enter(token.span.begin);
     std::optional<Command> command;
-    if (token.kind == TokenKind::Word && token.literal && !token.text.empty()) {
+    if (at_zsh_group()) {
+        command = parse_group();
+    } else if (token.kind == TokenKind::Word && token.literal && !token.text.empty()) {
         const std::string_view word = token.text;
         switch (word[0]) {
             case 'c':
@@ -2643,12 +2662,23 @@ Command Parser::parse_command() {
                     command = parse_loop(CommandKind::Until);
                 }
                 break;
+            case 'r':
+                if (word == "repeat" && rules_.dialect == config::ShellDialect::Zsh) {
+                    command = parse_repeat();
+                }
+                break;
             case 'f':
-                if (word == "for") {
+                if (word == "for" ||
+                    (word == "foreach" && rules_.dialect == config::ShellDialect::Zsh)) {
                     command = parse_for(CommandKind::For);
                 } else if (word == "function" && rules_.function_keyword) {
                     const size_t begin = next().span.begin;
-                    return parse_function(begin, next(), true);
+                    if (rules_.dialect == config::ShellDialect::Zsh &&
+                        (at_zsh_group() || peek_operator("("))) {
+                        return parse_function(begin, nullptr, true);
+                    }
+                    const auto name = next();
+                    return parse_function(begin, &name, true);
                 } else if (word == "function" && rules_.dialect == config::ShellDialect::Posix) {
                     not_available("'function'", token.span.begin);
                 } else if (word == "fi") {
@@ -2725,6 +2755,10 @@ Command Parser::parse_command() {
                 break;
         }
     } else if (token.kind == TokenKind::Operator && token.text == "(") {
+        if (rules_.dialect == config::ShellDialect::Zsh &&
+            source_.substr(token.span.end, 1) == ")") {
+            return parse_function(token.span.begin, nullptr, false);
+        }
         if (paren_at(token.span.end) != std::string_view::npos) {
             if (rules_.dialect == config::ShellDialect::Dash) {
                 command = parse_subshell();
@@ -2759,7 +2793,8 @@ bool Parser::at_compound_command() {
     }
     const auto word = token.text;
     return word == "{" || word == "if" || word == "for" || word == "while" || word == "until" ||
-           word == "select" || word == "case" || word == "[[" || word == "function";
+           word == "select" || word == "case" || word == "[[" || word == "function" ||
+           (rules_.dialect == config::ShellDialect::Zsh && (word == "repeat" || word == "foreach"));
 }
 
 Command Parser::parse_coprocess() {
@@ -2876,7 +2911,8 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
             }
         }
         const Token& token = peek();
-        if (compact_function_brace_body_ && peek_keyword("}")) {
+        if ((compact_function_brace_body_ || rules_.dialect == config::ShellDialect::Zsh) &&
+            peek_keyword("}")) {
             break;
         }
         if (token.kind != TokenKind::Word) {
@@ -2918,7 +2954,7 @@ Command Parser::parse_simple_command(std::optional<Word> first) {
         allow_assignment_subscript_spaces_ = false;
         if (command.words.empty() && command.assignments.empty() && command.redirections.empty() &&
             peek_operator("(")) {
-            return parse_function(word.span.begin, word, false);
+            return parse_function(word.span.begin, &word, false);
         }
         if (command.words.empty() || (command.words.size() == 1 && command_prefix())) {
             declaration_command = is_declaration_command(word.word, source_, rules_.dialect);
@@ -3004,32 +3040,35 @@ Redirection Parser::parse_redirection() {
     return redirection;
 }
 
-Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
-    if (name.kind != TokenKind::Word) {
-        unexpected(name, "a function name");
+Command Parser::parse_function(size_t begin, const Token* name, bool keyword) {
+    if (name && name->kind != TokenKind::Word) {
+        unexpected(*name, "a function name");
     }
     const bool ksh = rules_.dialect == config::ShellDialect::Ksh93;
     if (!keyword || (!ksh && peek_operator("("))) {
         expect_operator("(");
         expect_operator(")");
     }
-    const std::string text(source_.substr(name.span.begin, name.span.end - name.span.begin));
-    if (!name.literal || (!(ksh && keyword) && is_reserved_word(name.text, rules_)) ||
-        (!rules_.any_function_name && !is_valid_identifier(name.text)) ||
-        (rules_.reject_special_builtin_function && is_special_builtin(name.text))) {
-        // Native mode accepts any other name, also a special builtin.
-        fail("invalid function name '" + text + "'", name.span.begin);
-    }
     Command function;
     function.kind = CommandKind::Function;
     function.function_keyword = keyword;
-    function.name = std::string(name.text);  // without line continuations
+    if (name) {
+        if (!name->literal || (!(ksh && keyword) && is_reserved_word(name->text, rules_)) ||
+            (!rules_.any_function_name && !is_valid_identifier(name->text)) ||
+            (rules_.reject_special_builtin_function && is_special_builtin(name->text))) {
+            const std::string text(
+                source_.substr(name->span.begin, name->span.end - name->span.begin));
+            fail("invalid function name '" + text + "'", name->span.begin);
+        }
+        function.name = std::string(name->text);  // without line continuations
+    }
     skip_newlines();
     const Token& body = peek();
     const bool compact_brace = rules_.dialect == config::ShellDialect::Cjsh &&
                                body.kind == TokenKind::Word && body.literal &&
                                body.text.size() > 1 && body.text.front() == '{';
-    const bool compound = compact_brace || (body.kind == TokenKind::Operator && body.text == "(") ||
+    const bool compound = compact_brace || at_zsh_group() ||
+                          (body.kind == TokenKind::Operator && body.text == "(") ||
                           (body.kind == TokenKind::Word && body.literal &&
                            (is_one_of(body.text, {"{", "if", "while", "until", "for", "case"}) ||
                             (rules_.select_loop && body.text == "select") ||
@@ -3037,7 +3076,7 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     if (ksh && keyword && !peek_keyword("{")) {
         unexpected(body, "a brace group for the function body");
     }
-    if (!ksh && !compound) {
+    if (!ksh && !compound && rules_.dialect != config::ShellDialect::Zsh) {
         unexpected(body, "a compound command for the function body");
     }
     const bool was_compact_brace = compact_function_brace_body_;
@@ -3070,6 +3109,16 @@ Command Parser::parse_function(size_t begin, const Token& name, bool keyword) {
     compact_function_brace_body_ = was_compact_brace;
     function_body_group_ = was_function_group;
     function.span = {begin, function.children.back().span.end};
+    if (!name) {
+        while (peek().kind == TokenKind::Word && !peek_keyword("}") && !at_redirection()) {
+            function.words.push_back(next().word);
+            function.span.end = function.words.back().span.end;
+        }
+        while (at_redirection()) {
+            function.redirections.push_back(parse_redirection());
+            function.span.end = function.redirections.back().span.end;
+        }
+    }
     return function;
 }
 
@@ -3082,11 +3131,23 @@ Command Parser::parse_subshell() {
     return command;
 }
 
-Command Parser::parse_group() {
+bool Parser::at_zsh_group() {
+    return rules_.dialect == config::ShellDialect::Zsh && peek().kind == TokenKind::Word &&
+           source_[peek().span.begin] == '{' && !at_redirection();
+}
+
+Command Parser::parse_group(bool allow_always) {
     Command command;
     command.kind = CommandKind::Group;
     command.span.begin = next().span.begin;
+    const bool zsh = rules_.dialect == config::ShellDialect::Zsh;
+    const bool previous = compact_function_brace_body_;
+    if (zsh) {
+        pos_ = command.span.begin + 1;
+        compact_function_brace_body_ = true;
+    }
     command.lists.push_back(parse_compound_list("}"));
+    compact_function_brace_body_ = previous;
     // A completeness check can wait for } without throwing on every line of a function.
     if (resume_ != nullptr && peek().kind == TokenKind::End) {
         open_group_ = true;
@@ -3094,6 +3155,18 @@ Command Parser::parse_group() {
         return command;
     }
     command.span.end = expect_keyword("}");
+    if (zsh && allow_always && peek_keyword("always")) {
+        next();
+        skip_newlines();
+        if (!at_zsh_group()) {
+            unexpected(peek(), "'{'");
+        }
+        pos_ = next().span.begin + 1;
+        compact_function_brace_body_ = true;
+        command.lists.push_back(parse_compound_list("}"));
+        compact_function_brace_body_ = previous;
+        command.span.end = expect_keyword("}");
+    }
     return command;
 }
 
@@ -3115,6 +3188,28 @@ Command Parser::parse_if() {
             fail("if missing condition expression", peek().span.begin);
         }
         command.lists.push_back(parse_compound_list("then"));
+        if (rules_.short_loops && !peek_keyword("then")) {
+            while (at_zsh_group()) {
+                parse_short_body(command);
+                if (peek_keyword("else")) {
+                    next();
+                    skip_newlines();
+                    if (!at_zsh_group()) {
+                        unexpected(peek(), "'{'");
+                    }
+                    parse_short_body(command);
+                } else if (peek_keyword("elif")) {
+                    next();
+                    command.lists.push_back(parse_compound_list("then"));
+                    continue;
+                }
+                opener_offsets_.resize(opener_count);
+                return command;
+            }
+            parse_short_body(command);
+            opener_offsets_.resize(opener_count);
+            return command;
+        }
         expect_keyword("then");
         command.lists.push_back(parse_compound_list("fi"));
     }
@@ -3137,7 +3232,42 @@ Command Parser::parse_if() {
     return command;
 }
 
+void Parser::parse_short_body(Command& command) {
+    if (at_zsh_group()) {
+        auto body = parse_group(false);
+        command.span.end = body.span.end;
+        command.lists.push_back(std::move(body.lists.front()));
+        return;
+    }
+    auto& body = command.lists.emplace_back();
+    auto& item = body.items.emplace_back();
+    item.and_or = parse_and_or();
+    body.span = item.span = item.and_or.span;
+    command.span.end = body.span.end;
+}
+
+Command Parser::parse_repeat() {
+    const size_t opener_count = opener_offsets_.size();
+    Command command = begin_keyword_command(CommandKind::Repeat);
+    if (peek().kind != TokenKind::Word) {
+        unexpected(peek(), "a repetition count");
+    }
+    command.words.push_back(next().word);
+    if (peek_operator(";")) {
+        next();
+    }
+    skip_newlines();
+    parse_do_group(command);
+    opener_offsets_.resize(opener_count);
+    return command;
+}
+
 void Parser::parse_do_group(Command& command) {
+    if (!peek_keyword("do") && (at_zsh_group() || rules_.short_loops ||
+                                (command.kind == CommandKind::Repeat && rules_.short_repeat))) {
+        parse_short_body(command);
+        return;
+    }
     if (rules_.brace_loop_body && command.kind != CommandKind::While &&
         command.kind != CommandKind::Until && peek_keyword("{")) {
         next();
@@ -3179,6 +3309,8 @@ Command Parser::parse_loop(CommandKind kind) {
 }
 
 Command Parser::parse_for(CommandKind kind) {
+    const bool zsh = rules_.dialect == config::ShellDialect::Zsh;
+    const bool foreach = zsh && peek_keyword("foreach");
     const size_t opener_count = opener_offsets_.size();
     Command command = begin_keyword_command(kind);
     if (resume_at(command.span.begin, ResumeKind::ForWords)) {
@@ -3254,8 +3386,30 @@ Command Parser::parse_for(CommandKind kind) {
              name.span.begin);
     }
     command.name = std::string(name.text);  // without line continuations
+    if (zsh && kind == CommandKind::For) {
+        while (peek().kind == TokenKind::Word && peek().literal &&
+               is_valid_identifier(peek().text) && !peek_keyword("in") && !peek_keyword("do")) {
+            command.additional_loop_names.emplace_back(next().text);
+        }
+    }
 
-    if (peek_operator(";")) {
+    if (zsh && peek_operator("(")) {
+        next();
+        command.has_in = true;
+        skip_newlines();
+        while (peek().kind == TokenKind::Word) {
+            command.words.push_back(next().word);
+            reject_array_literal(command.words.back());
+            skip_newlines();
+        }
+        if (!peek_operator(")")) {
+            unexpected(peek(), "')'");
+        }
+        next();
+        if (peek_operator(";")) {
+            next();
+        }
+    } else if (peek_operator(";")) {
         next();
     } else {
         skip_newlines();
@@ -3263,12 +3417,17 @@ Command Parser::parse_for(CommandKind kind) {
             next();
             command.has_in = true;
             read_for_words(command);
-        } else if (peek().kind == TokenKind::Word && !peek_keyword("do")) {
+        } else if (!zsh && peek().kind == TokenKind::Word && !peek_keyword("do")) {
             unexpected(peek(), "'do'");
         }
     }
     skip_newlines();
-    parse_do_group(command);
+    if (foreach) {
+        command.lists.push_back(parse_compound_list("end"));
+        command.span.end = expect_keyword("end");
+    } else {
+        parse_do_group(command);
+    }
     opener_offsets_.resize(opener_count);
     return command;
 }

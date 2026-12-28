@@ -31,12 +31,10 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <optional>
@@ -800,8 +798,6 @@ bool run_agent(bool require_prefix) {
     }
     final_prompt += "\n\nUser request:\n";
     final_prompt += resolved->prompt;
-    executor_args.push_back(std::move(final_prompt));
-
     exec_utils::CommandOutput output;
     bool request_cancelled = false;
     std::string typeahead;
@@ -814,7 +810,8 @@ bool run_agent(bool require_prefix) {
                     request_cancelled = agent_interrupt_requested(&typeahead);
                 }
                 return request_cancelled;
-            });
+            },
+            final_prompt);
     }
     // Keys typed just before the executor ended are still in the terminal.
     const bool final_interrupt = agent_interrupt_requested(&typeahead);
@@ -840,12 +837,6 @@ bool run_agent(bool require_prefix) {
         if (keys_dropped && !opens_menu) {
             g_pending_warning = kDroppedKeys;
         }
-    }
-    // The child reports a failed execve with this status and the strerror text.
-    if (output.exit_code == exec_utils::exec_failure_exit_code(E2BIG) &&
-        output.error_output.find(std::string("execution failed: ") + std::strerror(E2BIG)) !=
-            std::string::npos) {
-        return print_agent_message("agent request too long", true);
     }
     if (!output.success) {
         std::string message =
@@ -927,7 +918,7 @@ void print_usage() {
         "",
         "Subcommands:",
         "  set --command <command> [--system-prompt <text>] [--trigger-prefix <prefix>]",
-        "      Add or replace an executor. The prompt is appended as the final argument.",
+        "      Add or replace an executor. CJSH sends the request to executor stdin.",
         "  list|status               Show current executors, state, and activation key",
         "  on|off                    Enable or disable agent assistance",
         "  key <key|default|off|status> Configure the activation key (default: alt-a)",
@@ -938,14 +929,14 @@ void print_usage() {
         "  Print a JSON array of objects with string fields `command` and `description`.",
         "  For general answers, print {\"text\":\"answer\"}. CJSH writes the text to stdout.",
         "  For errors, print {\"error\":\"message\"}. CJSH reports the error on stderr.",
-        "  CJSH appends the protocol, configured instructions, and request as one argument.",
+        "  CJSH sends the protocol, configured instructions, and request to standard input.",
         "  Press Tab or Enter to insert a suggestion for review.",
         "  Press Enter again in the editor to run the command.",
         "",
         "Example:",
         "  cjshopt agent-mode set --trigger-prefix '@@ ' \\",
         "    --system-prompt 'Prefer portable commands and flag destructive behavior.' \\",
-        "    --command 'copilot --reasoning-effort low --prompt'",
+        "    --command '/path/to/agent-executor'",
     };
     for (const char* line : lines) {
         std::cout << line << '\n';

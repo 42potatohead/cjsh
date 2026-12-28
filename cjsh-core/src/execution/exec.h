@@ -38,6 +38,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -232,7 +233,7 @@ CommandOutput capture_spawned_output(const std::vector<std::string>& args,
 CommandOutput execute_command_vector_for_output_with_progress(
     const std::vector<std::string>& args, const std::function<void()>& progress_callback,
     unsigned int progress_interval_ms = 250,
-    const std::function<bool()>& cancellation_callback = {});
+    const std::function<bool()>& cancellation_callback = {}, std::string_view stdin_content = {});
 
 }  // namespace exec_utils
 

@@ -325,8 +325,10 @@ bool VariableManager::is_exported_local(const std::string& name, size_t frame) c
 
 // Child processes get no value for a local array, also when it hides an exported variable.
 // Until the first assignment, they get the value of the hidden variable, as in Bash.
-void VariableManager::hide_exported_array(const std::string& name, size_t frame) const {
-    if (frame < local_variable_stack.size() && is_exported_local(name, frame)) {
+void VariableManager::record_array_write(const std::string& name, size_t frame) {
+    if (frame >= local_variable_stack.size()) {
+        record_global_variable_write(name);
+    } else if (is_exported_local(name, frame)) {
         (void)unsetenv(name.c_str());
     }
 }
@@ -1384,7 +1386,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
             array->clear();
         }
         assign_associative_elements(name, frame, *array, elements);
-        hide_exported_array(name, frame);
+        record_array_write(name, frame);
         return true;
     }
     IndexedArray& indexed = prepare_indexed_array(name, local_scope, append);
@@ -1393,10 +1395,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
         (void)indexed.erase(0);
         set_variable_attribute(name, AttrCompound, false, local_scope, force_global);
     }
-    hide_exported_array(name, frame);
-    if (!local_scope) {
-        record_global_variable_write(name);
-    }
+    record_array_write(name, frame);
     return true;
 }
 
@@ -1541,7 +1540,7 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
             inherit_export(name);
         }
         if (assigned) {
-            hide_exported_array(name, frame);
+            record_array_write(name, frame);
         }
         (void)local_nameref_stack[frame].erase(name);
         set_unassigned_attribute(name, frame, !assigned);
@@ -1885,7 +1884,7 @@ bool VariableManager::assign_zsh_range(const std::string& name, std::string_view
         const auto& element = elements.front();
         auto& slot = prepare_indexed_array(name, local_scope, true)[last];
         slot = transform_assigned_value(name, frame, slot, element.value, element.append);
-        hide_exported_array(name, frame);
+        record_array_write(name, frame);
         normalize_unique_indexed_array(name, frame, prepare_indexed_array(name, local_scope, true));
         return true;
     }
@@ -1911,7 +1910,7 @@ bool VariableManager::assign_zsh_range(const std::string& name, std::string_view
         target.emplace_hint(target.end(), first + index, std::move(value));
     }
     target.merge(tail);
-    hide_exported_array(name, frame);
+    record_array_write(name, frame);
     normalize_unique_indexed_array(name, frame, target);
     return true;
 }
@@ -2016,12 +2015,12 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
         AssociativeArray copy = *associative;
         local_associative_array_stack.back().insert_or_assign(name, std::move(copy));
         inherit_export(name);
-        hide_exported_array(name, local_variable_stack.size() - 1);
+        record_array_write(name, local_variable_stack.size() - 1);
     } else if (indexed != nullptr) {
         IndexedArray copy = *indexed;
         local_array_stack.back().insert_or_assign(name, std::move(copy));
         inherit_export(name);
-        hide_exported_array(name, local_variable_stack.size() - 1);
+        record_array_write(name, local_variable_stack.size() - 1);
     } else {
         const bool reference = config::is_bash_mode() && is_nameref(name);
         const auto value = reference ? get_nameref_target(name) : get_variable_if_set(name);
@@ -2376,12 +2375,14 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
                     cjsh_env::invalidate_special_var_cache();
                 }
                 cjsh_env::mirror_set_to_process_env(name, it->second);
+                record_global_variable_write(name);
                 return true;
             }
             if (!global_associative_array_variables.empty()) {
                 if (const auto it = global_associative_array_variables.find(name);
                     it != global_associative_array_variables.end()) {
                     it->second["0"].assign(buffer, length);
+                    record_global_variable_write(name);
                     return true;
                 }
             }
@@ -2389,6 +2390,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
                 if (const auto it = global_array_variables.find(name);
                     it != global_array_variables.end()) {
                     it->second[0].assign(buffer, length);
+                    record_global_variable_write(name);
                     return true;
                 }
             }
@@ -2400,6 +2402,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
                 cjsh_env::invalidate_special_var_cache();
             }
             cjsh_env::mirror_set_to_process_env(name, slot);
+            record_global_variable_write(name);
         }
         return true;
     }
@@ -3204,7 +3207,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
             } else {
                 auto& elem = (*local_associative)["0"];
                 elem = transform_assigned_value(name, frame, elem, value, append);
-                hide_exported_array(name, frame);
+                record_array_write(name, frame);
                 return true;
             }
         }
@@ -3213,7 +3216,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         if (local_array != nullptr) {
             auto& elem = (*local_array)[0];
             elem = transform_assigned_value(name, frame, elem, value, append);
-            hide_exported_array(name, frame);
+            record_array_write(name, frame);
             return true;
         }
 
@@ -3250,6 +3253,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         } else {
             auto& elem = (*global_associative)["0"];
             elem = transform_assigned_value(name, global_frame, elem, value, append);
+            record_global_variable_write(name);
             return true;
         }
     }
@@ -3258,6 +3262,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
     if (global_array != nullptr) {
         auto& elem = (*global_array)[0];
         elem = transform_assigned_value(name, global_frame, elem, value, append);
+        record_global_variable_write(name);
         return true;
     }
 
@@ -3291,7 +3296,7 @@ VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std:
             }
             scalars.erase(scalar);
         }
-        hide_exported_array(name, frame);
+        record_array_write(name, frame);
     } else if (!keep_existing_values || has_global_scalar_binding(name)) {
         if (keep_existing_values) {
             target.emplace(0, get_global_scalar_value(name));
@@ -3344,7 +3349,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         }
         auto& elem = (*associative)[key];
         elem = transform_assigned_value(name, frame, elem, value, append);
-        hide_exported_array(name, frame);
+        record_array_write(name, frame);
         return true;
     }
 
@@ -3378,11 +3383,8 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         array != nullptr ? *array : prepare_indexed_array(name, local_scope, true);
     auto& elem = target[*index];
     elem = transform_assigned_value(name, frame, elem, value, append);
-    hide_exported_array(name, frame);
     normalize_unique_indexed_array(name, frame, target);
-    if (!local_scope) {
-        record_global_variable_write(name);
-    }
+    record_array_write(name, frame);
     return true;
 }
 

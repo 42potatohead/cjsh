@@ -165,6 +165,12 @@ hook add chpwd native_chpwd
                 send_keys_and_wait(b"mycompcmd sc\t\r", b"comp:scoped_hit_bash",
                                    "sticky bash complete -F")
                 run(b'printf "after-complete=%s" "$(cjshopt dialect status)"', b"after-complete=cjsh")
+            # A scalar write replaces element zero of the Bash prompt array.
+            run(b"""PROMPT_COMMAND='printf "prompt-mode=%s;" "$(cjshopt dialect status)"'""",
+                b"prompt-mode=cjsh;")
+            run(b"""cjshopt dialect eval zsh 'PROMPT_COMMAND[1]="echo zprompt=\\$(cjshopt dialect status)"'""",
+                b"zprompt=zsh")
+            run(b'printf "session=%s" "$(cjshopt dialect status)"', b"session=cjsh")
             # Reassigning PS1 outside a scoped dialect clears its sticky Bash tag.
             run(b"PS1='${NATIVE_PROMPT_MARK}'", b"", prompt=b"NATIVEMARK")
             run(b'printf "still=%s" "$(cjshopt dialect status)"', b"still=cjsh", prompt=b"NATIVEMARK")

@@ -570,6 +570,7 @@ Other dialects reject `--dialect` on `eval` and `source` to preserve strict opti
 
 Functions, traps, `bind -x` commands, `complete` specifications, and string hooks created inside a scoped dialect keep that sticky dialect.
 Prompt variables (`PS0`, `PS1`, `PS2`, `RPROMPT`, `RPS1`, `PROMPT`, `PROMPT2`, and `PROMPT_COMMAND`) assigned there also keep that sticky dialect.
+The last assignment sets the dialect for the whole prompt variable, even when it changes only one array element.
 When the outer session invokes one later, cjsh enters its sticky dialect and restores the outer session on return.
 
 - Explicit script-behavior option changes (such as `shopt -s extglob`) made at top level of a scoped `eval` or `source` apply only to that script's functions and callbacks. They do not change the outer session or other scripts.

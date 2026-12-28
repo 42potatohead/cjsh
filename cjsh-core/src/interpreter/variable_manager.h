@@ -400,7 +400,7 @@ class VariableManager {
     void save_local_getopts_pos(const std::string& name);
     void mark_local_as_exported(const std::string& name, size_t frame);
     bool is_exported_local(const std::string& name, size_t frame) const;
-    void hide_exported_array(const std::string& name, size_t frame) const;
+    void record_array_write(const std::string& name, size_t frame);
     void unexport_local(const std::string& name, size_t frame);
     void remove_global_scalar_binding(const std::string& name);
     // An array keeps the export mark of the scalar that it replaces.

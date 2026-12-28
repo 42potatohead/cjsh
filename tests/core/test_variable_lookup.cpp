@@ -45,6 +45,7 @@
 #include "pattern_matcher.h"
 #include "readonly_command.h"
 #include "shell.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 #include "test_support.h"
 #include "variable_expander.h"
@@ -788,6 +789,74 @@ bool test_pattern_endpoints_and_expansion() {
     return ok;
 }
 
+bool test_prompt_dialects() {
+    auto& variables = shell->get_interpreter()->get_variable_manager();
+    bool ok = true;
+    for (const std::string name :
+         {"PS0", "PS1", "PS2", "PROMPT", "PROMPT2", "RPROMPT", "RPS1", "PROMPT_COMMAND"}) {
+        const auto check = [&](bool assigned, const char* action) {
+            ok = expect(assigned && variables.get_prompt_variable_dialect(name) ==
+                                        config::active_sticky_dialect(),
+                        (name + " " + action).c_str()) &&
+                 ok;
+        };
+        (void)variables.unset_variable(name);
+        {
+            config::ScopedDialect bash(config::ShellDialect::Bash);
+            check(variables.assign_numeric_variable(name, 1), "captures the first numeric write");
+            {
+                config::ScopedDialect dash(config::ShellDialect::Dash);
+                check(variables.assign_numeric_variable(name, 2), "captures a numeric update");
+            }
+            check(variables.assign_variable(name, "text"), "captures a text update");
+        }
+        const auto outer = variables.get_prompt_variable_dialect(name);
+        variables.push_scope();
+        variables.set_local_variable(name, "local");
+        ok = expect(outer && outer->dialect == config::ShellDialect::Bash &&
+                        variables.assign_numeric_variable(name, 3) &&
+                        variables.get_prompt_variable_dialect(name) == outer,
+                    "a local write preserves the global prompt dialect") &&
+             ok;
+        variables.pop_scope();
+        check(variables.assign_numeric_variable(name, 4), "clears the dialect on a session write");
+        {
+            config::ScopedDialect bash(config::ShellDialect::Bash);
+            check(variables.set_indexed_array_elements(name, {"first", "last"}),
+                  "captures an indexed array");
+        }
+        check(variables.assign_variable(name, "value"), "clears the dialect on an array update");
+        {
+            config::ScopedDialect zsh(config::ShellDialect::Zsh);
+            check(variables.assign_variable(name + "[1]", "next"), "captures a Zsh element");
+        }
+        check(variables.assign_numeric_variable(name, 5),
+              "clears the dialect on a numeric array update");
+        {
+            config::ScopedDialect zsh(config::ShellDialect::Zsh);
+            check(variables.assign_array_literal(name + "[1,2]", {{"new", {}}}, false),
+                  "captures a Zsh slice");
+        }
+        check(variables.unset_variable(name), "clears the dialect on unset");
+        {
+            config::ScopedDialect bash(config::ShellDialect::Bash);
+            check(variables.declare_array_attribute(name, true, false, true) &&
+                      variables.assign_array_literal(name, {{"0", {}}, {"value", {}}}, false),
+                  "captures an associative array");
+        }
+        check(variables.assign_variable(name + "[next]", "text"),
+              "clears the dialect on an associative element update");
+        {
+            config::ScopedDialect bash(config::ShellDialect::Bash);
+            check(variables.assign_variable(name, "first"), "captures a scalar array write");
+        }
+        check(variables.assign_numeric_variable(name, 6),
+              "clears the dialect on a numeric associative array update");
+        (void)variables.unset_variable(name);
+    }
+    return ok;
+}
+
 bool test_fast_variable_and_env_paths() {
     auto& variables = shell->get_interpreter()->get_variable_manager();
     (void)variables.unset_nameref("__lookup_ref");
@@ -1022,12 +1091,13 @@ int main() {
     const bool endpoints_ok = test_pattern_endpoints_and_expansion();
     const bool frontiers_ok = test_extended_pattern_frontiers();
     const bool fast_paths_ok = test_fast_variable_and_env_paths();
+    const bool prompts_ok = test_prompt_dialects();
     shell.reset();
     if (!lookup_ok || !expansion_ok || !replacement_ok || !removal_ok || !import_ok ||
         !pattern_ok || !transitions_ok || !endpoints_ok || !frontiers_ok || !routing_ok ||
-        !literals_ok || !startup_ok || !fast_paths_ok) {
+        !literals_ok || !startup_ok || !fast_paths_ok || !prompts_ok) {
         return 1;
     }
-    std::puts("All 13 variable lookup and expansion tests passed");
+    std::puts("All 14 variable lookup and expansion tests passed");
     return 0;
 }

@@ -31,7 +31,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <forward_list>
 #include <functional>
 #include <optional>
 #include <string>
@@ -129,6 +129,8 @@ class ArithmeticEvaluator {
     struct OpToken {
         Op op = Op::None;
         std::uint8_t len = 0;
+
+        int precedence() const;
     };
 
     // A result and, for a plain variable reference, the name that can take an assignment.
@@ -142,6 +144,7 @@ class ArithmeticEvaluator {
     };
 
     FloatingPoint* floating_ = nullptr;
+    bool active_ = false;
     Value combine(Op op, const Value& a, const Value& b);
     void store(std::string_view name, const Value& value);
 
@@ -151,7 +154,8 @@ class ArithmeticEvaluator {
     FastVariableReader fast_reader_ = nullptr;
     FastVariableWriter fast_writer_ = nullptr;
     FastTargetResolver fast_target_resolver_ = nullptr;
-    std::deque<std::string> resolved_names_;
+    // A later subscript must not invalidate an earlier assignment target.
+    std::forward_list<std::string> resolved_names_;
     std::string_view text_;
     size_t pos_ = 0;
     size_t peek_pos_ = std::string_view::npos;

@@ -34,8 +34,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cwchar>
+#include <functional>
 #include <limits>
 #include <locale>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -132,20 +134,6 @@ struct CompiledArithExpr {
     std::uint32_t active = 0;
 };
 
-inline size_t hash_arith_expr(std::string_view expr) {
-    const size_t n = expr.size();
-    const char* const d = expr.data();
-    size_t h = n * 131U;
-    if (n > 0) {
-        h = h * 31U + static_cast<unsigned char>(d[0]);
-        h = h * 31U + static_cast<unsigned char>(d[n - 1]);
-        h = h * 31U + static_cast<unsigned char>(d[n >> 1U]);
-        h = h * 31U + static_cast<unsigned char>(d[n >> 2U]);
-        h = h * 31U + static_cast<unsigned char>(d[(n * 3U) >> 2U]);
-    }
-    return h;
-}
-
 }  // namespace
 
 ArithmeticEvaluator::ArithmeticEvaluator(VariableReader var_reader, VariableWriter var_writer)
@@ -162,6 +150,22 @@ ArithmeticEvaluator::ArithmeticEvaluator(void* context, FastVariableReader var_r
 }
 
 long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* floating) {
+    if (active_) {
+        // A callback can evaluate another expression. Share the callbacks and isolate the parser.
+        ArithmeticEvaluator nested(fast_context_, fast_reader_, fast_writer_,
+                                   fast_target_resolver_);
+        nested.read_variable = std::ref(read_variable);
+        nested.write_variable = std::ref(write_variable);
+        return nested.evaluate(expr, floating);
+    }
+    active_ = true;
+    struct EvaluationScope {
+        ArithmeticEvaluator& evaluator;
+        ~EvaluationScope() {
+            evaluator.resolved_names_.clear();
+            evaluator.active_ = false;
+        }
+    } scope{*this};
     floating_ = floating;
 
     text_ = expr;
@@ -257,7 +261,6 @@ bool ArithmeticEvaluator::evaluate_simple(long long& result) {
         return item.name.empty() ? item.number : read(item.name);
     };
 
-    // Prefix increment and decrement on a plain identifier: ++x, --x.
     if (at + 2 < size &&
         ((data[at] == '+' && data[at + 1] == '+') || (data[at] == '-' && data[at + 1] == '-'))) {
         const bool inc = data[at] == '+';
@@ -541,7 +544,6 @@ ArithmeticEvaluator::OpToken ArithmeticEvaluator::peek_op() {
     skip_spaces();
     const size_t after_spaces = pos_;
     OpToken token = scan_op(text_, after_spaces);
-
     peek_pos_ = after_spaces;
     peek_after_spaces_ = after_spaces;
     peek_tok_ = token;
@@ -773,9 +775,9 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::conditional(unsigned depth) {
     return result;
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::binary(unsigned depth, int min_prec) {
+int ArithmeticEvaluator::OpToken::precedence() const {
     static constexpr auto kBinaryPrec = [] {
-        std::array<std::uint8_t, 44> prec{};
+        std::array<std::uint8_t, static_cast<size_t>(Op::Tilde) + 1> prec{};
         prec[static_cast<size_t>(Op::LogOr)] = 4;
         prec[static_cast<size_t>(Op::LogAnd)] = 5;
         prec[static_cast<size_t>(Op::BitOr)] = 6;
@@ -797,6 +799,10 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(unsigned depth, int min_p
         prec[static_cast<size_t>(Op::Pow)] = 14;
         return prec;
     }();
+    return kBinaryPrec[static_cast<size_t>(op)];
+}
+
+ArithmeticEvaluator::Value ArithmeticEvaluator::binary(unsigned depth, int min_prec) {
     Value left = unary(depth);
     for (;;) {
         OpToken tok = peek_op();
@@ -812,7 +818,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(unsigned depth, int min_p
                 tok = {tok.op == Op::Inc ? Op::Add : Op::Sub, 1};
             }
         }
-        const int prec = kBinaryPrec[static_cast<size_t>(tok.op)];
+        const int prec = tok.precedence();
         if (prec < min_prec) {
             // Report an invalid character before an enclosing assignment writes a value.
             if (tok.op == Op::None && pos_ < text_.size() &&
@@ -984,9 +990,9 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
     std::string_view name = text_.substr(start, pos_ - start);
     if (has_subscript && skip_ == 0 && fast_target_resolver_ != nullptr) {
         std::string resolved = fast_target_resolver_(fast_context_, name);
-        if (!resolved.empty()) {
-            resolved_names_.push_back(std::move(resolved));
-            name = resolved_names_.back();
+        if (!resolved.empty() && resolved != name) {
+            resolved_names_.push_front(std::move(resolved));
+            name = resolved_names_.front();
         }
     }
     // A plain assignment does not read the previous value.
@@ -1259,6 +1265,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                             stack[sp - 1] = a >> (b & 63);
                             break;
                         default:
+                            pos_ = ins.arg1;
                             stack[sp - 1] = apply(op, a, b);
                             break;
                     }
@@ -1299,21 +1306,29 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
         return stack[0];
     };
 
-    thread_local std::array<CompiledArithExpr, kArithCacheSize> cache;
-    CompiledArithExpr& slot = cache[hash_arith_expr(expr) & (kArithCacheSize - 1)];
-    if (slot.op_count > 0 && slot.expr == expr) {
+    struct CacheEntry {
+        size_t recent = 0;
+        std::unique_ptr<CompiledArithExpr> program;
+    };
+    thread_local std::array<CacheEntry, kArithCacheSize> cache;
+    const size_t hash = std::hash<std::string_view>{}(expr);
+    auto& entry = cache[hash & (kArithCacheSize - 1)];
+    const auto run_cached = [&](CompiledArithExpr& program) {
         struct ActiveGuard {
             std::uint32_t& count;
             ~ActiveGuard() {
                 --count;
             }
-        } guard{++slot.active};
-        result = execute(slot);
+        } guard{++program.active};
+        result = execute(program);
         return true;
+    };
+    if (entry.program && entry.program->expr == expr) {
+        return run_cached(*entry.program);
     }
-
-    // Array subscripts use the direct parser; skip bytecode compilation on a miss.
-    if (expr.find('[') != std::string_view::npos) {
+    // Expanded expressions often change on every iteration.
+    if (entry.recent != hash) {
+        entry.recent = hash;
         return false;
     }
 
@@ -1352,7 +1367,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
             }
             skip_spaces();
             const size_t at = pos;
-            const OpToken tok = ArithmeticEvaluator::scan_op(text, at);
+            OpToken tok = ArithmeticEvaluator::scan_op(text, at);
             peek_pos = at;
             peek_after = at;
             peek_tok = tok;
@@ -1605,33 +1620,10 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
         }
 
         ExprInfo compile_binary(int min_prec) {
-            static constexpr auto kBinaryPrec = [] {
-                std::array<std::uint8_t, 44> prec{};
-                prec[static_cast<size_t>(Op::LogOr)] = 4;
-                prec[static_cast<size_t>(Op::LogAnd)] = 5;
-                prec[static_cast<size_t>(Op::BitOr)] = 6;
-                prec[static_cast<size_t>(Op::BitXor)] = 7;
-                prec[static_cast<size_t>(Op::BitAnd)] = 8;
-                prec[static_cast<size_t>(Op::Eq)] = 9;
-                prec[static_cast<size_t>(Op::Ne)] = 9;
-                prec[static_cast<size_t>(Op::Lt)] = 10;
-                prec[static_cast<size_t>(Op::Gt)] = 10;
-                prec[static_cast<size_t>(Op::Le)] = 10;
-                prec[static_cast<size_t>(Op::Ge)] = 10;
-                prec[static_cast<size_t>(Op::Shl)] = 11;
-                prec[static_cast<size_t>(Op::Shr)] = 11;
-                prec[static_cast<size_t>(Op::Add)] = 12;
-                prec[static_cast<size_t>(Op::Sub)] = 12;
-                prec[static_cast<size_t>(Op::Mul)] = 13;
-                prec[static_cast<size_t>(Op::Div)] = 13;
-                prec[static_cast<size_t>(Op::Mod)] = 13;
-                prec[static_cast<size_t>(Op::Pow)] = 14;
-                return prec;
-            }();
             ExprInfo left = compile_unary();
             while (ok) {
                 const OpToken tok = peek_op();
-                const int prec = kBinaryPrec[static_cast<size_t>(tok.op)];
+                const int prec = tok.precedence();
                 if (prec < min_prec) {
                     return left;
                 }
@@ -1651,6 +1643,8 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                     BytecodeOp ins;
                     ins.kind = BytecodeKind::BinaryOp;
                     ins.op = static_cast<std::uint8_t>(tok.op);
+                    // A negative exponent reports the text after its right operand.
+                    ins.arg1 = static_cast<std::uint16_t>(pos);
                     (void)emit(ins, -1);
                 }
             }
@@ -1738,17 +1732,14 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
     }
 
     compiler.out.expr.assign(expr);
-    if (slot.active == 0) {
-        slot = std::move(compiler.out);
-        struct ActiveGuard {
-            std::uint32_t& count;
-            ~ActiveGuard() {
-                --count;
-            }
-        } guard{++slot.active};
-        result = execute(slot);
+    if (entry.program && entry.program->active != 0) {
+        // A variable callback can evaluate another expression in the same slot.
+        result = execute(compiler.out);
         return true;
     }
-    result = execute(compiler.out);
-    return true;
+    if (!entry.program) {
+        entry.program = std::make_unique<CompiledArithExpr>();
+    }
+    *entry.program = std::move(compiler.out);
+    return run_cached(*entry.program);
 }

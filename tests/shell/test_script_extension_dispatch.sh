@@ -224,6 +224,18 @@ else
     skip_case "zsh not found"
 fi
 
+# An unknown extension must not select a command from PATH.
+printf '%s\n' '#!/bin/sh' 'echo redirected' > "$PATH_BIN/ksh"
+printf '%s\n' 'echo fallback' > "$TMP_DIR/unknown.ksh"
+chmod +x "$PATH_BIN/ksh" "$TMP_DIR/unknown.ksh"
+OUT=$(PATH="$PATH_BIN:$PATH" "$CJSH_PATH" --no-config --script-extension-interpreter \
+    -c "\"$TMP_DIR/unknown.ksh\"")
+if [ "$OUT" != "fallback" ]; then
+    echo "FAIL: Unknown extension selected an interpreter (got '$OUT')"
+    exit 1
+fi
+pass_case "unknown extensions use the standard fallback"
+
 echo "CJSH_TEST_COUNTS passed=$TESTS_PASSED failed=$TESTS_FAILED skipped=$TESTS_SKIPPED"
 echo "PASS"
 exit 0

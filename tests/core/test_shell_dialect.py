@@ -1321,9 +1321,12 @@ def main():
             code, out, err = run(cjsh, ["--no-config", *args], "echo bad")
             check(f"invalid selector {args}", (code, out, "invalid dialect: " + name in err),
                   (2, "", True))
-        for operation in (name, f"eval {name} 'echo bad'", f"run {name} -- echo bad"):
+        for operation in (name, f"eval {name} 'echo bad'", f"source {name} ./missing",
+                          f"run {name} -- echo bad"):
             script = f'cjshopt dialect {operation}; echo "$?"; cjshopt dialect status'
-            native("invalid dialect " + operation, script, "2\nzsh\n", flags=("--dialect=zsh",))
+            code, out, err = run(cjsh, ["--no-config", "--dialect=zsh"], script)
+            check("invalid dialect " + operation, (code, out, "invalid dialect" in err),
+                  (0, "2\nzsh\n", True))
         check("unknown invocation " + name,
               run(cjsh, ["--no-config"], "cjshopt dialect status", argv0=name)[:2], (0, "cjsh\n"))
     for source in ("command", "file", "stdin", "eval", "dot"):

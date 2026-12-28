@@ -857,7 +857,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::binary(unsigned depth, int min_p
 }
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::unary(unsigned depth) {
-    if (depth > 64) {
+    if (depth > 128) {
         throw ArithmeticError("arithmetic expression exceeds the nesting limit");
     }
     const OpToken tok = peek_op();

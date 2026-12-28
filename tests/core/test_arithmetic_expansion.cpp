@@ -235,14 +235,16 @@ void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
         counts.check(test_support::expect(rejected, expression));
     }
 
+    counts.check(test_support::expect(evaluator.evaluate(std::string(128, '!') + "1") == 1,
+                                      "arithmetic accepts 128 nested operators"));
     for (const char* prefix : {"(", "!", "x=", "1**", "0?1:"}) {
         std::string nested(513, ' ');
-        for (int i = 0; i < 65; ++i) {
+        for (int i = 0; i < 129; ++i) {
             nested += prefix;
         }
-        nested += "1";
+        nested += '1';
         if (prefix[0] == '(') {
-            nested.append(65, ')');
+            nested.append(129, ')');
         }
         bool limited = false;
         try {

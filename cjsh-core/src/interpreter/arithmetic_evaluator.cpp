@@ -37,13 +37,13 @@
 #include <functional>
 #include <limits>
 #include <locale>
-#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "error_out.h"
 #include "interpreter_error.h"
@@ -129,8 +129,8 @@ struct BytecodeOp {
 
 struct CompiledArithExpr {
     std::string expr;
-    std::array<BytecodeOp, kArithBytecodeMaxOps> ops{};
-    std::uint8_t op_count = 0;
+    std::vector<BytecodeOp> ops;
+    size_t recent = 0;
     bool dash = false;
     std::uint32_t active = 0;
 };
@@ -1195,7 +1195,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
         stack[0] = 0;
         size_t sp = 0;
         const std::string_view src = program.expr;
-        const size_t count = program.op_count;
+        const size_t count = program.ops.size();
         for (size_t pc = 0; pc < count;) {
             const BytecodeOp& ins = program.ops[pc++];
             switch (ins.kind) {
@@ -1357,28 +1357,24 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
         return stack[0];
     };
 
-    struct CacheEntry {
-        size_t recent = 0;
-        std::unique_ptr<CompiledArithExpr> program;
-    };
-    thread_local std::array<CacheEntry, kArithCacheSize> cache;
+    thread_local std::array<CompiledArithExpr, kArithCacheSize> cache;
     const size_t hash = std::hash<std::string_view>{}(expr);
     auto& entry = cache[hash & (kArithCacheSize - 1)];
-    const auto run_cached = [&](CompiledArithExpr& program) {
+    const auto run_cached = [&] {
         struct ActiveGuard {
             std::uint32_t& count;
             ~ActiveGuard() {
                 --count;
             }
-        } guard{++program.active};
-        result = execute(program);
+        } guard{++entry.active};
+        result = execute(entry);
         return true;
     };
-    if (entry.program && entry.program->dash == dash_ && entry.program->expr == expr) {
-        return run_cached(*entry.program);
+    if (entry.dash == dash_ && entry.expr == expr) {
+        return run_cached();
     }
-    // Expanded expressions often change on every iteration.
-    if (entry.recent != hash) {
+    // Compile only repeated expressions. A callback must not replace an active program.
+    if (entry.active != 0 || entry.recent != hash) {
         entry.recent = hash;
         return false;
     }
@@ -1391,7 +1387,9 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
         size_t peek_pos = std::string_view::npos;
         size_t peek_after = 0;
         OpToken peek_tok{};
-        CompiledArithExpr out;
+        std::array<BytecodeOp, kArithBytecodeMaxOps> ops{};
+        std::uint8_t op_count = 0;
+        bool dash = false;
         size_t stack_depth = 0;
         int nest_depth = 0;
         bool ok = true;
@@ -1419,7 +1417,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
             skip_spaces();
             const size_t at = pos;
             OpToken tok = ArithmeticEvaluator::scan_op(text, at);
-            if (out.dash && !tok.apply_dash_rules()) {
+            if (dash && !tok.apply_dash_rules()) {
                 ok = false;
                 return {};
             }
@@ -1439,7 +1437,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
         }
 
         std::uint8_t emit(BytecodeOp op, int stack_delta) {
-            if (!ok || out.op_count >= kArithBytecodeMaxOps) {
+            if (!ok || op_count >= kArithBytecodeMaxOps) {
                 ok = false;
                 return 0;
             }
@@ -1449,35 +1447,19 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                 return 0;
             }
             stack_depth = static_cast<size_t>(next_depth);
-            const std::uint8_t pc = out.op_count++;
-            out.ops[pc] = op;
+            const std::uint8_t pc = op_count++;
+            ops[pc] = op;
             return pc;
         }
 
-        bool parse_identifier_span(std::uint16_t& off, std::uint16_t& len) {
+        void parse_identifier_span(std::uint16_t& off, std::uint16_t& len) {
             const size_t start = pos;
             ++pos;
             while (pos < text.size() && is_valid_identifier_char(text[pos])) {
                 ++pos;
             }
-            if (pos < text.size() && text[pos] == '[') {
-                int depth = 0;
-                size_t close = pos;
-                for (; close < text.size(); ++close) {
-                    depth += text[close] == '[' ? 1 : (text[close] == ']' ? -1 : 0);
-                    if (depth == 0) {
-                        break;
-                    }
-                }
-                if (close >= text.size()) {
-                    ok = false;
-                    return false;
-                }
-                pos = close + 1;
-            }
             off = static_cast<std::uint16_t>(start);
             len = static_cast<std::uint16_t>(pos - start);
-            return true;
         }
 
         bool parse_number(long long& value_out) {
@@ -1515,7 +1497,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
             int base = 10;
             std::string_view digits = literal;
             if (const size_t hash = literal.find('#'); hash != std::string_view::npos) {
-                if (out.dash || literal.front() == '0') {
+                if (dash || literal.front() == '0') {
                     ok = false;
                     return false;
                 }
@@ -1596,9 +1578,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
             }
             std::uint16_t off = 0;
             std::uint16_t len = 0;
-            if (!parse_identifier_span(off, len)) {
-                return {};
-            }
+            parse_identifier_span(off, len);
             BytecodeOp ins;
             ins.kind = BytecodeKind::LoadVar;
             ins.arg1 = off;
@@ -1615,7 +1595,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
             const OpToken tok = peek_op();
             if (tok.op == Op::Inc || tok.op == Op::Dec) {
                 pos += tok.len;
-                out.ops[target.load_pc].kind =
+                ops[target.load_pc].kind =
                     tok.op == Op::Inc ? BytecodeKind::PostInc : BytecodeKind::PostDec;
                 return {};
             }
@@ -1633,9 +1613,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                 if (pos < text.size() && is_valid_identifier_start(text[pos])) {
                     std::uint16_t off = 0;
                     std::uint16_t len = 0;
-                    if (!parse_identifier_span(off, len)) {
-                        return {};
-                    }
+                    parse_identifier_span(off, len);
                     BytecodeOp ins;
                     ins.kind = tok.op == Op::Inc ? BytecodeKind::PreInc : BytecodeKind::PreDec;
                     ins.arg1 = off;
@@ -1691,7 +1669,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                     const std::uint8_t branch_pc = emit(BytecodeOp{branch_kind}, -1);
                     (void)compile_binary(tok.op == Op::LogOr ? 5 : 6);
                     (void)emit(BytecodeOp{BytecodeKind::ToBool}, 0);
-                    out.ops[branch_pc].arg1 = out.op_count;
+                    ops[branch_pc].arg1 = op_count;
                 } else {
                     const int next_prec = tok.op == Op::Pow ? prec : prec + 1;
                     (void)compile_binary(next_prec);
@@ -1719,10 +1697,10 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
                 return {};
             }
             const std::uint8_t jump_pc = emit(BytecodeOp{BytecodeKind::Jump}, 0);
-            out.ops[branch_pc].arg1 = out.op_count;
+            ops[branch_pc].arg1 = op_count;
             stack_depth = depth_before_branches;
             (void)compile_conditional();
-            out.ops[jump_pc].arg1 = out.op_count;
+            ops[jump_pc].arg1 = op_count;
             return {};
         }
 
@@ -1747,7 +1725,7 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
             }
             if (tok.op == Op::Assign) {
                 // Plain assignment must not read the previous value.
-                out.op_count = target.load_pc;
+                op_count = target.load_pc;
                 --stack_depth;
                 (void)compile_assignment();
             } else {
@@ -1777,25 +1755,20 @@ bool ArithmeticEvaluator::evaluate_cached_bytecode(std::string_view expr, long l
     };
 
     Compiler compiler;
-    compiler.out.dash = dash_;
+    compiler.dash = dash_;
     compiler.text = expr;
     compiler.pos = pos_;
     (void)compiler.compile_comma();
     compiler.skip_spaces();
-    if (!compiler.ok || compiler.pos < expr.size() || compiler.out.op_count == 0 ||
+    if (!compiler.ok || compiler.pos < expr.size() || compiler.op_count == 0 ||
         compiler.stack_depth != 1) {
         return false;
     }
 
-    compiler.out.expr.assign(expr);
-    if (entry.program && entry.program->active != 0) {
-        // A variable callback can evaluate another expression in the same slot.
-        result = execute(compiler.out);
-        return true;
-    }
-    if (!entry.program) {
-        entry.program = std::make_unique<CompiledArithExpr>();
-    }
-    *entry.program = std::move(compiler.out);
-    return run_cached(*entry.program);
+    // Reserve first so an allocation failure cannot pair new text with old instructions.
+    entry.ops.reserve(compiler.op_count);
+    entry.expr.assign(expr);
+    entry.ops.assign(compiler.ops.begin(), compiler.ops.begin() + compiler.op_count);
+    entry.dash = dash_;
+    return run_cached();
 }

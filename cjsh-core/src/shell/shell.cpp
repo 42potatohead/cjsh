@@ -85,6 +85,19 @@ constexpr size_t to_index(ShellOption option) {
     return static_cast<size_t>(option);
 }
 
+constexpr std::array kSessionOptions = {
+    ShellOption::Monitor, ShellOption::Vi,     ShellOption::Emacs,      ShellOption::History,
+    ShellOption::Hashall, ShellOption::Noexec, ShellOption::LoginShell, ShellOption::Ignoreeof};
+
+using OptionValues = std::array<bool, static_cast<size_t>(ShellOption::Count)>;
+
+void replace_script_options(OptionValues& current, OptionValues next) {
+    for (const auto option : kSessionOptions) {
+        next[to_index(option)] = current[to_index(option)];
+    }
+    current = next;
+}
+
 // keep invocation parsing and builtin option listings on the same names. shopt
 // entries use a separate lookup path from the options accepted by set -o.
 constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Count)>
@@ -1069,19 +1082,8 @@ void Shell::apply_abbreviations_to_line_editor() {
 }
 
 bool Shell::is_session_interactive_option(ShellOption option) {
-    switch (option) {
-        case ShellOption::Monitor:
-        case ShellOption::Vi:
-        case ShellOption::Emacs:
-        case ShellOption::History:
-        case ShellOption::Hashall:
-        case ShellOption::Noexec:
-        case ShellOption::LoginShell:
-        case ShellOption::Ignoreeof:
-            return true;
-        default:
-            return false;
-    }
+    return std::find(kSessionOptions.begin(), kSessionOptions.end(), option) !=
+           kSessionOptions.end();
 }
 
 Shell::OptionSnapshot Shell::capture_option_snapshot() const {
@@ -1097,14 +1099,8 @@ Shell::OptionSnapshot Shell::capture_option_snapshot() const {
 void Shell::apply_scoped_dialect_options(config::ShellDialect target,
                                          const config::StickyDialectPtr& context) {
     zsh.options = context ? context->zsh_options : config::ZshOptionState{};
-    for (size_t i = 0; i < static_cast<size_t>(ShellOption::Count); ++i) {
-        const auto option = static_cast<ShellOption>(i);
-        if (is_session_interactive_option(option)) {
-            continue;
-        }
-        shell_options[i] = false;
-        explicit_shell_options[i] = false;
-    }
+    replace_script_options(shell_options, {});
+    replace_script_options(explicit_shell_options, {});
     config::extglob_enabled = (target == config::ShellDialect::Ksh93);
     if (!context) {
         return;
@@ -1121,7 +1117,7 @@ std::vector<std::pair<ShellOption, bool>> Shell::collect_scoped_option_overrides
     std::vector<std::pair<ShellOption, bool>> overrides;
     for (size_t i = 0; i < static_cast<size_t>(ShellOption::Count); ++i) {
         const auto option = static_cast<ShellOption>(i);
-        if (is_session_interactive_option(option) || !explicit_shell_options[i]) {
+        if (!explicit_shell_options[i] || is_session_interactive_option(option)) {
             continue;
         }
         if (option == ShellOption::Extglob) {
@@ -1143,14 +1139,8 @@ std::vector<std::pair<ShellOption, bool>> Shell::collect_scoped_option_overrides
 }
 
 void Shell::restore_option_snapshot(const OptionSnapshot& snapshot) {
-    for (size_t i = 0; i < static_cast<size_t>(ShellOption::Count); ++i) {
-        const auto option = static_cast<ShellOption>(i);
-        if (is_session_interactive_option(option)) {
-            continue;
-        }
-        shell_options[i] = snapshot.values[i];
-        explicit_shell_options[i] = snapshot.explicit_flags[i];
-    }
+    replace_script_options(shell_options, snapshot.values);
+    replace_script_options(explicit_shell_options, snapshot.explicit_flags);
     zsh.options = snapshot.zsh_options;
     config::extglob_enabled = snapshot.extglob;
     config::history_expansion_enabled = snapshot.history_expansion;

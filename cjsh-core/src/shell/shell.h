@@ -117,6 +117,8 @@ enum class ShellOption : std::uint8_t {
     Checkhash,
     LocalvarInherit,
     LocalvarUnset,
+    ShortLoops,
+    ShortRepeat,
     ShWordSplit,
     GlobSubst,
     BadPattern,

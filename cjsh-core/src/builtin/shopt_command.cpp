@@ -224,6 +224,8 @@ constexpr ZshOption zsh_options[] = {
     {"pushdsilent", ShellOption::PushdSilent, 'E'},
     {"rcs", ShellOption::Rcs, 'f', true, false, true},
     {"shglob", ShellOption::ShGlob},
+    {"shortloops", ShellOption::ShortLoops, 0, true},
+    {"shortrepeat", ShellOption::ShortRepeat},
     {"shwordsplit", ShellOption::ShWordSplit, 'y'},
     {"unset", ShellOption::Nounset, 'u', true, true},
     {"verbose", ShellOption::Verbose, 'v'},
@@ -245,6 +247,7 @@ bool emulation_default(const ZshOption& entry, std::string_view mode) {
         case ShellOption::BadPattern:
         case ShellOption::BgNice:
         case ShellOption::Failglob:
+        case ShellOption::ShortLoops:
         case ShellOption::FunctionArgZero:
         case ShellOption::PromptPercent:
             return !sh;

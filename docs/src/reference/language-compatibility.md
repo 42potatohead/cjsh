@@ -638,6 +638,21 @@ Unquoted parameter values do not generate filenames unless you enable `GLOB_SUBS
 By default, an unmatched pattern or an invalid parameter modifier ends the script with status 1.
 Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to keep them as literal arguments.
 
+- Use `repeat 3 print hello` to run a command three times. Zsh evaluates the arithmetic count once.
+- Use `for x (a b) print "$x"` to iterate over a parenthesized list.
+- Use `for x y (a b c d) print "$x:$y"` to assign each pair of values. The last group gets empty values for missing items.
+- Use `foreach x (a b)` with a list of commands and `end`.
+- `SHORT_LOOPS` enables short bodies for loops and conditions such as `if [[ -n $x ]] print "$x"`.
+  `SHORT_REPEAT` permits a short `repeat` body when `SHORT_LOOPS` is off.
+- Use `f() print "$1"` to define a function with a single command.
+- `typeset -f name` and `declare -f name` return status 1 silently for a missing function.
+- Use `noglob` before a command to suppress filename expansion for that command.
+- Use `() { print -r -- "$1"; } text` to call an anonymous function with one argument.
+  Zsh mode also accepts `function { ... }` and `function () { ... }`.
+- Use `local -a` to declare a local array. Use `typeset -ga` to declare a global array from a function.
+- Use `{ ... } always { ... }` to run cleanup after a group, including after `return` or `break`.
+  The first group sets the status. In the cleanup group, assign zero to `TRY_BLOCK_ERROR` to handle an expansion error.
+- A successful `cd` calls the `chpwd` function if it exists. Use `cd -q` to skip directory hooks.
 - Array indexes start at one. Use `$a[1]` for the first element, `$a[-1]` for the last, and `$#a` for the element count.
 - Use `$a[2,4]` to select elements two through four. For a scalar, an index selects a character.
 - `${+name}` gives 1 for a set parameter, including an empty value. It gives 0 for an unset parameter.

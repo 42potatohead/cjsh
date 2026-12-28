@@ -3046,10 +3046,51 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                  std::string(source.substr(command.span.begin,
                                                            command.span.end - command.span.begin)),
                                  shell.get(), [&] { return run(command.lists.front()); });
-        case syntax::CommandKind::Group:
-            subshell_tail_exec_allowed_ = compound_tail;
-            return execute_tree_list(command.lists.front(), source, command.span.begin, line,
-                                     ksh_input);
+        case syntax::CommandKind::Group: {
+            if (command.lists.size() == 1) {
+                subshell_tail_exec_allowed_ = compound_tail;
+                return execute_tree_list(command.lists.front(), source, command.span.begin, line,
+                                         ksh_input);
+            }
+            // A Zsh always list runs before a return, break, or continue takes effect.
+            const auto outer_error = std::exchange(zsh_try_error_, false);
+            const int status = run(command.lists.front());
+            const bool error = *std::exchange(zsh_try_error_, outer_error);
+            if (cjsh_env::exit_requested() || parameter_expansion_failed()) {
+                return status;
+            }
+            if (error) {
+                list_abort_ = false;
+            }
+            const auto pending = std::exchange(control_flow, {});
+            const auto save_flag = [&](const std::string& name, bool value) {
+                std::optional<std::string> saved;
+                if (variable_manager.variable_is_set(name)) {
+                    saved = variable_manager.get_variable_value(name);
+                    variable_manager.assign_variable(name, value ? "1" : "0");
+                }
+                return saved;
+            };
+            const auto saved_error = save_flag("TRY_BLOCK_ERROR", error);
+            const auto saved_interrupt = save_flag("TRY_BLOCK_INTERRUPT", status == 128 + SIGINT);
+            (void)set_last_status(status);
+            (void)run(command.lists.back());
+            const bool unhandled =
+                error &&
+                (!saved_error || variable_manager.get_variable_value("TRY_BLOCK_ERROR") != "0");
+            if (saved_error) {
+                variable_manager.assign_variable("TRY_BLOCK_ERROR", *saved_error);
+            }
+            if (saved_interrupt) {
+                variable_manager.assign_variable("TRY_BLOCK_INTERRUPT", *saved_interrupt);
+            }
+            if (pending.pending()) {
+                control_flow = pending;
+            } else if (control_flow.consume_return()) {
+                control_flow.request_return(status);
+            }
+            return unhandled ? stop_failed_expansion() : status;
+        }
         case syntax::CommandKind::If: {
             // lists: condition, body, [condition, body]..., [else body]
             const auto& lists = command.lists;
@@ -3104,6 +3145,29 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 }
             }
         }
+        case syntax::CommandKind::Repeat: {
+            const auto& word = command.words.front();
+            std::string expression;
+            if (!announce_head() || !expand_word_value(word, source, word.span.begin, expression) ||
+                parameter_expansion_failed()) {
+                return 1;
+            }
+            const auto count = evaluate_arithmetic_expression(expression);
+            LoopScope loop_scope(*this);
+            const auto run_body = prepare_loop_list(command.lists.front());
+            int status = 0;
+            for (long long i = 0; i < count; ++i) {
+                if (auto signal =
+                        shell_script_interpreter::detail::collect_pending_signal_exit_code()) {
+                    return set_last_status(*signal);
+                }
+                status = run_body();
+                if (loop_ends(status)) {
+                    break;
+                }
+            }
+            return status;
+        }
         case syntax::CommandKind::For:
         case syntax::CommandKind::Select: {
             const bool is_for = command.kind == syntax::CommandKind::For;
@@ -3146,6 +3210,12 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     } else if (!assign_loop_variable(command.name, items[i])) {
                         return set_last_status(
                             config::is_posix_mode() ? cjsh_env::posix_error_exit(2) : 1);
+                    }
+                    for (const auto& name : command.additional_loop_names) {
+                        ++i;
+                        if (!assign_loop_variable(name, i < items.size() ? items[i] : "")) {
+                            return set_last_status(1);
+                        }
                     }
                 } else {
                     if (show_menu) {
@@ -3302,6 +3372,17 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             definition->defined_source =
                 !error_source.empty() ? error_source : variable_manager.get_variable_value("0");
             definition->sticky_dialect = config::sticky_dialect_for_definitions();
+            if (command.name.empty()) {
+                std::vector<std::string> parameters;
+                for (const auto& word : command.words) {
+                    expand_command_word(word, source, parameters);
+                }
+                if (parameter_expansion_failed()) {
+                    return 1;
+                }
+                return execute_function_call({"(anon)", std::move(definition)},
+                                             std::move(parameters));
+            }
             functions[command.name] = std::move(definition);
             // As in Bash, allexport also exports each function that the shell defines.
             if (exported_function_manager_is(command.name) ||
@@ -9290,7 +9371,13 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
     bool utility_known = false;
     // Bash and Zsh distinguish a literal declaration command from a name after expansion.
     bool literal_utility = !config::is_bash_mode() && !config::is_zsh_mode();
+    bool noglob = false;
     for (const auto& word : command.words) {
+        if (config::is_zsh_mode() && prepared.args.size() == first &&
+            source.substr(word.span.begin, word.span.end - word.span.begin) == "noglob") {
+            noglob = true;
+            continue;
+        }
         if (scalar_operands) {
             const size_t prefix =
                 alias_operands ? assignment_prefix(word, source) : operand_prefix(word, source);
@@ -9344,7 +9431,12 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             }
         }
         try {
-            expand_command_word(word, source, prepared.args, &prepared.process_substitutions);
+            if (noglob) {
+                expand_word_fields(word, source, prepared.args, &prepared.process_substitutions,
+                                   Pathnames::Off);
+            } else {
+                expand_command_word(word, source, prepared.args, &prepared.process_substitutions);
+            }
         } catch (InterpreterError& error) {
             if (config::is_zsh_mode() && error.kind == InterpreterError::Kind::GlobNoMatch &&
                 !needs_name) {

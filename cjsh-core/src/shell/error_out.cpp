@@ -43,6 +43,7 @@
 
 #include "error_out.h"
 #include "interpreter.h"
+#include "prompt.h"
 #include "shell.h"
 #include "shell_env.h"
 
@@ -98,13 +99,13 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
             (void)header.insert(header.begin(), '-');
         }
     }
-    out << header << ": ";
+    out << prompt::caret_notation(header, false) << ": ";
     if (add_line) {
         out << "line " << line << ": ";
     }
 
     if (!error.command_used.empty()) {
-        out << error.command_used;
+        out << prompt::caret_notation(error.command_used, false);
         if (error.type != ErrorType::UNKNOWN_ERROR) {
             out << ": ";
         }
@@ -141,7 +142,7 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
         if (error.type != ErrorType::UNKNOWN_ERROR || !error.command_used.empty()) {
             out << ": ";
         }
-        out << error.message;
+        out << prompt::caret_notation(error.message, true);
     }
 }
 
@@ -182,7 +183,7 @@ void append_error_suggestions(std::ostream& out, const ErrorInfo& error) {
     if (has_command_suggestions && !commands.empty()) {
         out << "Did you mean: ";
         for (size_t i = 0; i < commands.size(); ++i) {
-            out << commands[i];
+            out << prompt::caret_notation(commands[i], false);
             if (i < commands.size() - 1) {
                 out << ", ";
             }
@@ -191,12 +192,12 @@ void append_error_suggestions(std::ostream& out, const ErrorInfo& error) {
 
         for (const auto& suggestion : error.suggestions) {
             if (suggestion.find("Did you mean '") == std::string::npos) {
-                out << suggestion << '\n';
+                out << prompt::caret_notation(suggestion, true) << '\n';
             }
         }
     } else {
         for (const auto& suggestion : error.suggestions) {
-            out << suggestion << '\n';
+            out << prompt::caret_notation(suggestion, true) << '\n';
         }
     }
 }

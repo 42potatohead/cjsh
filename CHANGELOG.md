@@ -39,6 +39,15 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Changed
+
+- Agent executors now read the request from standard input. Update executors that expect a final command argument.
+
+### Security
+
+- Replace unsafe control bytes in diagnostics with visible text.
+- Keep agent requests out of child process arguments.
+
 ## [2.2.0] - 2026-12-27
 
 ### Added

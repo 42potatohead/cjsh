@@ -626,7 +626,7 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
         add_doc("cjshopt", "Configure cjsh interactive behavior", std::move(cjshopt_entries));
 
         add_doc("cjshopt-agent-mode-set", "Add or replace an agent executor",
-                {make_option("--command", "Executor command; the request is its final argument"),
+                {make_option("--command", "Executor command that reads the request from stdin"),
                  make_option("--system-prompt", "Guidance added after CJSH's protocol prompt"),
                  make_option("--trigger-prefix", "Input prefix that selects this executor")});
 

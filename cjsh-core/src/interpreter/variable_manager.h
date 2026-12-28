@@ -204,7 +204,7 @@ class VariableManager {
     // A builtin can change the type, scope or export of a temporary Zsh parameter.
     class ZshCommandScope {
        public:
-        enum class Mode {
+        enum class Mode : std::uint8_t {
             Temporary,
             External,
             Persistent
@@ -214,7 +214,7 @@ class VariableManager {
         ~ZshCommandScope();
         ZshCommandScope(const ZshCommandScope&) = delete;
         ZshCommandScope& operator=(const ZshCommandScope&) = delete;
-        void save(const std::string& name);
+        void save(const std::string& target);
         void export_parameters();
         bool is_external() const {
             return mode == Mode::External;

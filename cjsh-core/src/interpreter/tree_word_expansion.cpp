@@ -35,6 +35,7 @@
 #include <cwchar>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1618,12 +1619,11 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 expand_command_word(word, source, prepared.args, &prepared.process_substitutions);
             }
         } catch (InterpreterError& error) {
+            // Zsh expands filenames in the child when it runs an external command.
             if (config::is_zsh_mode() && error.kind == InterpreterError::Kind::GlobNoMatch &&
-                !needs_name) {
-                // Zsh expands filenames in the child when it runs an external command.
-                if (zsh_prefix_scope(*shell, prepared.args, first) == ZshPrefixScope::Command) {
-                    error.kind = InterpreterError::Kind::Command;
-                }
+                !needs_name &&
+                zsh_prefix_scope(*shell, prepared.args, first) == ZshPrefixScope::Command) {
+                error.kind = InterpreterError::Kind::Command;
             }
             throw;
         }

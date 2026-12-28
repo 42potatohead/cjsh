@@ -30,18 +30,19 @@
 #define CJSH_CORE_SRC_BUILTIN_COMMAND_COMMAND_H
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 class Shell;
 
 // A bare command modifier without a program ignores its prefix unless it has a redirection.
-enum class ZshPrefixScope {
+enum class ZshPrefixScope : std::uint8_t {
     Empty,
     Shell,
     Command
 };
-ZshPrefixScope zsh_prefix_scope(Shell& shell, const std::vector<std::string>& args,
+ZshPrefixScope zsh_prefix_scope(Shell& owner, const std::vector<std::string>& args,
                                 size_t first = 0, size_t* program = nullptr);
 
 int command_command(const std::vector<std::string>& args, Shell* shell);

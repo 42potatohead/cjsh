@@ -131,6 +131,25 @@ def check_transitions(check):
                   (frame(target) + frame(inner)) * 2 + frame(session) + "2\n", session)
 
 
+def check_control_flow(check):
+    for session, target in product(PROBES, repeat=2):
+        for code in (0, 37):
+            body = f"{FRAME}; return {code}; echo unreachable"
+            check(f"return {code} from a {target} eval in a function",
+                  f"f() {{ cjshopt dialect eval {target} {quote(body)}; echo unreachable; }}; "
+                  f"f; echo rc=$?; {FRAME}", frame(target) + f"rc={code}\n" + frame(session),
+                  session)
+        for action in ("break", "continue", "break 2", "continue 2"):
+            body = f"{FRAME}; {action}; echo unreachable"
+            transfer = f"cjshopt dialect eval {target} {quote(body)}; echo unreachable"
+            if action.endswith(" 2"):
+                transfer = f"for inner in x y; do {transfer}; done; echo unreachable"
+            iterations = 1 if action.startswith("break") else 2
+            check(f"{action} from a {target} eval in a loop",
+                  f"for i in 1 2; do {FRAME}; {transfer}; done; {FRAME}",
+                  (frame(session) + frame(target)) * iterations + frame(session), session)
+
+
 def check_builtin_forms(check):
     for name in (*PROBES, "sh"):
         target = "posix" if name == "sh" else name
@@ -506,6 +525,7 @@ def main(binary):
                   f"\n  got {brief.repr(actual)}")
 
     check_transitions(check)
+    check_control_flow(check)
     check_builtin_forms(check)
     check_operand_order(check)
     check_pipeline_output(check)

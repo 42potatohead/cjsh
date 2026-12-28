@@ -390,7 +390,7 @@ For OpenCode, keep a second message in the editor until the current turn ends.
 
 ```bash
 cjshopt agent-mode session build --protocol acp --command 'opencode acp' \
-  --trigger-prefix 'ask:' --key F3 --review-key F4
+  --trigger-prefix 'build:' --key F3 --review-key F4
 ```
 
 For Antigravity, this example enables steering over ACP.

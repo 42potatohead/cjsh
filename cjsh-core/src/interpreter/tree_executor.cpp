@@ -9368,6 +9368,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         expand_assignments();
     }
     size_t first = prepared.args.size();
+    std::optional<size_t> consumed_declaration;
     bool scalar_operands = false;
     // True for alias. Its NAME=value operands expand as assignments, as in Bash.
     bool alias_operands = false;
@@ -9397,6 +9398,12 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                     const auto last = std::find_if(utility + 1, prepared.args.end(), is_operand);
                     std::string target(source.substr(word.span.begin, prefix));
                     assign_declaration_array(*utility, {utility + 1, last}, target, *array, source);
+                    if (config::is_zsh_mode() && last == utility + 1 &&
+                        (*utility == "typeset" || *utility == "local" || *utility == "declare")) {
+                        // A bare name would print the value that the assignment just set.
+                        consumed_declaration = static_cast<size_t>(utility - prepared.args.begin());
+                        continue;
+                    }
                     target.pop_back();
                     bool append = false;
                     auto operand = normalize_assignment_target(target, append);
@@ -9508,6 +9515,10 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         }
     }
 
+    if (consumed_declaration && prepared.args.size() == *consumed_declaration + 1) {
+        prepared.args.pop_back();
+        pending_assignment_exit_status = 0;
+    }
     // The environment of a command has no array elements.
     if (!config::is_posix_mode() && prepared.args.size() > first) {
         for (size_t i = first; i-- > 0;) {

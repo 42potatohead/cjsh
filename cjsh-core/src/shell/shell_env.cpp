@@ -1412,7 +1412,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
             }
             if (variables != nullptr) {
                 const auto tie = variables->zsh_tie(name);
-                if (tie && !tie->special) {
+                if (tie && !tie->global_special()) {
                     continue;
                 }
             }
@@ -1434,7 +1434,7 @@ TemporaryEnvAssignmentScope::TemporaryEnvAssignmentScope(
     for (const auto& [name, value] : assignments) {
         if (variables != nullptr) {
             const auto tie = variables->zsh_tie(name);
-            if (tie && !tie->special) {
+            if (tie && !tie->global_special()) {
                 if (persist) {
                     (void)variables->assign_variable(name, value);
                 } else {

@@ -31,7 +31,6 @@
 #include <algorithm>
 #include <charconv>
 #include <cstddef>
-#include <cstdint>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -39,6 +38,7 @@
 #include <vector>
 
 #include "arithmetic_evaluator.h"
+#include "cjsh_filesystem.h"
 #include "expansion_engine.h"
 #include "readonly_command.h"
 #include "shell_dialect.h"
@@ -73,7 +73,8 @@ std::optional<VariableManager::ZshTie> VariableManager::zsh_tie(const std::strin
     // Explicit ties belong to their variable frame, even when a caller changes dialect.
     const size_t depth = frame < local_variable_stack.size() ? frame + 1 : 0;
     for (const auto& tie : zsh_ties_) {
-        if (tie.depth == depth && (name == tie.scalar || name == tie.array)) {
+        if (tie.depth == depth && (name == tie.scalar || name == tie.array) &&
+            (!tie.special || config::is_zsh_mode())) {
             return tie;
         }
     }
@@ -94,6 +95,49 @@ std::optional<VariableManager::ZshTie> VariableManager::zsh_tie(const std::strin
     return std::nullopt;
 }
 
+bool VariableManager::zsh_parameter_local(const std::string& name) const {
+    if (const auto tie = zsh_tie(name); tie && tie->special) {
+        return name == tie->scalar ? tie->scalar_local : tie->array_local;
+    }
+    return is_local_variable(name);
+}
+
+bool VariableManager::declare_zsh_special(const std::string& name) {
+    // Both sides use the local value. Only the declared side changes its scope and export.
+    const auto depth = local_variable_stack.size();
+    auto pair = zsh_tie(name, depth);
+    if (!depth || !pair || !pair->special) {
+        return false;
+    }
+    const bool scalar = name == pair->scalar;
+    for (auto& tie : zsh_ties_) {
+        if (tie.depth == depth && tie.special && tie.scalar == pair->scalar) {
+            if (scalar && !tie.scalar_local) {
+                unexport_local(name, depth - 1);
+            }
+            (scalar ? tie.scalar_local : tie.array_local) = true;
+            return true;
+        }
+    }
+    pair->depth = depth;
+    pair->scalar_local = scalar || zsh_parameter_local(pair->scalar);
+    pair->array_local = !scalar || zsh_parameter_local(pair->array);
+    const bool mirror = !scalar && is_exported(pair->scalar);
+    local_variable_stack.back()[pair->scalar] = "";
+    auto& array = local_array_stack.back()[pair->array];
+    if (scalar) {
+        array.emplace(0, "");
+    }
+    inherit_export(pair->scalar);
+    if (mirror) {
+        mark_local_as_exported(pair->scalar, depth - 1);
+        export_local_value(pair->scalar, depth - 1, "");
+    }
+    apply_local_effect(pair->scalar);
+    zsh_ties_.push_back(std::move(*pair));
+    return true;
+}
+
 VariableManager::IndexedArray* VariableManager::zsh_special_array(const std::string& name,
                                                                   bool writing) const {
     const auto tie = zsh_tie(name, local_variable_stack.size());
@@ -106,6 +150,10 @@ VariableManager::IndexedArray* VariableManager::zsh_special_array(const std::str
     }
     // A different dialect or a command prefix can change the scalar between Zsh calls.
     auto& entry = zsh_special_arrays_[name];
+    if (entry.detached && !writing) {
+        return nullptr;
+    }
+    entry.detached = false;
     const auto value = get_global_scalar_value(tie->scalar);
     if (entry.origin != value) {
         if (!value.empty() || cjsh_env::env_vars().count(tie->scalar) != 0 ||
@@ -167,7 +215,7 @@ void VariableManager::restore_tied_prefix(TiedPrefix& backup) {
     auto& array = arrays[tie.array];
     array = std::move(backup.elements);
     update_tied_scalar(tie, frame, array);
-    if (config::is_zsh_mode() && backup.scalar != backup.array) {
+    if (config::is_zsh_mode() && !tie.special && backup.scalar != backup.array) {
         // Zsh restores only the names in the prefix. Keep no link to the removed partner.
         remove_zsh_tie(tie);
         (void)unset_binding(backup.scalar ? tie.array : tie.scalar, frame);
@@ -204,6 +252,9 @@ void VariableManager::update_tied_scalar(const ZshTie& tie, size_t frame,
     }
     export_shadowed_tie(tie, frame, array);
     if (frame < local_variable_stack.size()) {
+        if (tie.scalar == "PATH") {
+            cjsh_filesystem::reset_path_hash();
+        }
         auto& scalar = local_variable_stack[frame][tie.scalar];
         scalar = value;
         if (auto* hidden = hidden_export(tie.scalar, frame)) {
@@ -233,10 +284,13 @@ void VariableManager::finish_indexed_assignment(const std::string& name, size_t 
 void VariableManager::assign_zsh_tie(const ZshTie& tie, size_t frame, const std::string& name,
                                      const std::string& value, bool append) {
     const bool local = frame < local_variable_stack.size();
-    auto& array = tie.special
+    auto& array = tie.global_special()
                       ? zsh_special_arrays_[tie.array].values
                       : (local ? local_array_stack[frame] : global_array_variables)[tie.array];
     if (name == tie.array) {
+        if (tie.global_special()) {
+            zsh_special_arrays_[name].detached = false;
+        }
         array = {{0, value}};
     } else {
         std::string previous;
@@ -257,6 +311,15 @@ bool VariableManager::tie_zsh_parameters(const std::string& scalar, const std::s
                                          bool array_value) {
     const auto depth = local ? local_variable_stack.size() : 0;
     const auto frame = local ? depth - 1 : local_variable_stack.size();
+    if (local) {
+        if (const auto pair = zsh_tie(scalar, local_variable_stack.size()); pair && pair->special) {
+            if (pair->scalar != scalar || pair->array != array || pair->separator != separator) {
+                return false;
+            }
+            declare_zsh_special(scalar);
+            declare_zsh_special(array);
+        }
+    }
     const auto existing = zsh_tie(scalar, frame);
     if (existing && (existing->array != array || existing->scalar != scalar)) {
         return false;
@@ -412,7 +475,7 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
                is_dynamic_bash_scalar(name) || is_line_number(name)) {
         type = "integer";
     }
-    if (is_local_variable(name)) {
+    if (zsh_parameter_local(name)) {
         type += "-local";
     }
     if ((attrs & AttrLeft) != 0) {

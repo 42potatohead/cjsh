@@ -121,7 +121,14 @@ class VariableManager {
         size_t depth;
         char separator;
         bool special = false;
+        bool scalar_local = false;
+        bool array_local = false;
+        bool global_special() const {
+            return special && depth == 0;
+        }
     };
+    bool zsh_parameter_local(const std::string& name) const;
+    bool declare_zsh_special(const std::string& name);
     std::optional<ZshTie> zsh_tie(const std::string& name) const;
     struct TiedPrefix {
         ZshTie tie;
@@ -307,6 +314,7 @@ class VariableManager {
     struct ZshSpecialArray {
         IndexedArray values;
         std::optional<std::string> origin;
+        bool detached = false;
     };
     mutable std::unordered_map<std::string, ZshSpecialArray> zsh_special_arrays_;
     std::optional<ZshTie> zsh_tie(const std::string& name, size_t frame) const;

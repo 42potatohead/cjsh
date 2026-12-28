@@ -605,7 +605,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         if ((var_attrs & (VariableManager::AttrLowercase | VariableManager::AttrUppercase |
                           VariableManager::AttrCapitalize | VariableManager::AttrUnique)) ||
             readonly_manager_is(name) || variables.zsh_tie(name) ||
-            (exported && variables.is_local_variable(name))) {
+            (exported && variables.zsh_parameter_local(name))) {
             separate();
         }
         append_case_attributes();
@@ -627,7 +627,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     }
 
     if (zsh) {
-        const bool local_export = exported && variables.is_local_variable(name);
+        const bool local_export = exported && variables.zsh_parameter_local(name);
         std::cout << (exported && !local_export ? "export" : "typeset");
         if (local_export) {
             attrs.push_back('x');
@@ -636,7 +636,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         if (tie) {
             attrs.push_back('T');
         }
-        if (!exported && variables.in_function_scope() && !variables.is_local_variable(name)) {
+        if (!exported && variables.in_function_scope() && !variables.zsh_parameter_local(name)) {
             std::cout << " -g";
         }
         if (!attrs.empty()) {
@@ -1006,6 +1006,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
         }
 
         const bool creates_local = local_scope && !reuse_local && !was_current_local;
+        const bool implicit_partner = config::is_zsh_mode() && was_current_local &&
+                                      !variable_manager.zsh_parameter_local(base_name);
         if (creates_local && opts.nameref_action != AttributeAction::Set) {
             variable_manager.declare_local(base_name, opts.inherit);
             if (const auto value =
@@ -1084,6 +1086,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             }
         }
 
+        if (implicit_partner && !reuse_local) {
+            variable_manager.declare_zsh_special(base_name);
+        }
         if (opts.width || opts.base) {
             variable_manager.set_zsh_format(base_name, local_scope && !force_global_scope,
                                             opts.width, opts.base);
@@ -1174,7 +1179,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             opts.left == AttributeAction::NoChange && opts.right == AttributeAction::NoChange &&
             opts.zeros == AttributeAction::NoChange && !opts.global_scope && !opts.inherit;
         if (config::is_zsh_mode() && plain_declaration && !operand.has_assignment &&
-            had_existing_value && (!local_scope || was_current_local)) {
+            had_existing_value && !implicit_partner && (!local_scope || was_current_local)) {
             print_zsh_value(base_name, variable_manager);
         }
     }

@@ -285,7 +285,7 @@ void VariableManager::declare_local_unset(const std::string& name) {
     if (local_variable_stack.empty() || !is_valid_identifier(name)) {
         return;
     }
-    if (is_current_local_variable(name)) {
+    if (is_current_local_variable(name) || (config::is_zsh_mode() && declare_zsh_special(name))) {
         return;
     }
     local_variable_stack.back().emplace(
@@ -475,15 +475,18 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint1
     if (enable && config::is_zsh_mode() && (mask & AttrUnique) != 0) {
         const size_t frame =
             local_scope && !force_global ? find_local_frame(name) : local_variable_stack.size();
+        if (frame < local_variable_stack.size() && !zsh_parameter_local(name)) {
+            return;
+        }
         IndexedArray* array =
             frame < local_variable_stack.size() ? get_local_array(name) : get_global_array(name);
         if (array != nullptr) {
             finish_indexed_assignment(name, frame, *array);
         } else if (const auto tie = zsh_tie(name, frame); tie && name == tie->scalar) {
-            auto& elements = tie->special ? zsh_special_arrays_[tie->array].values
-                                          : (frame < local_array_stack.size()
-                                                 ? local_array_stack[frame]
-                                                 : global_array_variables)[tie->array];
+            auto& elements = tie->global_special() ? *zsh_special_array(tie->array, true)
+                                                   : (frame < local_array_stack.size()
+                                                          ? local_array_stack[frame]
+                                                          : global_array_variables)[tie->array];
             normalize_unique_indexed_array(name, frame, elements);
             update_tied_scalar(*tie, frame, elements);
         }
@@ -1535,6 +1538,9 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
         if (!use_local && zsh_special_array(name)) {
             return !associative;
         }
+        if (use_local && !associative && !zsh_parameter_local(name)) {
+            declare_zsh_special(name);
+        }
         // Zsh keeps the values only if the declaration keeps the array type.
         auto& indexed = use_local ? local_array_stack.back() : global_array_variables;
         auto& maps =
@@ -2167,8 +2173,10 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         const auto& other = parsed.name == tie->array ? tie->scalar : tie->array;
         if (config::is_zsh_mode() && readonly_manager_is(other)) {
             const size_t frame = find_local_frame(parsed.name);
-            auto& array = (frame < local_array_stack.size() ? local_array_stack[frame]
-                                                            : global_array_variables)[tie->array];
+            auto& array = tie->global_special() ? *zsh_special_array(tie->array, true)
+                                                : (frame < local_array_stack.size()
+                                                       ? local_array_stack[frame]
+                                                       : global_array_variables)[tie->array];
             array.clear();
             update_tied_scalar(*tie, frame, array);
             (void)unset_binding(parsed.name, frame);
@@ -2186,17 +2194,21 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
             }
             return false;
         }
-        if (tie->special) {
+        if (tie->global_special()) {
             (void)unset_dynamic_scalars_.insert(tie->scalar);
             (void)zsh_special_arrays_.erase(tie->array);
             remove_global_scalar_binding(tie->scalar);
             return true;
         }
         const size_t frame = find_local_frame(parsed.name);
+        if (tie->special && !tie->array_local) {
+            // The outer array had no local declaration to restore after the unset.
+            zsh_special_arrays_[tie->array].detached = true;
+        }
         export_shadowed_tie(*tie, frame, {});
         remove_zsh_tie(*tie);
         (void)unset_binding(other, frame);
-        if (local_scope && config::is_zsh_mode() && parsed.name == tie->array) {
+        if (local_scope && config::is_zsh_mode() && !tie->special && parsed.name == tie->array) {
             // Unsetting the array side of a local tie leaves an empty local array.
             (void)unset_binding(parsed.name, frame);
             local_array_stack[frame].try_emplace(parsed.name);

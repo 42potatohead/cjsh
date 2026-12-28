@@ -1213,7 +1213,13 @@ int ShellScriptInterpreter::execute_tree_list(
                                                 const syntax::WordPart* arith = nullptr;
                                                 std::string_view text;
                                                 long long num = 0;
-                                                bool has_num = false;
+
+                                                bool set_text(std::string_view value,
+                                                              bool numeric) {
+                                                    text = value;
+                                                    return !numeric ||
+                                                           parse_fast_signed_decimal(value, num);
+                                                }
                                             };
                                             const auto prepare_operand =
                                                 [&](const syntax::Word& w,
@@ -1230,20 +1236,13 @@ int ShellScriptInterpreter::execute_tree_list(
                                                     const std::string_view raw = source.substr(
                                                         part.span.begin,
                                                         part.span.end - part.span.begin);
-                                                    if ((!raw.empty() && raw[0] == '~') ||
-                                                        raw.find_first_of("{}*?[]") !=
-                                                            std::string_view::npos) {
+                                                    if (!is_numeric_op &&
+                                                        ((!raw.empty() && raw[0] == '~') ||
+                                                         raw.find_first_of("{}*?[]") !=
+                                                             std::string_view::npos)) {
                                                         return false;
                                                     }
-                                                    if (is_numeric_op) {
-                                                        if (!parse_fast_signed_decimal(raw,
-                                                                                       out.num)) {
-                                                            return false;
-                                                        }
-                                                        out.has_num = true;
-                                                    }
-                                                    out.text = raw;
-                                                    return true;
+                                                    return out.set_text(raw, is_numeric_op);
                                                 }
                                                 if (part.kind == syntax::WordPartKind::Arithmetic) {
                                                     if (!default_ifs || !is_numeric_op) {
@@ -1270,13 +1269,7 @@ int ShellScriptInterpreter::execute_tree_list(
                                                         return false;
                                                     }
                                                     const std::string_view val = *lookup.value;
-                                                    if (is_numeric_op) {
-                                                        if (!parse_fast_signed_decimal(val,
-                                                                                       out.num)) {
-                                                            return false;
-                                                        }
-                                                        out.has_num = true;
-                                                    } else {
+                                                    if (!is_numeric_op) {
                                                         for (const char ch : val) {
                                                             if (ch == ' ' || ch == '\t' ||
                                                                 ch == '\n' ||
@@ -1287,8 +1280,7 @@ int ShellScriptInterpreter::execute_tree_list(
                                                             }
                                                         }
                                                     }
-                                                    out.text = val;
-                                                    return true;
+                                                    return out.set_text(val, is_numeric_op);
                                                 }
                                                 if (part.kind ==
                                                     syntax::WordPartKind::DoubleQuoted) {
@@ -1298,19 +1290,12 @@ int ShellScriptInterpreter::execute_tree_list(
                                                             source.substr(part.span.begin + 1,
                                                                           part.span.end -
                                                                               part.span.begin - 2);
-                                                        if (inner.find('\\') !=
-                                                            std::string_view::npos) {
+                                                        if (!is_numeric_op &&
+                                                            inner.find('\\') !=
+                                                                std::string_view::npos) {
                                                             return false;
                                                         }
-                                                        if (is_numeric_op) {
-                                                            if (!parse_fast_signed_decimal(
-                                                                    inner, out.num)) {
-                                                                return false;
-                                                            }
-                                                            out.has_num = true;
-                                                        }
-                                                        out.text = inner;
-                                                        return true;
+                                                        return out.set_text(inner, is_numeric_op);
                                                     }
                                                     if (inner_parts.size() == 1 &&
                                                         inner_parts[0].span.begin ==
@@ -1339,16 +1324,8 @@ int ShellScriptInterpreter::execute_tree_list(
                                                             out.text = {};
                                                             return true;
                                                         }
-                                                        const std::string_view val = *lookup.value;
-                                                        if (is_numeric_op) {
-                                                            if (!parse_fast_signed_decimal(
-                                                                    val, out.num)) {
-                                                                return false;
-                                                            }
-                                                            out.has_num = true;
-                                                        }
-                                                        out.text = val;
-                                                        return true;
+                                                        return out.set_text(*lookup.value,
+                                                                            is_numeric_op);
                                                     }
                                                 }
                                                 return false;
@@ -1356,23 +1333,28 @@ int ShellScriptInterpreter::execute_tree_list(
 
                                             FastOperand lhs;
                                             FastOperand rhs;
-                                            const bool ready =
-                                                is_binary ? (prepare_operand(stage.words[1], lhs) &&
-                                                             prepare_operand(stage.words[3], rhs))
-                                                          : prepare_operand(stage.words[2], lhs);
+                                            bool ready = prepare_operand(
+                                                stage.words[is_binary ? 1 : 2], lhs);
+                                            if (ready && is_binary) {
+                                                // The left operand can change the right one.
+                                                const auto& right = stage.words[3];
+                                                ready = (!lhs.arith ||
+                                                         (right.parts.size() == 1 &&
+                                                          right.parts.front().kind ==
+                                                              syntax::WordPartKind::Literal)) &&
+                                                        prepare_operand(right, rhs);
+                                            }
                                             if (ready) {
                                                 bool eval_ok = true;
                                                 if (lhs.arith != nullptr) {
                                                     eval_ok = evaluate_arithmetic_part(
                                                                   *lhs.arith, source, lhs.num) &&
                                                               !parameter_expansion_failed();
-                                                    lhs.has_num = eval_ok;
                                                 }
                                                 if (eval_ok && is_binary && rhs.arith != nullptr) {
                                                     eval_ok = evaluate_arithmetic_part(
                                                                   *rhs.arith, source, rhs.num) &&
                                                               !parameter_expansion_failed();
-                                                    rhs.has_num = eval_ok;
                                                 }
                                                 if (!eval_ok) {
                                                     status = 1;

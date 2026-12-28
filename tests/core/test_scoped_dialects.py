@@ -145,6 +145,28 @@ def check_builtin_forms(check):
                 check(command, script, f"rc=2\n{session}\n", session, error="invalid option")
 
 
+def check_operand_order(check):
+    increment = "$((i+=1))"
+    operands = (
+        (increment, "$i", "0:2"),
+        (increment, '"$i"', "0:2"),
+        (increment, "${i}", "0:2"),
+        ('"$i"', increment, "1:2"),
+        (increment, increment, "1:3"),
+        (increment, "2", "0:2"),
+        (increment, '"2"', "0:2"),
+        ('"-2"', "-2", "0:1"),
+    )
+    for mode, command, (left, right, result) in product(PROBES, ("test", "["), operands):
+        expression = f"{command} {left} -eq {right}" + (" ]" if command == "[" else "")
+        script = f'i=1; {expression}; echo "$?:$i"'
+        check(f"expand {expression} from left to right", script, result + "\n", mode)
+        definition = f"compare() {{ {script}; }}"
+        check(f"expand {expression} in a sticky {mode} function",
+              f"cjshopt dialect eval {mode} {quote(definition)}; compare; {STATUS}",
+              f"{result}\ncjsh\n")
+
+
 def check_pipeline_output(check):
     for session in PROBES:
         for size in (0, 1, 510, 511, 512, 513, 4095, 4096, 4097):
@@ -435,6 +457,7 @@ def main(binary):
 
     check_transitions(check)
     check_builtin_forms(check)
+    check_operand_order(check)
     check_pipeline_output(check)
     check_operands_and_errors(check)
     check_posixly_correct(check)

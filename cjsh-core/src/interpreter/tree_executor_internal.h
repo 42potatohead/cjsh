@@ -335,6 +335,25 @@ std::string zsh_modifiers(std::string value, std::string_view modifiers);
 void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associative);
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values, bool quoted);
 
+// The terminator of a list item that runs in the background: &, &^, or &^!.
+inline std::string_view background_terminator(const syntax::ListItem& item,
+                                              std::string_view source) {
+    if (item.span.end <= item.and_or.span.end) {
+        return {};
+    }
+    std::string_view rest =
+        source.substr(item.and_or.span.end, item.span.end - item.and_or.span.end);
+    if (rest.find('&') == std::string_view::npos) {
+        return {};
+    }
+    for (const std::string_view op : {"&^!", "&^", "&"}) {
+        if (rest.find(op) != std::string_view::npos) {
+            return op;
+        }
+    }
+    return {};
+}
+
 }  // namespace cjsh::tree_detail
 
 #endif

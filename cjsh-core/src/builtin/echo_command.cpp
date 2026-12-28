@@ -29,6 +29,8 @@
 #include "echo_command.h"
 #include "shell_env.h"
 
+#include <unistd.h>
+
 #include <cctype>
 #include <cstddef>
 #include <cstdint>

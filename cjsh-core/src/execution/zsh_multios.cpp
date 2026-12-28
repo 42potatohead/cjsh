@@ -40,6 +40,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 #include "cjsh_filesystem.h"
 #include "numeric_utils.h"

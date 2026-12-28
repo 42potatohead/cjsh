@@ -173,6 +173,8 @@ ZSH_CASES = [
 
 SCRIPT_CASES = {
     "zsh": ZSH_CASES + [
+        ('mkfifo fifo; set -- foo; 1=x exec 3> >(read -r start <fifo; /bin/cat >a; print done >fifo); print -u3 ok; exec 3>&-; wait; [[ -f a ]] && print early; print start >fifo; read -r end <fifo; print -r -- "$1:$end"; /bin/cat a',
+         'x:done\nok\n'),
         ('set -- old end; 1=x /bin/cat <(print message) >a | /bin/cat; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a',
          'message\n0:old:end:unset\nmessage\n'),
         ('set -- old end; 1=x print ok >a >b; print -r -- "$?:$1:$2:${x-unset}"; /bin/cat a b',

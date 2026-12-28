@@ -782,7 +782,8 @@ std::string_view Parser::match_operator(size_t& end) {
 
 Parser::Token Parser::lex() {
     skip_blanks();
-    if (pos_ < source_.size() && source_[pos_] == '#' && !(in_regex_group_ && in_double_bracket_)) {
+    if (rules_.comments && pos_ < source_.size() && source_[pos_] == '#' &&
+        !(in_regex_group_ && in_double_bracket_)) {
         const size_t begin = pos_;
         const size_t newline = source_.find('\n', pos_);
         pos_ = newline == std::string_view::npos ? source_.size() : newline;

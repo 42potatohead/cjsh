@@ -213,7 +213,8 @@ void trap_manager_enter_subshell(TrapSubshell context) {
 }
 
 namespace {
-void trap_manager_set_trap(int signal, const std::string& command) {
+void trap_manager_set_trap(int signal, const std::string& command,
+                           config::StickyDialectPtr dialect) {
     if (signal == SIGKILL || signal == SIGSTOP) {
         return;
     }
@@ -228,8 +229,8 @@ void trap_manager_set_trap(int signal, const std::string& command) {
         }
     }
     state.traps[signal] = command;
-    if (auto sticky = config::sticky_dialect_for_definitions()) {
-        state.trap_dialects[signal] = std::move(sticky);
+    if (dialect) {
+        state.trap_dialects[signal] = dialect;
     } else {
         (void)state.trap_dialects.erase(signal);
     }
@@ -252,7 +253,7 @@ void trap_manager_set_trap(int signal, const std::string& command) {
     if (signal == 0) {
         state.has_exit_trap = true;
         state.exit_trap_command = command;
-        state.exit_trap_dialect = config::sticky_dialect_for_definitions();
+        state.exit_trap_dialect = std::move(dialect);
         state.exit_trap_pid = getpid();
         return;
     }
@@ -303,6 +304,59 @@ void trap_manager_remove_trap(int signal) {
     }
 }
 }  // namespace
+
+ZshTrapScope::ZshTrapScope()
+    : previous(std::exchange(shell->zsh.trap_scope, this)),
+      zerr_name(trap_manager_state().zerr_name) {
+}
+
+void ZshTrapScope::remember(int signal) {
+    // The first change to each signal determines its scope for this invocation.
+    if (std::any_of(changes.begin(), changes.end(),
+                    [signal](const Change& change) { return change.signal == signal; })) {
+        return;
+    }
+    const bool local = signal == 0 || shell->get_shell_option(ShellOption::LocalTraps);
+    auto& change = changes.emplace_back(Change{signal, local, std::nullopt, nullptr});
+    const auto& state = trap_manager_state();
+    if (const auto it = state.traps.find(signal); local && it != state.traps.end()) {
+        change.action = it->second;
+        if (const auto owner = state.trap_dialects.find(signal);
+            owner != state.trap_dialects.end()) {
+            change.dialect = owner->second;
+        }
+    }
+}
+
+void ZshTrapScope::execute_exit(int status) {
+    if (std::any_of(changes.begin(), changes.end(),
+                    [](const Change& change) { return change.signal == 0; })) {
+        auto& state = trap_manager_state();
+        if (state.has_exit_trap && !state.exit_trap_command.empty()) {
+            const auto action = state.exit_trap_command;
+            trap_manager_remove_trap(0);
+            execute_trap_body(*shell, action, status);
+            pipeline_status_utils::set_last_status_env(status);
+        }
+    }
+}
+
+ZshTrapScope::~ZshTrapScope() {
+    shell->zsh.trap_scope = previous;
+    for (const auto& change : changes) {
+        if (!change.local) {
+            continue;
+        }
+        if (change.signal == -2) {
+            trap_manager_state().zerr_name = zerr_name;
+        }
+        if (change.action) {
+            trap_manager_set_trap(change.signal, *change.action, change.dialect);
+        } else {
+            trap_manager_remove_trap(change.signal);
+        }
+    }
+}
 
 void trap_manager_execute_trap(int signal) {
     auto& state = trap_manager_state();
@@ -715,6 +769,9 @@ int trap_command(const std::vector<std::string>& args) {
     const bool single = operand + 1 == args.size();
     if (zsh && single && first == "-") {
         for (const auto& trap : trap_manager_list_traps()) {
+            if (shell->zsh.trap_scope) {
+                shell->zsh.trap_scope->remember(trap.first);
+            }
             trap_manager_remove_trap(trap.first);
         }
         return 0;
@@ -749,13 +806,16 @@ int trap_command(const std::vector<std::string>& args) {
         if (signal == -1) {
             return bad_signal(args[operand]);
         }
+        if (zsh && shell->zsh.trap_scope) {
+            shell->zsh.trap_scope->remember(signal);
+        }
         if (command == "-") {
             trap_manager_remove_trap(signal);
         } else {
             if (signal == -2) {
                 trap_manager_state().zerr_name = args[operand] == "ZERR";
             }
-            trap_manager_set_trap(signal, command);
+            trap_manager_set_trap(signal, command, config::sticky_dialect_for_definitions());
         }
     }
     return 0;

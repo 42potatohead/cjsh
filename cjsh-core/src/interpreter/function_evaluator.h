@@ -40,6 +40,8 @@
 #include "shell_dialect.h"
 #include "syntax_tree.h"
 
+struct ZshEmulation;
+
 namespace function_evaluator {
 
 struct FunctionHeader {
@@ -60,6 +62,7 @@ struct FunctionDefinition {
     std::shared_ptr<const std::string> tree_source;
     std::shared_ptr<const syntax::List> tree_list;
     bool function_keyword = false;
+    std::shared_ptr<const ZshEmulation> emulation;
     size_t tree_line = 0;
     size_t header_lines = 0;
     std::string defined_source;

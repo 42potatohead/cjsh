@@ -64,6 +64,7 @@ struct GrammarRules {
     // ${a[0]}, ${x:1:2}, ${x/a/b}, ${!x}, ${x^^}, ${x,,}, and ${x@Q}
     bool bash_parameter_operators = false;
     bool check_zsh_substitutions = false;
+    bool comments = true;
     bool repeated_bang = false;            // ! ! pipeline
     bool any_function_name = false;        // name-with-dashes() ... (POSIX requires a name)
     bool reject_in_loop_variable = false;  // for in in words: a likely typo

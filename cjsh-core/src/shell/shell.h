@@ -37,6 +37,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -130,7 +131,31 @@ enum class ShellOption : std::uint8_t {
     ListTypes,
     HashDirs,
     PushdSilent,
+    Interactive,
+    Zle,
+    LocalOptions,
+    LocalPatterns,
+    LocalTraps,
+    PosixBuiltins,
+    ShGlob,
+    PromptSubst,
+    PromptPercent,
+    PromptBang,
+    Multibyte,
     Count
+};
+
+struct ZshEmulation {
+    std::string_view name = "zsh";
+    bool reset = false;
+    std::vector<std::pair<ShellOption, bool>> overrides;
+};
+
+class ZshTrapScope;
+
+struct ZshState {
+    config::ZshOptionState options;
+    ZshTrapScope* trap_scope = nullptr;
 };
 
 struct ShellOptionDescriptor {
@@ -238,6 +263,7 @@ class Shell {
     struct OptionSnapshot {
         std::array<bool, static_cast<size_t>(ShellOption::Count)> values{};
         std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_flags{};
+        config::ZshOptionState zsh_options;
         bool extglob = false;
         bool history_expansion = false;
     };
@@ -245,13 +271,30 @@ class Shell {
     static bool is_session_interactive_option(ShellOption option);
     OptionSnapshot capture_option_snapshot() const;
     void apply_scoped_dialect_options(config::ShellDialect target,
-                                      const std::vector<std::pair<ShellOption, bool>>& overrides);
+                                      const config::StickyDialectPtr& context);
     std::vector<std::pair<ShellOption, bool>> collect_scoped_option_overrides(
         config::ShellDialect target) const;
     void restore_option_snapshot(const OptionSnapshot& snapshot);
 
     void apply_startup_options(const std::vector<std::pair<std::string, bool>>& options);
     void set_shell_option(ShellOption option, bool value);
+    ZshState zsh;
+    class ZshOptionScope {
+       public:
+        explicit ZshOptionScope(Shell& owner,
+                                const std::shared_ptr<const ZshEmulation>& sticky = {});
+        ~ZshOptionScope();
+        ZshOptionScope(const ZshOptionScope&) = delete;
+        ZshOptionScope& operator=(const ZshOptionScope&) = delete;
+
+       private:
+        Shell& owner;
+        std::string_view emulation;
+        std::shared_ptr<const ZshEmulation> previous;
+        std::array<bool, static_cast<size_t>(ShellOption::Count)> values;
+        std::array<bool, static_cast<size_t>(ShellOption::Count)> explicit_values;
+        bool restore;
+    };
     void set_globignore_dotglob(bool enabled);
     bool get_shell_option(ShellOption option) const {
         switch (option) {

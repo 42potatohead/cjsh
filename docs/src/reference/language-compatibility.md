@@ -765,6 +765,7 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - With `MULTIOS`, `print hello >a >b` writes to both files. `cat <a <b` reads them in order.
   A pipeline supplies the first input or output. A filename pattern can select more than one destination.
   Use `unsetopt MULTIOS` to keep only the last redirection for each descriptor.
+  A copy that `exec` starts can continue after you close the descriptor. A plain `wait` does not wait for this copy.
 - A command with only one input redirection uses `READNULLCMD`, which defaults to `more`.
   Other commands with only redirections use `NULLCMD`, which defaults to `cat`.
   `SH_NULLCMD` applies the redirections without a command. `CSH_NULLCMD` rejects them.

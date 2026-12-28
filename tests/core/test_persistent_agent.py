@@ -40,6 +40,7 @@ import struct
 import sys
 import tempfile
 import termios
+import time
 
 from pty_support import cjsh_binary_argument, normalize_terminal_output
 from test_agent_mode_interactive import PROMPT_INPUT_START, Session
@@ -118,7 +119,7 @@ def serve():
                      params=dict(context, command="printf late", cwd=os.getcwd()))
             elif action == b"o":
                 send(method="item/agentMessage/delta", params=dict(context, delta="visible update\n"))
-                Path("sent").touch()
+                send(method="fixture/sync", id="sync", params={})
             elif action == b"s":
                 delta = dict(method="item/agentMessage/delta",
                              params=dict(context, itemId="split", delta="π🙂 "))
@@ -749,15 +750,38 @@ def check_disabled(binary, root):
         assert (root / "eof").exists()
 
 
+def begin_paste(shell, text):
+    # Observe the queued bytes before the editor reads them. An empty queue alone
+    # cannot distinguish delivery to the editor from a pending PTY write.
+    slave = os.open(shell.slave_name, os.O_RDONLY | os.O_NOCTTY)
+    pid = shell.process.pid
+    try:
+        deadline = time.monotonic() + 4
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            while not os.waitpid(pid, os.WUNTRACED | os.WNOHANG)[0]:
+                assert time.monotonic() < deadline, "The editor did not stop."
+                shell.pump()
+            shell.write(b"\x1b[200~" + text)
+            assert select.select([slave], [], [], 4)[0], "The PTY did not queue the paste."
+        finally:
+            os.kill(pid, signal.SIGCONT)
+        while select.select([slave], [], [], 0)[0]:
+            assert time.monotonic() < deadline, "The editor did not read the paste."
+            shell.pump()
+    finally:
+        os.close(slave)
+
+
 def check_editing(binary, root):
     with fixture(binary, root) as (shell, gate):
         shell.enter_text(b"@@ unicode")
         shell.wait_for_normalized(b"received turn 1")
         start = len(shell.output)
         text = "猫α" * 15
-        shell.write(b"\x1b[200~printf '%s\\n' '" + text.encode())
+        begin_paste(shell, b"printf '%s\\n' '" + text.encode())
         gate.write(b"o")
-        shell.wait_for_file(str(root / "sent"))
+        shell.wait_for_file(str(root / "resolved"))
         assert b"visible update" not in shell.output[start:]
         shell.write(b"'\x1b[201~")
         shell.wait_for_normalized(b"visible update", start=start)

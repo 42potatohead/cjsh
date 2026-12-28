@@ -112,6 +112,7 @@ class Session:
         shell_args: tuple[str, ...] = (),
     ) -> None:
         self.master_fd, slave_fd = os.openpty()
+        self.slave_name = os.ttyname(slave_fd)
         # The default width keeps long executor paths on one row for style checks.
         fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
         flags = fcntl.fcntl(self.master_fd, fcntl.F_GETFL)

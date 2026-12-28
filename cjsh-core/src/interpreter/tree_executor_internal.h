@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -201,6 +202,22 @@ inline void append_word_range(syntax::Word& out, const syntax::Word& word, size_
             out.parts.back().span = {first, last};
         }
     }
+}
+
+// The number of newlines in source between begin and end.
+inline size_t count_lines(std::string_view source, size_t begin, size_t end) {
+    size_t count = 0;
+    const char* ptr = source.data() + begin;
+    const char* const stop = source.data() + end;
+    while (ptr < stop) {
+        const void* nl = std::memchr(ptr, '\n', static_cast<size_t>(stop - ptr));
+        if (nl == nullptr) {
+            break;
+        }
+        ++count;
+        ptr = static_cast<const char*>(nl) + 1;
+    }
+    return count;
 }
 
 }  // namespace cjsh::tree_detail

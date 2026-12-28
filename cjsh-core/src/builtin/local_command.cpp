@@ -27,19 +27,15 @@
 */
 
 #include "local_command.h"
-#include <cstddef>
 #include <string>
 #include <vector>
 
-#include "builtin.h"
 #include "builtin_help.h"
 #include "declare_command.h"
-
 #include "error_out.h"
 #include "interpreter.h"
 #include "shell.h"
 #include "shell_dialect.h"
-#include "shell_env.h"
 
 int local_command(const std::vector<std::string>& args, Shell* shell) {
     if (args.size() > 1 && config::rejects_local_option(config::shell_dialect(), args[1])) {
@@ -68,7 +64,5 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    const int status = declare_command(args, shell);
-
-    return status;
+    return declare_command(args, shell);
 }

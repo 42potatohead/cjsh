@@ -1610,6 +1610,32 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
     } else {
         return std::nullopt;
     }
+    if (rules_.dialect == config::ShellDialect::Zsh) {
+        while (pos_ + 1 < source_.size() && source_[pos_] == ':') {
+            const auto modifier = zsh_modifier(source_.substr(pos_));
+            if (!modifier.length) {
+                break;
+            }
+            pos_ += modifier.length;
+            if (modifier.operation != 's' || pos_ == source_.size() || source_[pos_] == '"') {
+                continue;
+            }
+            const auto delimiter = source_[pos_++];
+            int remaining = 2;
+            while (pos_ < source_.size() && remaining) {
+                const auto c = source_[pos_];
+                if (c == delimiter) {
+                    --remaining;
+                } else if (c == '\\' && pos_ + 1 < source_.size()) {
+                    ++pos_;
+                } else if ((in_double_quotes && c == '"') ||
+                           (!in_double_quotes && (is_metachar(c) || c == '\'' || c == '"'))) {
+                    break;
+                }
+                ++pos_;
+            }
+        }
+    }
     part.kind = WordPartKind::Parameter;
     part.span = {begin, pos_};
     record(RegionKind::Parameter, part.span);

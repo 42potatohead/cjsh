@@ -82,6 +82,7 @@ enum class ParamOp : std::uint8_t {
     ColonMinus,
     Minus,
     ColonAssign,
+    AlwaysAssign,
     Assign,
     ColonError,
     Error,
@@ -458,6 +459,12 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
                         op_len = 2;
                         break;
                     }
+                    if (next == ':' && config::is_zsh_mode() &&
+                        param_expr.compare(op_pos, 3, "::=") == 0) {
+                        op = ParamOp::AlwaysAssign;
+                        op_len = 3;
+                        break;
+                    }
                     if (next == '=') {
                         op = ParamOp::ColonAssign;
                         op_len = 2;
@@ -579,8 +586,9 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
             return (var_is_set() && !var_value.empty()) ? var_value : expand_operand();
         case ParamOp::Minus:
             return var_is_set() ? var_value : expand_operand();
+        case ParamOp::AlwaysAssign:
         case ParamOp::ColonAssign:
-            if (!var_is_set() || var_value.empty()) {
+            if (op == ParamOp::AlwaysAssign || !var_is_set() || var_value.empty()) {
                 std::string expanded_operand = expand_operand();
                 write_variable(var_name, expanded_operand);
                 return expanded_operand;

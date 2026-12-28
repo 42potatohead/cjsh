@@ -95,6 +95,17 @@ GrammarRules with_runtime_extensions(GrammarRules rules);
 
 // The rules for the current dialect and extglob option.
 GrammarRules current_grammar_rules();
+struct ZshModifier {
+    std::string_view separator;
+    std::string_view count;
+    size_t length = 0;
+    char operation = 0;
+    bool global = false;
+    bool words = false;
+    bool repeat = false;
+};
+
+ZshModifier zsh_modifier(std::string_view text);
 // Read a parenthesized flag list. Leave the parameter name at the start of expr.
 std::string_view zsh_parameter_flags(std::string_view& expr);
 inline size_t zsh_split_prefix(std::string_view expr) {

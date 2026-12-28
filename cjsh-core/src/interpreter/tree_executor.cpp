@@ -43,6 +43,7 @@
 #include <cstring>
 #include <cwchar>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -3829,6 +3830,7 @@ struct ShellScriptInterpreter::ArrayFields {
     bool key_values = false;
     bool preserve_empty = false;
     bool nested = false;
+    bool indirect_value = false;
     bool unquote = false;
 };
 
@@ -3938,85 +3940,255 @@ std::vector<std::string> zsh_search(const VariableManager& variables, const Patt
 
 bool is_zsh_modifier(std::string_view operation) {
     return operation.size() > 1 && operation.front() == ':' && config::is_zsh_mode() &&
-           is_valid_identifier_start(operation[1]);
+           (is_valid_identifier_start(operation[1]) || operation[1] == '&');
+}
+
+std::string unquote_zsh_parameter(const std::string& value);
+
+std::string zsh_absolute_path(const std::string& value, char modifier) {
+    if (value.empty() && modifier != 'P') {
+        return {};
+    }
+    namespace fs = std::filesystem;
+    fs::path path(value);
+    if (path.is_relative()) {
+        path = fs::path(cjsh_filesystem::safe_current_directory()) / path;
+    }
+    if (modifier != 'P') {
+        path = path.lexically_normal();
+        if (!path.has_filename() && path != path.root_path()) {
+            path = path.parent_path();
+        }
+        if (modifier == 'a') {
+            return path.string();
+        }
+    }
+    // Resolve only the existing prefix. :P preserves unresolved components in the suffix.
+    std::error_code error;
+    auto prefix = path;
+    while (!prefix.empty()) {
+        auto resolved = fs::canonical(prefix, error);
+        if (!error) {
+            auto suffix = path.string().substr(prefix.string().size());
+            if (resolved == resolved.root_path() && !suffix.empty() && suffix.front() == '/') {
+                return suffix;
+            }
+            return resolved.string() + suffix;
+        }
+        if (prefix == prefix.root_path()) {
+            break;
+        }
+        prefix = prefix.parent_path();
+    }
+    return path.string();
+}
+
+std::string zsh_path_components(std::string value, char operation, size_t count) {
+    if (operation == 'h' && count != 0) {
+        size_t end = 0;
+        if (!value.empty() && value.front() == '/' && --count == 0) {
+            return "/";
+        }
+        while (count-- != 0) {
+            const auto start = value.find_first_not_of('/', end);
+            if (start == std::string::npos) {
+                return value;
+            }
+            end = value.find('/', start);
+            if (end == std::string::npos ||
+                value.find_first_not_of('/', end) == std::string::npos) {
+                return value;
+            }
+        }
+        return value.substr(0, end);
+    }
+    const auto last = value.find_last_not_of('/');
+    if (last == std::string::npos) {
+        return operation == 't' ? "" : value.empty() ? "." : "/";
+    }
+    size_t pos = last;
+    for (size_t i = 0; i < std::max<size_t>(1, count); ++i) {
+        const auto slash = value.rfind('/', pos);
+        if (slash == std::string::npos) {
+            return operation == 'h' ? "." : value.substr(0, last + 1);
+        }
+        if (operation == 't' && i + 1 >= count) {
+            return value.substr(slash + 1, last - slash);
+        }
+        pos = value.find_last_not_of('/', slash);
+        if (pos == std::string::npos) {
+            return operation == 'h' ? "/" : value.substr(0, last + 1);
+        }
+    }
+    return value.substr(0, pos + 1);
+}
+
+std::string apply_zsh_modifier(std::string value, const syntax::ZshModifier& modifier,
+                               std::string_view& modifiers) {
+    const auto op = modifier.operation;
+    const auto slash = value.rfind('/');
+    const auto dot = value.rfind('.');
+    const bool extension = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+    switch (op) {
+        case 'h':
+        case 't': {
+            size_t count = 0;
+            const auto digits =
+                std::min(modifiers.size(), modifiers.find_first_not_of("0123456789"));
+            if (digits != 0) {
+                const auto result =
+                    std::from_chars(modifiers.data(), modifiers.data() + digits, count);
+                if (result.ec != std::errc{}) {
+                    throw InterpreterError("invalid path component count",
+                                           InterpreterError::Kind::Parameter);
+                }
+                modifiers.remove_prefix(digits);
+            }
+            value = zsh_path_components(std::move(value), op, count);
+            break;
+        }
+        case 'a':
+        case 'A':
+        case 'P':
+            value = zsh_absolute_path(value, op);
+            break;
+        case 'c':
+            if (auto path = cjsh_filesystem::resolve_executable_readonly(value); !path.empty()) {
+                value = std::move(path);
+            }
+            break;
+        case 'q':
+            value = cjsh_env::quote_backslash_value(value);
+            break;
+        case 'Q':
+            value = unquote_zsh_parameter(value);
+            break;
+        case 'r':
+            if (extension) {
+                value.resize(dot);
+            }
+            break;
+        case 'e':
+            value = extension ? value.substr(dot + 1) : "";
+            break;
+        case 'u':
+            value = string_utils::to_upper_copy(std::move(value));
+            break;
+        case 'l':
+            value = string_utils::to_lower_copy(std::move(value));
+            break;
+        case 's':
+        case '&': {
+            auto& state = shell->zsh;
+            if (op == 's') {
+                if (modifiers.empty()) {
+                    throw InterpreterError("missing substitution delimiter",
+                                           InterpreterError::Kind::Parameter);
+                }
+                const auto delimiter = modifiers.front();
+                modifiers.remove_prefix(1);
+                const auto field = [&](bool required) {
+                    std::string text;
+                    while (!modifiers.empty()) {
+                        char ch = modifiers.front();
+                        modifiers.remove_prefix(1);
+                        if (ch == delimiter) {
+                            return text;
+                        }
+                        if (ch == '\\' && !modifiers.empty()) {
+                            ch = modifiers.front();
+                            modifiers.remove_prefix(1);
+                        } else if (!required && ch == '&') {
+                            text += state.substitution_pattern;
+                            continue;
+                        }
+                        text += ch;
+                    }
+                    if (required) {
+                        throw InterpreterError("missing substitution delimiter",
+                                               InterpreterError::Kind::Parameter);
+                    }
+                    return text;
+                };
+                auto pattern = field(true);
+                if (!pattern.empty()) {
+                    state.substitution_pattern = std::move(pattern);
+                } else if (state.substitution_pattern.empty()) {
+                    throw InterpreterError("no previous substitution",
+                                           InterpreterError::Kind::Parameter);
+                }
+                state.substitution_replacement = field(false);
+            }
+            const auto& from = state.substitution_pattern;
+            const auto& to = state.substitution_replacement;
+            if (!from.empty()) {
+                size_t pos = 0;
+                while ((pos = value.find(from, pos)) != std::string::npos) {
+                    value.replace(pos, from.size(), to);
+                    if (!modifier.global) {
+                        break;
+                    }
+                    pos += to.size();
+                }
+            }
+            break;
+        }
+        default:
+            throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
+    }
+    return value;
 }
 
 std::string zsh_modifiers(std::string value, std::string_view modifiers) {
-    const auto trim_slashes = [&] {
-        while (value.size() > 1 && value.back() == '/') {
-            value.pop_back();
-        }
-    };
     while (!modifiers.empty()) {
-        if (modifiers.size() < 2 || modifiers.front() != ':') {
+        const auto modifier = syntax::zsh_modifier(modifiers);
+        if (!modifier.length) {
             throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
         }
-        char op = modifiers[1];
-        modifiers.remove_prefix(2);
-        const bool global_substitute = op == 'g';
-        if (global_substitute) {
-            if (modifiers.empty() || modifiers.front() != 's') {
-                throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
-            }
-            op = modifiers.front();
-            modifiers.remove_prefix(1);
-        }
-        if (op == 'h' || op == 't') {
-            trim_slashes();
-        }
-        const auto slash = value.rfind('/');
-        const auto dot = value.rfind('.');
-        const bool extension =
-            dot != std::string::npos && (slash == std::string::npos || dot > slash);
-        switch (op) {
-            case 'h':
-                value =
-                    slash == std::string::npos ? "." : value.substr(0, std::max<size_t>(1, slash));
-                trim_slashes();
-                break;
-            case 't':
-                if (slash != std::string::npos) {
-                    value.erase(0, slash + 1);
-                }
-                break;
-            case 'r':
-                if (extension) {
-                    value.resize(dot);
-                }
-                break;
-            case 'e':
-                value = extension ? value.substr(dot + 1) : "";
-                break;
-            case 'u':
-                value = string_utils::to_upper_copy(std::move(value));
-                break;
-            case 'l':
-                value = string_utils::to_lower_copy(std::move(value));
-                break;
-            case 's': {
-                const size_t middle = modifiers.empty() ? std::string_view::npos
-                                                        : modifiers.find(modifiers.front(), 1);
-                if (middle == std::string_view::npos || middle == 1) {
-                    throw InterpreterError("invalid Zsh substitution",
-                                           InterpreterError::Kind::Parameter);
-                }
-                const size_t end = modifiers.find(modifiers.front(), middle + 1);
-                const auto from = modifiers.substr(1, middle - 1);
-                const auto to = modifiers.substr(middle + 1, end - middle - 1);
-                size_t pos = value.find(from);
-                if (pos != std::string::npos) {
-                    value.replace(pos, from.size(), to);
-                    while (global_substitute && !from.empty() &&
-                           (pos = value.find(from, pos + to.size())) != std::string::npos) {
-                        value.replace(pos, from.size(), to);
+        modifiers.remove_prefix(modifier.length);
+        const auto argument = modifiers;
+        const auto count =
+            modifier.count.empty()
+                ? 1LL
+                : shell->get_interpreter()->evaluate_arithmetic_expression(modifier.count);
+        const auto apply = [&](std::string word) {
+            for (long long i = 0; modifier.repeat || i < count; ++i) {
+                modifiers = argument;
+                if (modifier.repeat) {
+                    auto next = apply_zsh_modifier(word, modifier, modifiers);
+                    if (next == word) {
+                        break;
                     }
+                    word = std::move(next);
+                } else {
+                    word = apply_zsh_modifier(std::move(word), modifier, modifiers);
                 }
-                modifiers.remove_prefix(end == std::string_view::npos ? modifiers.size() : end + 1);
+            }
+            return word;
+        };
+        if (!modifier.words) {
+            value = apply(std::move(value));
+            continue;
+        }
+        const auto separators = cjsh_env::get_ifs_delimiters();
+        const bool use_ifs = modifier.separator.empty();
+        std::string result;
+        size_t pos = 0;
+        for (;;) {
+            const auto end = use_ifs ? value.find_first_of(separators, pos)
+                                     : value.find(modifier.separator, pos);
+            if (end == std::string::npos) {
+                result += apply(value.substr(pos));
                 break;
             }
-            default:
-                throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
+            if (end != pos) {
+                result += apply(value.substr(pos, end - pos));
+            }
+            const auto length = use_ifs ? 1 : modifier.separator.size();
+            result.append(value, end, length);
+            pos = end + length;
         }
+        value = std::move(result);
     }
     return value;
 }
@@ -4161,7 +4333,7 @@ bool is_array_slice(std::string_view operation) {
 
 std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array,
                                       const std::vector<std::string>* ksh_match = nullptr) {
-    if (array.nested) {
+    if (array.nested || (array.name.empty() && !array.prefix_names)) {
         return {};
     }
     if (!array.operation.empty() && array.operation.front() == '[') {
@@ -5019,10 +5191,27 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             return offset >= 0 && offset < size ? "1" : "0";
         }
         auto indirect = expr;
-        if (syntax::zsh_parameter_flags(indirect) == "P" && is_valid_identifier(indirect)) {
-            check_parameter_set(indirect);
-            const auto name = variable_manager.get_variable_value(std::string(indirect));
-            return name.empty() ? std::string{} : variable_manager.get_variable_value(name);
+        if (syntax::zsh_parameter_flags(indirect) == "P") {
+            const auto op = indirect.find_first_of(":-+=?");
+            const auto target = indirect.substr(0, op);
+            if (is_valid_identifier(target)) {
+                check_parameter_set(target);
+                const auto name = variable_manager.get_variable_value(std::string(target));
+                if (op == std::string_view::npos) {
+                    return name.empty() ? std::string{} : variable_manager.get_variable_value(name);
+                }
+                if (!is_valid_identifier(name)) {
+                    throw InterpreterError("invalid indirect parameter name",
+                                           InterpreterError::Kind::Parameter);
+                }
+                return expand_parameter_expression(
+                    name + std::string(indirect.substr(op)),
+                    [&](const std::string& operand) {
+                        return expand_parameter_operand(
+                            part, source, quoted, operand_span(part, source, operand.size()), {});
+                    },
+                    name.size());
+            }
         }
         if (expr.front() == '#' && is_valid_identifier(expr.substr(1))) {
             const std::string name(expr.substr(1));
@@ -5044,7 +5233,9 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             return variable_manager.get_variable_value(name) + std::string(expr.substr(open));
         }
         const auto colon = expr.find(':');
-        if (colon != std::string_view::npos && is_valid_identifier(expr.substr(0, colon)) &&
+        if (colon != std::string_view::npos && colon != 0 &&
+            (is_valid_identifier(expr.substr(0, colon)) ||
+             expr.substr(0, colon).find_first_not_of("0123456789") == std::string_view::npos) &&
             is_zsh_modifier(expr.substr(colon))) {
             const std::string name(expr.substr(0, colon));
             check_parameter_set(name);
@@ -5287,6 +5478,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             part, source, false, {raw_offset(begin), raw_offset(begin + pattern.size())}, {}, true);
     };
     const bool slice = !config::is_posix_mode() && op < expr.size() && expr[op] == ':' &&
+                       !(config::is_zsh_mode() && expr.substr(op, 3) == "::=") &&
                        (symbol == expr.size() ||
                         std::string_view("-+=?").find(expr[symbol]) == std::string_view::npos);
     const auto slice_suffix = [&] {
@@ -5527,12 +5719,18 @@ std::optional<ArrayFields> ShellScriptInterpreter::parameter_array(
             target.remove_prefix(1);
         }
         const auto flag = syntax::zsh_parameter_flags(target);
-        if (!flag.empty() && !target.empty() && target.front() == '$' && !part.parts().empty()) {
+        if (target.substr(0, 2) == ":-" || target.substr(0, 2) == ":+") {
+            ArrayFields array{"", false, true, target, false};
+            set_zsh_array_flags(array, flag, false);
+            return array;
+        }
+        if (!target.empty() && target.front() == '$' && !part.parts().empty()) {
             const auto& child = part.parts().front();
             const size_t size = child.span.end - child.span.begin;
             if (target.substr(0, size) == source.substr(child.span.begin, size)) {
                 ArrayFields array{"", false, true, target.substr(size), false};
                 array.nested = true;
+                array.indirect_value = flag.find('P') != std::string_view::npos;
                 set_zsh_array_flags(array, flag, false);
                 return array;
             }
@@ -5613,6 +5811,13 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
     const IndirectParameter* parameter, std::vector<std::string>& values) {
     auto operation = array.operation;
     bool array_element = false;
+    if (array.name.empty() && !array.prefix_names && !array.nested) {
+        if (operation.substr(0, 2) == ":-") {
+            const auto operand = operand_span(part, source, operation.size() - 2);
+            values.push_back(expand_parameter_operand(part, source, quoted, operand, {}));
+        }
+        operation = {};
+    }
     if (array.nested) {
         const auto& child = part.parts().front();
         const auto text = source.substr(child.span.begin, child.span.end - child.span.begin);
@@ -5630,6 +5835,11 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
         } else {
             values.emplace_back();
             (void)expand_value_part(child, source, quoted, values.back());
+        }
+        if (array.indirect_value) {
+            const auto name = join_array(values, array, true);
+            check_parameter_set(name);
+            values = array_values(variable_manager, {name, false, true, {}, false}, &ksh_match_);
         }
     }
     if (!operation.empty() && operation.front() == '[') {

@@ -718,6 +718,14 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `setopt KSH_GLOB` to enable KornShell pattern groups such as `@(one|two)`.
 - Use `print -l -- "$@"` to print one argument per line.
 - Apply `:h`, `:t`, `:r`, `:e`, `:l`, and `:u` to parameters. For example, `${path:t:r}` removes the directory and final extension.
+- You can omit braces in a modifier chain such as `$file:t:r`. Use braces for component counts.
+  `${path:h2}` selects the first two components. `${path:t2}` selects the last two.
+- `${path:a}` gives an absolute path. `:A` also resolves symbolic links. `:P` resolves links before it processes `..`.
+- `${name:c}` searches for an executable. `:q` quotes special characters and `:Q` removes quotes without executing the text.
+- Use `:w` to apply a modifier to each word. Use `:W` with a separator, as in `${paths:W/:/t}`.
+- Use `:f` to repeat a modifier until the value stops changing. Use `:F:2:r` to remove two extensions.
+- Use `${name::=word}` to assign a value even when the parameter already has one.
+- Use `${:-word}` as the operand of a nested expansion, as in `${${:-/a/b}:t}`.
 - Use `${text:s/old/new/}` to replace the first occurrence of `old` with `new`.
 - Use `*(.)` for regular files, `*(/)` for directories, `*(@)` for symbolic links, and `*(*)` for executable files.
 - Use `x` for owner execute permission, `D` to include hidden files, and `N` to accept an empty match.

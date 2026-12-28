@@ -50,14 +50,9 @@ void print_named_entry(const std::string& command, const std::string& name,
                        const std::string& value, bool omit_prefix) {
     if (!omit_prefix) {
         std::cout << command << ' ';
-    } else if (config::is_dash_mode()) {
-        std::cout << cjsh_env::quote_shell_value(name + "=" + value) << '\n';
-        return;
     }
     std::cout << name << '=';
-    if (command == "alias" && config::is_ksh_mode()) {
-        std::cout << cjsh_env::quote_ksh_value(value);
-    } else if (command == "alias" && config::is_zsh_mode()) {
+    if (command == "alias" && config::is_zsh_mode()) {
         if (!value.empty() &&
             value.find_first_of(" \t\n\"#$&'()*;<=>?[\\]^`{|}~") == std::string::npos) {
             std::cout << value;
@@ -101,15 +96,14 @@ bool assign_or_print_named_entries(const std::vector<std::string>& args, size_t 
                                    const std::vector<std::string>& not_found_hints,
                                    NameValidator&& validate_name, bool omit_prefix = false) {
     bool all_successful = true;
-    const bool ksh = command_name == "alias" && config::is_ksh_mode();
+
     const bool zsh = command_name == "alias" && config::is_zsh_mode();
-    const bool list_only = (ksh || zsh) && !omit_prefix;
-    bool define_only = ksh && !list_only && start_index > 1;
+    const bool list_only = zsh && !omit_prefix;
+
     for (size_t i = start_index; i < args.size(); ++i) {
         std::string name;
         std::string value;
         if (!list_only && parse_assignment(args[i], name, value)) {
-            define_only = ksh;
             if (!validate_name(name)) {
                 all_successful = false;
                 continue;
@@ -118,9 +112,6 @@ bool assign_or_print_named_entries(const std::vector<std::string>& args, size_t 
             continue;
         }
 
-        if (define_only) {
-            continue;
-        }
         const auto it = mapping.find(args[i]);
         if (it != mapping.end()) {
             print_named_entry(command_name, it->first, it->second, omit_prefix);
@@ -166,7 +157,6 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
     bool print_mode = false;
     size_t start_index = 1;
     const bool options_ok =
-        config::is_dash_mode() ||
         builtin_parse_short_options(args, start_index, "alias", [&](char option) {
             if (option == (config::is_zsh_mode() ? 'L' : 'p')) {
                 print_mode = true;
@@ -183,7 +173,7 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    const bool named_listing = config::is_ksh_mode() || config::is_zsh_mode();
+    const bool named_listing = config::is_zsh_mode();
     const bool omit_prefix = (config::is_posix_mode() || named_listing) && !print_mode;
     auto& aliases = shell->get_aliases();
     if ((print_mode && !named_listing) || start_index >= args.size()) {
@@ -247,9 +237,6 @@ int unalias_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (start_index >= args.size()) {
-        if (config::is_dash_mode()) {
-            return 0;
-        }
         print_error({ErrorType::INVALID_ARGUMENT, "unalias", "not enough arguments", {}});
         return config::is_zsh_mode() ? 1 : 2;
     }

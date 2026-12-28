@@ -97,16 +97,16 @@ int eval_command(const std::vector<std::string>& args, Shell* shell) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "eval",
                              "invalid dialect: " + *dialect_arg,
-                             {"Valid dialects: cjsh, posix, sh, bash, dash, ksh93, zsh"}});
+                             {"Valid dialects: cjsh, posix, sh, bash, zsh"}});
                 return 2;
             }
             return eval_strings_in_dialect(*parsed, args, next_index, shell);
         }
     }
 
-    // POSIX eval accepts "--". Dash treats it as command text.
-    const bool dash_mode = config::is_dash_mode();
-    const size_t first = !dash_mode && args.size() > 1 && args[1] == "--" ? 2 : 1;
+    // POSIX eval accepts "--".
+
+    const size_t first = args.size() > 1 && args[1] == "--" ? 2 : 1;
     if (args.size() <= first) {
         return 0;
     }

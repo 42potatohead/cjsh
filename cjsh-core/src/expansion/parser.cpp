@@ -236,7 +236,7 @@ std::string backquote_body(std::string_view command, bool in_double_quotes) {
     return body;
 }
 
-// Replace each alias in a text, as the lexer of bash and dash does. The expander reads
+// Replace each alias in a text, as the Bash lexer does. The expander reads
 // the tokens of the parser and follows the grammar, so it knows which words are in a
 // command position and which words are reserved there.
 class AliasExpander {

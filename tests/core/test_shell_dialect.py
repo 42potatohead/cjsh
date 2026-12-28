@@ -1111,6 +1111,9 @@ SCRIPT_CASES = {
          '::::set\n'),
         ('PIPESTATUS=mine; true | false | true; echo "$?:$PIPESTATUS:$pipestatus:${pipestatus[2]}:${#pipestatus}"',
          '0:mine:0 1 0:1:3\n'),
+        ('exit 17 & p=$!; while kill -0 "$p" 2>/dev/null; do :; done; '
+         '(wait "$p"); echo $?; v=$(wait "$p"; echo $?); echo "$v"; wait "$p"; echo $?',
+         '17\n17\n17\n'),
         ('wait %% 2>/dev/null; echo "$?"; wait %foo 2>/dev/null; echo "$?"; wait -n 2>/dev/null; echo "$?"',
          '127\n127\n127\n'),
         ('/bin/sh -c \'exit 4\' & p=$!; wait; wait "$p" 2>/dev/null; echo "$?"; wait %% 2>/dev/null; echo "$?"',

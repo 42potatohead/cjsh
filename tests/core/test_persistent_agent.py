@@ -1,0 +1,986 @@
+#!/usr/bin/env python3
+
+# test_persistent_agent.py
+#
+# This file is part of cjsh, CJ's Shell
+#
+# MIT License
+#
+# Copyright (c) 2026 Caden Finley
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import select
+import shlex
+import signal
+import struct
+import sys
+import tempfile
+import termios
+
+from pty_support import cjsh_binary_argument, normalize_terminal_output
+from test_agent_mode_interactive import PROMPT_INPUT_START, Session
+
+
+def send(**message):
+    print(json.dumps(message, ensure_ascii=False), flush=True)
+
+
+def serve():
+    """The test controls progress through a FIFO while cjsh owns the terminal."""
+    if Path("reserved").exists():
+        try:
+            descriptor = os.fstat(8)
+        except OSError:
+            pass
+        else:
+            assert not os.path.samestat(descriptor, os.stat("reserved"))
+    Path("server.pid").write_text(str(os.getpid()))
+    gate = os.open("gate", os.O_RDWR)
+    thread = "fixture-thread"
+    turn = 0
+    pending = b""
+    while True:
+        ready, _, _ = select.select([gate, 0], [], [], 20)
+        if not ready:
+            raise TimeoutError("The test did not release the server.")
+        context = dict(threadId=thread, turnId=str(turn), itemId="reply")
+        if gate in ready:
+            action = os.read(gate, 1)
+            if action == b"u":
+                send(method="item/agentMessage/delta",
+                     params=dict(context, delta="first line\nsecond line\n"))
+            elif action in (b"f", b"i"):
+                status = "completed" if action == b"f" else "interrupted"
+                send(method="turn/completed",
+                     params=dict(threadId=thread, turn=dict(id=str(turn), status=status)))
+            elif action == b"a":
+                send(id="r1", method="item/commandExecution/requestApproval",
+                     params=dict(context, command="printf safe", cwd=os.getcwd(), reason="fixture"))
+                send(id=73, method="item/permissions/requestApproval",
+                     params=dict(context, permissions=dict(network=dict(enabled=True)), cwd=os.getcwd()))
+            elif action == b"p":
+                send(method="item/started", params=dict(context, item=dict(
+                    id="patch", type="fileChange", changes=[dict(path="sample.txt", diff="+approved")])))
+                send(id=74, method="item/fileChange/requestApproval",
+                     params=dict(context, itemId="patch", reason="Edit sample.txt"))
+            elif action == b"q":
+                send(id=75, method="item/tool/requestUserInput", params=dict(context, questions=[
+                    dict(id="color", header="Color", question="Which color?", options=[
+                        dict(label="Blue", description="Ocean"),
+                        dict(label="Green", description="Grass")])]))
+            elif action == b"c":
+                send(method="item/fileChange/patchUpdated", params=dict(
+                    context, itemId="patch", changes=[dict(path="other.txt", diff="+changed")]))
+            elif action == b"v":
+                for method, fields in [
+                    ("execCommandApproval", {}),
+                    ("applyPatchApproval", {}),
+                    ("item/tool/call", {}),
+                    ("mcpServer/elicitation/request", {}),
+                    ("item/tool/requestUserInput", dict(questions=[dict(
+                        id="secret", question="Secret?", isSecret=True, options=[dict(label="yes")])])),
+                    ("item/fileChange/requestApproval", dict(grantRoot="/")),
+                    ("item/commandExecution/requestApproval", dict(kind="writeStdin", command="yes")),
+                    ("item/permissions/requestApproval", dict(permissions=dict(unknown=True))),
+                ]:
+                    send(method=method, id=method, params=dict(context, **fields))
+            elif action == b"r":
+                # JSON strings with different escapes can identify the same request.
+                print(r'{"method":"serverRequest/resolved","params":{"threadId":"fixture-thread","requestId":"r\u0031"}}', flush=True)
+                # The next response proves that cjsh processed the resolution.
+                send(method="fixture/sync", id="sync", params={})
+            elif action == b"l":
+                send(id="late", method="item/commandExecution/requestApproval",
+                     params=dict(context, command="printf late", cwd=os.getcwd()))
+            elif action == b"o":
+                send(method="item/agentMessage/delta", params=dict(context, delta="visible update\n"))
+                Path("sent").touch()
+            elif action == b"s":
+                delta = dict(method="item/agentMessage/delta",
+                             params=dict(context, itemId="split", delta="π🙂 "))
+                frame = json.dumps(delta, ensure_ascii=False).encode() + b"\n"
+                for b in frame:
+                    os.write(1, bytes([b]))
+                send(method="item/agentMessage/delta",
+                     params=dict(context, itemId="split", delta="partial-visible"))
+            elif action == b"e":
+                send(method="item/completed", params=dict(context, item=dict(
+                    type="agentMessage", id="split", text="π🙂 partial-visible and final")))
+                send(method="item/commandExecution/outputDelta",
+                     params=dict(context, itemId="cmd", delta="output once\ntrailing"))
+                send(method="item/completed", params=dict(context, item=dict(
+                    type="commandExecution", id="cmd",
+                    aggregatedOutput="output once\ntrailing line\n", exitCode=4)))
+                send(method="item/agentMessage/delta", params=dict(context,
+                     delta="\x1b[2Ksafe\x1b]52;c;hidden-data\x07\x9b2K text\n"))
+                send(method="item/agentMessage/delta", params=dict(context, delta="done streaming\n"))
+            elif action == b"t":
+                for _ in range(1024):
+                    send(method="item/agentMessage/delta",
+                         params=dict(context, itemId="long", delta="unbroken" * 64))
+                send(method="turn/completed",
+                     params=dict(threadId=thread, turn=dict(id=str(turn), status="completed")))
+                Path("long-done").touch()
+            elif action == b"w":
+                send(method="item/agentMessage/delta", params=dict(
+                    context, itemId="corrected", delta="preliminary"))
+                send(method="item/completed", params=dict(context, item=dict(
+                    type="agentMessage", id="corrected", text="revised answer")))
+                send(method="item/completed", params=dict(context, item=dict(
+                    type="agentMessage", id="whole", text="begin-" + "猫" * 7000 + "-end")))
+                send(method="turn/completed", params=dict(
+                    threadId=thread, turn=dict(id=str(turn), status="completed")))
+            elif action == b"b":
+                sys.stderr.buffer.write(b"private-diagnostic\n" * 100000)
+                sys.stderr.buffer.flush()
+                for _ in range(8):
+                    send(method="item/agentMessage/delta",
+                         params=dict(context, delta=("x" * 100 + "\n") * 4000))
+                send(id="limit", method="item/commandExecution/requestApproval",
+                     params=dict(context, command="printf after-load", cwd=os.getcwd()))
+                Path("flooded").touch()
+            elif action == b"x":
+                return
+            elif action == b"k":
+                # A helper can keep the protocol pipes open after the server exits.
+                holder = os.open("holder", os.O_WRONLY)
+                child = os.fork()
+                if child == 0:
+                    signal.alarm(15)
+                    signal.pause()
+                    os._exit(0)
+                os.write(holder, str(child).encode())
+                return
+            elif action == b"m":
+                os.write(1, b'{"method":"bad",}\n')
+            elif action == b"z":
+                sys.stdout.buffer.write(b"z" * (5 * 1024 * 1024))
+                sys.stdout.buffer.flush()
+            elif action == b"h":
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                Path("stalled").touch()
+                signal.pause()
+            elif action == b"d":
+                send(method="item/agentMessage/delta",
+                     params=dict(context, delta="before command returns\n"))
+                sys.stderr.buffer.write(b"diagnostic-canary" * 20000)
+                sys.stderr.buffer.flush()
+                Path("drained").touch()
+            elif action == b"j":
+                send(method="item/agentMessage/delta",
+                     params=dict(context, delta="after menu\n"))
+                Path("menu-sent").touch()
+        if 0 not in ready:
+            continue
+        block = os.read(0, 65536)
+        if not block:
+            Path("eof").touch()
+            return
+        pending += block
+        while b"\n" in pending:
+            line, pending = pending.split(b"\n", 1)
+            request = json.loads(line)
+            if request.get("id") == "sync":
+                assert request["error"]["code"] == -32601
+                Path("resolved").touch()
+                continue
+            with open("requests", "a", encoding="utf-8") as log:
+                print(line.decode(), file=log)
+            method = request.get("method")
+            params = request.get("params", {})
+            if method == "initialize":
+                send(id=request["id"], result=dict(userAgent="fixture"))
+            elif method == "thread/read":
+                cwd = os.getcwd() if params["threadId"] == thread else "/"
+                send(id=request["id"], result=dict(thread=dict(id=params["threadId"], cwd=cwd)))
+            elif method == "thread/resume":
+                assert params["threadId"] == thread and "cwd" not in params
+                send(id=request["id"], result=dict(thread=dict(id=thread,cwd=os.getcwd())))
+            elif method == "thread/start":
+                assert os.path.samefile(params["cwd"], ".")
+                send(id=request["id"], result=dict(thread=dict(id=thread, cwd=os.getcwd()),
+                                                   model=params.get("model", "auto")))
+            elif method == "turn/start":
+                assert params["threadId"] == thread
+                turn += 1
+                info = dict(id=str(turn), status="inProgress")
+                send(id=request["id"], result=dict(turn=info))
+                send(method="turn/started", params=dict(threadId=thread, turn=info))
+                send(method="item/agentMessage/delta",
+                     params=dict(threadId=thread, turnId=str(turn), itemId="reply",
+                                 delta=f"received turn {turn}\n"))
+
+            elif method == "turn/steer":
+                assert params["expectedTurnId"] == str(turn)
+                assert params["threadId"] == thread
+                if params["input"][0]["text"] == "reject me":
+                    send(id=request["id"], error=dict(code=-32000, message="cannot steer"))
+                else:
+                    send(id=request["id"], result=dict(turnId=str(turn)))
+                    send(method="item/agentMessage/delta", params=dict(context, delta="steered\n"))
+            elif method == "turn/interrupt":
+                assert params == dict(threadId=thread, turnId=str(turn))
+                send(id=request["id"], result={})
+                send(method="item/agentMessage/delta", params=dict(context, delta="interrupt ack\n"))
+            elif method is None:
+                send(method="item/agentMessage/delta",
+                     params=dict(context, delta=f"reply to {request['id']}\n"))
+
+
+def acp_server():
+    Path("server.pid").write_text(str(os.getpid()))
+    gate = os.open("gate", os.O_RDWR)
+    pending = b""
+    session = "acp-fixture"
+    running = None
+
+    def result(request, **values):
+        send(jsonrpc="2.0", id=request["id"], result=values)
+
+    def chunk(text):
+        send(jsonrpc="2.0", method="session/update", params=dict(sessionId=session, update=dict(
+            sessionUpdate="agent_message_chunk", content=dict(type="text", text=text + "\n"))))
+
+    while True:
+        ready, _, _ = select.select([gate, 0], [], [], 20)
+        if not ready:
+            raise TimeoutError("The test did not release the ACP server.")
+        if gate in ready:
+            action = os.read(gate, 1)
+            if action == b"f":
+                result(running, stopReason="end_turn")
+                running = None
+            if action == b"a":
+                send(jsonrpc="2.0", method="session/request_permission", id="perm:1",
+                     params=dict(sessionId=session, toolCall=dict(
+                         toolCallId="edit1", title="test edit", kind="edit", rawInput={"file":"sample.txt"}),
+                         options=[dict(optionId="wide", kind="allow_always", name="Always"),
+                                  dict(optionId="once", kind="allow_once", name="Allow"),
+                                  dict(optionId="no", kind="reject_once", name="Deny")]))
+            if action == b"d":
+                send(jsonrpc="2.0", method="session/update",
+                     params=dict(sessionId=session, update=dict(
+                         sessionUpdate="tool_call_update", toolCallId="edit1", status="completed",
+                         content=[dict(type="diff", path="sample.txt", oldText="before", newText="after")])))
+        if 0 not in ready:
+            continue
+        data = os.read(0, 65536)
+        if not data:
+            Path("eof").touch()
+            return
+        pending += data
+        while b"\n" in pending:
+            raw, pending = pending.split(b"\n", 1)
+            request = json.loads(raw)
+            with open("requests", "a", encoding="utf-8") as log:
+                print(raw.decode(), file=log)
+            assert request["jsonrpc"] == "2.0"
+            params = request.get("params", {})
+            method = request.get("method")
+            if method == "initialize":
+                assert params["protocolVersion"] == 1
+                assert params["clientCapabilities"] == {}
+                caps = {"list": {}}
+                if not Path("load-only").exists():
+                    caps["resume"] = {}
+                result(request, protocolVersion=1, agentCapabilities=dict(
+                    loadSession=True, sessionCapabilities=caps))
+            elif method == "session/list":
+                if "cursor" not in params:
+                    result(request, sessions=[], nextCursor="page2")
+                else:
+                    assert params["cursor"] == "page2"
+                    cwd = "/" if Path("wrong-cwd").exists() else os.getcwd()
+                    result(request, sessions=[dict(sessionId=session, cwd=cwd)])
+            elif method in ("session/new", "session/resume", "session/load"):
+                assert os.path.samefile(params["cwd"], ".") and params["mcpServers"] == []
+                if method != "session/new":
+                    assert params["sessionId"] == session
+                if method == "session/load":
+                    chunk("old transcript")
+                result(request, sessionId="different" if Path("wrong-id").exists() else session,
+                       models=dict(currentModelId="auto", availableModels=[dict(modelId="small")]))
+            elif method == "session/set_model":
+                assert params == dict(sessionId=session, modelId="small")
+                result(request)
+            elif method == "session/prompt":
+                assert params["sessionId"] == session
+                query = params["prompt"][0]["text"]
+                if running:
+                    assert query == "steer it"
+                    if Path("replace-prompt").exists():
+                        result(running, stopReason="end_turn")
+                        running = request
+                    else:
+                        result(request, stopReason="end_turn")
+                    chunk("ACP steered")
+                else:
+                    running = request
+                    chunk("ACP got " + query)
+            elif method == "session/cancel":
+                assert "id" not in request and params["sessionId"] == session
+                result(running, stopReason="cancelled")
+                running = None
+            elif method is None:
+                chunk("permission reply")
+
+
+def check_acp(binary, root):
+    for app in ("opencode", "agy"):
+        case = root / app
+        case.mkdir()
+        options = "--resume acp-fixture" if app == "agy" else ""
+        with fixture(binary, case, harness=app, options=options) as (shell, gate):
+            shell.enter_text(b"@@ first")
+            shell.wait_for_normalized(b"ACP got first")
+            shell.run_command(b"printf ok > shell")
+            assert (case / "shell").read_text() == "ok"
+            if app == "opencode":
+                shell.enter_text(b"printf retained > draft", SEND)
+                shell.wait_for_normalized(b"busy")
+                shell.write(b"\r")
+                shell.wait_for_file(str(case / "draft"))
+                assert (case / "draft").read_text() == "retained"
+            else:
+                shell.enter_text(b"steer it", SEND)
+                shell.wait_for_normalized(b"ACP steered")
+            gate.write(b"a")
+            shell.wait_for_normalized(b"test edit")
+            shell.write(REVIEW + DOWN * 2 + b"\r")
+            shell.wait_for_normalized(b"to confirm")
+            shell.write(REVIEW)
+            shell.wait_for_normalized(b"permission reply")
+            assert responses(case)["perm:1"] == {
+                "outcome": {"outcome": "selected", "optionId": "once"}}
+            gate.write(b"d")
+            shell.wait_for_normalized(b"+after")
+            gate.write(b"f")
+            shell.wait_for_normalized(b"Turn completed")
+            shell.enter_text(b"second", SEND)
+            shell.wait_for_normalized(b"ACP got second")
+            shell.run_command(b"cjshopt agent-mode interrupt")
+            shell.wait_for_normalized(b"Turn interrupted")
+            sent = [r.get("method") for r in requests(case)]
+            assert sent.count("session/prompt") == (3 if app == "agy" else 2), sent
+            assert sent.count("session/resume" if app == "agy" else "session/new") == 1
+            shell.run_command(b"history -w saved")
+            history = (case / "saved").read_text().splitlines()
+            assert history.count("@@ first") == 1 and history.count("@@ second") == 1
+            assert ("@@ steer it" in history) == (app == "agy")
+            assert "@@ printf retained > draft" not in history
+
+
+def check_steering_order(binary, root):
+    # Antigravity can acknowledge the original prompt before the steering prompt.
+    (root / "replace-prompt").touch()
+    with fixture(binary, root, harness="agy") as (shell, gate):
+        shell.enter_text(b"@@ first")
+        shell.wait_for_normalized(b"ACP got first")
+        shell.enter_text(b"steer it", SEND)
+        shell.wait_for_normalized(b"ACP steered")
+        assert b"Turn completed." not in shell.output
+        shell.run_command(b"cjshopt agent-mode interrupt")
+        shell.wait_for_normalized(b"Turn interrupted.")
+        assert requests(root)[-1]["method"] == "session/cancel"
+        shell.run_command(b"history -w saved")
+        history = (root / "saved").read_text().splitlines()
+        assert history.count("@@ first") == 1 and history.count("@@ steer it") == 1
+
+
+def check_session_options(binary, root):
+    for scenario in ("load-only", "wrong-cwd", "wrong-id", "unavailable", "codex"):
+        case = root / scenario
+        case.mkdir()
+        (case / scenario).touch()
+        app = "codex" if scenario == "codex" else "acp"
+        options = "--model missing" if scenario == "unavailable" else "--model small"
+        if app == "acp":
+            options += " --resume acp-fixture"
+        with fixture(binary, case, harness=app, options=options) as (shell, gate):
+            shell.run_command(b"cjshopt agent-mode status")
+            shell.wait_for_normalized(b"Requested model " + options.split()[1].encode())
+            if app == "acp":
+                shell.wait_for_normalized(b"Resume acp-fixture")
+            assert not (case / "server.pid").exists()
+            shell.enter_text(b"@@ literal message")
+            if scenario in ("wrong-id", "wrong-cwd", "unavailable"):
+                shell.wait_for_normalized(b"Session lost")
+                assert "literal message" not in (case / "requests").read_text()
+                shell.write(REVIEW)
+                shell.wait_for_normalized(b"@@ literal message")
+                shell.write(b"\x15")
+                continue
+            if app == "codex":
+                shell.wait_for_normalized(b"received turn 1")
+                assert requests(case)[-2]["params"]["model"] == "small"
+            else:
+                shell.wait_for_normalized(b"ACP got literal message")
+                assert [r["method"] for r in requests(case)][-3:] == [
+                    "session/load", "session/set_model", "session/prompt"]
+                assert b"old transcript" not in shell.output
+                shell.enter_text(b"@@ preserve me")
+                shell.wait_for_normalized(b"busy")
+                shell.write(b"\x15")
+            shell.run_command(b"cjshopt agent-mode status")
+            shell.wait_for_normalized(b"Model small")
+
+
+def requests(root):
+    return [json.loads(line) for line in (root / "requests").read_text().splitlines()]
+
+
+def responses(root):
+    return {r["id"]: r.get("result") for r in requests(root) if "method" not in r}
+
+
+@contextmanager
+def fixture(binary, root, *, flags=(), config="", options="", harness="codex"):
+    os.mkfifo(root / "gate")
+    command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--server" if harness == "codex" else "--acp"])
+    (root / ".cjshrc").write_text(
+        config + f"cjshopt agent-mode session {harness} --command {shlex.quote(command)} {options}\n"
+    )
+    shell = Session(binary, str(root), cwd=str(root), no_color=True, shell_args=flags)
+    try:
+        shell.wait_for(PROMPT_INPUT_START)
+        assert not (root / "server.pid").exists()
+        with open(root / "gate", "r+b", buffering=0) as gate:
+            yield shell, gate
+        if shell.process.poll() is None:
+            shell.enter_text(b"exit 0")
+            assert shell.process.wait(timeout=5) == 0
+    finally:
+        clean_exit = shell.process.poll() is not None
+        shell.close()
+        if (root / "server.pid").exists():
+            pid = int((root / "server.pid").read_text())
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                pass
+            else:
+                os.kill(pid, signal.SIGKILL)
+                if clean_exit:
+                    raise AssertionError("The server survived shell exit.")
+
+
+def check_conversation(binary: str, root: Path):
+    with fixture(binary, root) as (shell, gate):
+        query = b"'$HOME' $(touch expanded) \nsecond \"line\""
+        shell.enter_text(b"@@ " + query)
+        shell.wait_for_normalized(b"[codex] received turn 1")
+        assert not (root / "expanded").exists()
+        start = len(shell.output)
+        shell.run_command(b"printf 'shell-ready\\n'")
+        assert b"\nshell-ready\n" in normalize_terminal_output(bytes(shell.output[start:]))
+        shell.paste(b"printf 'ac\\n'")
+        shell.write(b"\x1b[D" * 4)
+        shell.wait_for_normalized(b"printf 'ac\\n'", start=start)
+        gate.write(b"u")
+        shell.wait_for_normalized(b"[codex] second line", start=start)
+        shell.write(b"b\r")
+        shell.wait_for_normalized(b"\nabc\n", start=start)
+        output = normalize_terminal_output(bytes(shell.output[start:]))
+        assert output.index(b"\nshell-ready\n") < output.index(b"[codex] first line")
+        assert output.index(b"[codex] second line") < output.index(b"\nabc\n")
+        gate.write(b"f")
+        shell.wait_for_normalized(b"[codex] Turn completed", start=start)
+        shell.enter_text(b"continue here", b"\x1bg")
+        shell.wait_for_normalized(b"[codex] received turn 2", start=start)
+        log = requests(root)
+        assert [r["method"] for r in log] == [
+            "initialize", "initialized", "thread/start", "turn/start", "turn/start"
+        ]
+        assert [r["params"]["input"][0]["text"] for r in log[-2:]] == [
+            query.decode(), "continue here"
+        ]
+        shell.enter_text(b"exit 0")
+        assert shell.process.wait(timeout=5) == 0
+        assert (root / "eof").exists()
+        assert termios.tcgetattr(shell.master_fd)[3] & termios.ICANON
+
+
+SEND = b"\x1bg"
+REVIEW = b"\x1bv"
+DOWN = b"\x1b[B"
+
+
+def check_history(binary, root):
+    executor = shlex.quote(shlex.join([sys.executable, str(Path(__file__).resolve()), "--answer"]))
+    config = (f"cjshopt agent-mode set --command {executor}\n"
+              f"cjshopt agent-mode set --trigger-prefix 'ask:' --command {executor}\n")
+    with fixture(binary, root, config=config) as (shell, gate):
+        for query, key in [(b"ask: typed", b"\r"), (b"one shot", b"\x1ba"),
+                           (b"ask: direct", b"\x1ba")]:
+            start = len(shell.output)
+            shell.enter_text(query, key)
+            shell.wait_for_normalized(b"fixture answer", start=start)
+        shell.run_command(b"history -w before")
+        history = (root / "before").read_text().splitlines()
+        for line in ("ask: typed", "@ one shot", "ask: direct"):
+            assert history.count(line) == 1, history
+        shell.enter_text(b"@@ ")
+        shell.enter_text(b"@@ by prefix")
+        shell.wait_for_normalized(b"[codex] received turn 1")
+        shell.enter_text(b"by key", SEND)
+        shell.wait_for_normalized(b"[codex] steered")
+        gate.write(b"f")
+        shell.wait_for_normalized(b"[codex] Turn completed")
+        shell.enter_text(b"@@ no duplicate", SEND)
+        shell.wait_for_normalized(b"[codex] received turn 2")
+        start = len(shell.output)
+        gate.write(b"f")
+        shell.wait_for_normalized(b"[codex] Turn completed", start=start)
+        shell.write(b"\x1b[A\r")
+        shell.wait_for_normalized(b"[codex] received turn 3", start=start)
+        shell.enter_text(b"reject me", SEND)
+        shell.wait_for_normalized(b"rejected the message")
+        start = len(shell.output)
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"@@ reject me", start=start)
+        shell.write(b"\x03")
+        shell.run_command(b"history -w after")
+        history = (root / "after").read_text().splitlines()
+        assert [s for s in history if s.startswith("@@")] == [
+            "@@ by prefix", "@@ by key", "@@ no duplicate"
+        ], history
+        assert [r["params"]["input"][0]["text"] for r in requests(root)
+                if r.get("method") in ("turn/start", "turn/steer")] == [
+                    "by prefix", "by key", "no duplicate", "no duplicate", "reject me"
+                ]
+
+
+def check_decisions(binary, root):
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ decisions")
+        shell.wait_for_normalized(b"received turn 1")
+        gate.write(b"a")
+        shell.wait_for_normalized(b"printf safe")
+        shell.wait_for_normalized(b"network")
+        shell.run_command(b"printf 'allow\\n'")
+        shell.paste(b"printf 'draft\\n'")
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"Allow once")
+        assert not responses(root)
+        shell.write(DOWN * 2 + b"\r")
+        shell.wait_for_normalized(b"to confirm")
+        assert not responses(root)
+        gate.write(b"u")
+        shell.wait_for_normalized(b"second line")
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"reply to r1")
+        assert responses(root) == {"r1": {"decision": "accept"}}
+        shell.write(REVIEW + DOWN + b"\r")
+        shell.wait_for_normalized(b"reply to 73")
+        assert responses(root)[73] == {"permissions": {}, "scope": "turn"}
+        shell.write(b"\r")
+        shell.wait_for_normalized(b"\ndraft\n")
+        gate.write(b"p")
+        shell.wait_for_normalized(b"sample.txt")
+        shell.write(REVIEW + DOWN + b"\r")
+        shell.wait_for_normalized(b"reply to 74")
+        assert responses(root)[74] == {"decision": "decline"}
+        gate.write(b"q")
+        shell.wait_for_normalized(b"Which color?")
+        shell.write(REVIEW + DOWN * 2 + b"\r")
+        shell.wait_for_normalized(b"reply to 75")
+        assert responses(root)[75] == {"answers": {"color": {"answers": ["Green"]}}}
+
+
+def check_cancel(binary, root):
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ cancel")
+        shell.wait_for_normalized(b"received turn 1")
+        shell.write(b"unused\x03")
+        shell.run_command(b"cjshopt agent-mode status")
+        shell.wait_for_normalized(b"running in")
+        assert not any(r.get("method") == "turn/interrupt" for r in requests(root))
+        gate.write(b"a")
+        shell.wait_for_normalized(b"printf safe")
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"Allow once")
+        gate.write(b"r")
+        shell.wait_for_file(str(root / "resolved"))
+        shell.write(DOWN * 2 + b"\r")
+        shell.wait_for_normalized(b"no longer pending")
+        assert not responses(root)
+        shell.run_command(b"cjshopt agent-mode interrupt")
+        shell.wait_for_normalized(b"interrupt ack")
+        assert b"Turn interrupted" not in shell.output
+        gate.write(b"l")
+        shell.wait_for_normalized(b"reply to late")
+        assert responses(root)["late"]["decision"] in ("cancel", "decline")
+        gate.write(b"i")
+        shell.wait_for_normalized(b"Turn interrupted")
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"No request awaits review")
+        shell.enter_text(b"@@ retained")
+        shell.wait_for_normalized(b"received turn 2")
+        assert sum(r.get("method") == "thread/start" for r in requests(root)) == 1
+
+
+def check_scope(binary, root):
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ decisions")
+        shell.wait_for_normalized(b"received turn 1")
+        gate.write(b"p")
+        shell.wait_for_normalized(b"sample.txt")
+        shell.write(REVIEW + DOWN * 2 + b"\r")
+        shell.wait_for_normalized(b"to confirm")
+        gate.write(b"c")
+        shell.wait_for_normalized(b"reply to 74")
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"No request awaits review")
+        assert responses(root)[74] == {"decision": "cancel"}
+        gate.write(b"v")
+        shell.wait_for_normalized(b"reply to item/permissions/requestApproval")
+        replies = responses(root)
+        for method in ("execCommandApproval", "applyPatchApproval"):
+            assert replies[method] == {"decision": "abort"}
+        for method in ("item/fileChange/requestApproval", "item/commandExecution/requestApproval"):
+            assert replies[method] == {"decision": "cancel"}
+        assert replies["item/tool/call"]["success"] is False
+        assert replies["mcpServer/elicitation/request"] == {"action": "decline"}
+        assert replies["item/tool/requestUserInput"] == {"answers": {}}
+        assert replies["item/permissions/requestApproval"] == {"permissions": {}, "scope": "turn"}
+        assert b"Secret?" not in shell.output
+
+
+def check_pasted_keys(binary, root):
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ check permissions")
+        shell.wait_for_normalized(b"received turn 1")
+        gate.write(b"a")
+        shell.wait_for_normalized(b"printf safe")
+        shell.write(REVIEW + DOWN * 2 + b"\r")
+        shell.wait_for_normalized(b"to confirm")
+        shell.paste(REVIEW)
+        shell.write(b"\x03")
+        start = len(shell.output)
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"Allow once", start=start)
+        assert not responses(root)
+        shell.write(DOWN + b"\r")
+        shell.wait_for_normalized(b"reply to r1")
+        assert responses(root)["r1"] == {"decision": "decline"}
+
+
+def check_resume(binary, root):
+    with fixture(binary, root, options="--resume fixture-thread") as (shell, gate):
+        shell.enter_text(b"@@ resume explicitly")
+        shell.wait_for_normalized(b"received turn 1")
+        assert [r["method"] for r in requests(root)] == [
+            "initialize", "initialized", "thread/read", "thread/resume", "turn/start"]
+        shell.run_command(b"cjshopt agent-mode stop")
+        start = len(shell.output)
+        shell.enter_text(b"@@ fresh")
+        shell.wait_for_normalized(b"received turn 1", start=start)
+        assert [r["method"] for r in requests(root)][-2:] == ["thread/start", "turn/start"]
+
+
+def check_mismatch(binary, root):
+    with fixture(binary, root, options="--resume other-directory",
+                 config="cjshopt status-line off\n") as (shell, gate):
+        shell.enter_text(b"@@ keep local")
+        shell.wait_for_normalized(b"different directory")
+        shell.wait_for_normalized(b"to recover your draft")
+        assert [r["method"] for r in requests(root)] == [
+            "initialize", "initialized", "thread/read"]
+        assert "keep local" not in (root / "requests").read_text()
+        start = len(shell.output)
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"@@ keep local", start=start)
+        shell.write(b"\x15")
+        shell.run_command(b"history -w saved")
+        assert "keep local" not in (root / "saved").read_text()
+
+
+def check_disabled(binary, root):
+    options = "--key F3 --trigger-prefix 'talk:' --review-key F4"
+    with fixture(binary, root, flags=("--no-agent",), options=options) as (shell, gate):
+        shell.run_command(b"talk: printf disabled")
+        assert not (root / "server.pid").exists()
+        shell.run_command(b"cjshopt agent-mode on")
+        shell.enter_text(b"talk: literal ! $((3+2))")
+        shell.wait_for_normalized(b"received turn 1")
+        assert requests(root)[-1]["params"]["input"][0]["text"] == "literal ! $((3+2))"
+        shell.enter_text(b"using F3", b"\x1bOR")
+        shell.wait_for_normalized(b"steered")
+        gate.write(b"a")
+        shell.wait_for_normalized(b"printf safe")
+        shell.write(b"\x1bOS" + DOWN + b"\r")
+        shell.wait_for_normalized(b"reply to r1")
+        assert responses(root)["r1"] == {"decision": "decline"}
+        shell.run_command(b"history -w after")
+        assert "talk: using F3" in (root / "after").read_text().splitlines()
+        shell.run_command(b"cjshopt agent-mode off")
+        assert (root / "eof").exists()
+
+
+def check_editing(binary, root):
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ unicode")
+        shell.wait_for_normalized(b"received turn 1")
+        start = len(shell.output)
+        text = "猫α" * 15
+        shell.write(b"\x1b[200~printf '%s\\n' '" + text.encode())
+        gate.write(b"o")
+        shell.wait_for_file(str(root / "sent"))
+        assert b"visible update" not in shell.output[start:]
+        shell.write(b"'\x1b[201~")
+        shell.wait_for_normalized(b"visible update", start=start)
+        fcntl.ioctl(shell.master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 38, 0, 0))
+        os.kill(shell.process.pid, signal.SIGWINCH)
+        shell.write(b"\x1b[D!")
+        shell.wait_for_normalized(b"!", start=start)
+        gate.write(b"u")
+        shell.wait_for_normalized(b"second line", start=start)
+        shell.write(b"\x1a\r")
+        shell.wait_for_normalized(b"\n" + text.encode() + b"\n", start=start)
+        output = normalize_terminal_output(bytes(shell.output[start:]))
+        for message in (b"[codex] visible update", b"[codex] first line", b"[codex] second line"):
+            assert output.count(message) == 1
+
+
+def check_search_recall(binary, root):
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ recall $(touch should-not-exist)")
+        shell.wait_for_normalized(b"received turn 1")
+        gate.write(b"f")
+        shell.wait_for_normalized(b"Turn completed")
+        start = len(shell.output)
+        shell.write(b"\x12")
+        shell.wait_for_normalized(b"history search:", start=start)
+        shell.write(b"recall" + DOWN + b"\r")
+        shell.wait_for_normalized(b"received turn 2", start=start)
+        assert not (root / "should-not-exist").exists()
+        assert requests(root)[-1]["params"]["input"][0]["text"] == "recall $(touch should-not-exist)"
+
+
+def check_literal_editing(binary, root):
+    with fixture(binary, root, config="abbr shortword=expanded\n") as (shell, gate):
+        shell.write(b"@@ shortword literal\r")
+        shell.wait_for_normalized(b"received turn 1")
+        assert requests(root)[-1]["params"]["input"][0]["text"] == "shortword literal"
+        shell.write(b"printf '%s\\n' shortword \r")
+        shell.wait_for_normalized(b"\nexpanded\n")
+        shell.enter_text(b"@@ shortword", b"\x0f")
+        shell.wait_for_normalized(b"steered")
+        assert requests(root)[-1]["params"]["input"][0]["text"] == "shortword"
+
+
+def check_stream(binary, root):
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ stream")
+        shell.wait_for_normalized(b"received turn 1")
+        gate.write(b"s")
+        shell.wait_for_normalized("π🙂 partial-visible".encode())
+        gate.write(b"e")
+        shell.wait_for_normalized(b"done streaming")
+        output = normalize_terminal_output(bytes(shell.output))
+        assert output.count("π🙂 partial-visible and final".encode()) == 1, output[-500:]
+        for text in (b"output once", b"trailing line", b"Command exit 4"):
+            assert output.count(text) == 1, output[-500:]
+        assert b"hidden-data" not in shell.output and b"\xc2\x9b" not in shell.output
+        assert b"safe text" in output
+        start = len(shell.output)
+        gate.write(b"w")
+        shell.wait_for_normalized(b"Turn completed", start=start)
+        output = normalize_terminal_output(bytes(shell.output[start:]))
+        assert b"[codex] revised answer\n" in output
+        assert b"begin-" in output and b"-end" in output
+        assert output.decode().count("猫") == 7000
+
+
+def check_ownership(binary, root):
+    with fixture(binary, root) as (shell, gate):
+        shell.run_command(b"exec 8> reserved")
+        shell.run_command(b"false")
+        shell.enter_text(b"@@ stay here")
+        shell.wait_for_normalized(b"received turn 1")
+        shell.run_command(b"printf '%s\\n' $? > status")
+        assert (root / "status").read_text() == "1\n"
+        shell.run_command(b"printf private >&8")
+        assert (root / "reserved").read_bytes() == b"private"
+        shell.run_command(b"jobs > list")
+        assert not (root / "list").read_bytes()
+        shell.run_command(b"sleep 60 &")
+        shell.run_command(b"printf '%s\\n' $! > job")
+        job = int((root / "job").read_text())
+        try:
+            start = len(shell.output)
+            cmd = shlex.join([sys.executable, str(Path(__file__).resolve()), "--screen"])
+            shell.enter_text((cmd + " > output 2> errors").encode())
+            shell.wait_for(b"\x1b[?1049h", start=start)
+            gate.write(b"d")
+            shell.wait_for_file(str(root / "drained"))
+            assert b"before command returns" not in shell.output[start:]
+            shell.write(b"return\n")
+            shell.wait_for_normalized(b"[codex] before command returns", start=start)
+            output = bytes(shell.output[start:])
+            assert output.index(b"\x1b[?1049l") < output.index(b"[codex] before command returns")
+            assert b"diagnostic-canary" not in output
+            assert (root / "output").read_text() == "expected\n"
+            assert not (root / "errors").read_bytes()
+            shell.run_command(b"printf '%s\\n' $! > again")
+            assert int((root / "again").read_text()) == job
+            start = len(shell.output)
+            os.kill(job, signal.SIGSTOP)
+            shell.wait_for_normalized(b"Stopped", start=start)
+            shell.write(b"jobs \t")
+            shell.wait_for_normalized(b"Completions", start=start)
+            gate.write(b"j")
+            shell.wait_for_file(str(root / "menu-sent"))
+            assert b"after menu" not in shell.output[start:]
+            shell.write(b"\x1b")
+            shell.wait_for_normalized(b"after menu", start=start)
+            shell.write(b"\x15")
+        finally:
+            try:
+                os.kill(job, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        shell.run_command(b"mkdir next && cd next")
+        shell.wait_for_normalized(b"Session directory")
+        shell.enter_text(b"@@ steer here")
+        shell.wait_for_normalized(b"steered")
+        assert requests(root)[-1]["params"]["threadId"] == "fixture-thread"
+        shell.run_command(b"cjshopt agent-mode stop")
+        assert (root / "eof").exists()
+
+
+def check_pressure(binary, root):
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ load")
+        shell.wait_for_normalized(b"received turn 1")
+        start = len(shell.output)
+        shell.enter_text(b"read reply")
+        shell.wait_for(b"\x1b]133;C", start=start)
+        gate.write(b"b")
+        shell.wait_for_file(str(root / "flooded"))
+        assert b"after-load" not in shell.output[start:]
+        shell.write(b"resume\n")
+        shell.wait_for_normalized(b"omitted", start=start)
+        shell.wait_for_normalized(b"after-load", start=start)
+        assert b"private-diagnostic" not in shell.output
+        assert len(shell.output) - start < 600000
+        shell.write(REVIEW + DOWN + b"\r")
+        shell.wait_for_normalized(b"reply to limit", start=start)
+        assert responses(root)["limit"] == {"decision": "decline"}
+        start = len(shell.output)
+        shell.enter_text(b"read next")
+        shell.wait_for(b"\x1b]133;C", start=start)
+        gate.write(b"t")
+        shell.wait_for_file(str(root / "long-done"))
+        shell.write(b"ok\n")
+        shell.wait_for_normalized(b"Turn completed", start=start)
+        assert len(shell.output) - start < 600000
+
+
+def check_failure(binary, root, action):
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ broken")
+        shell.wait_for_normalized(b"received turn 1")
+        gate.write(action)
+        if action == b"h":
+            shell.wait_for_file(str(root / "stalled"))
+            shell.enter_text(b"x" * 4096, SEND)
+            shell.run_command(b"cjshopt agent-mode stop")
+        else:
+            shell.wait_for_normalized(b"Session lost")
+            shell.run_command(b"cjshopt agent-mode stop")
+        shell.run_command(b"printf ok > usable")
+        assert (root / "usable").read_text() == "ok"
+
+
+def check_failures(binary, root):
+    for action in (b"m", b"x", b"z", b"h"):
+        with tempfile.TemporaryDirectory(dir=root) as case:
+            check_failure(binary, Path(case), action)
+
+
+def check_helper_exit(binary, root):
+    os.mkfifo(root / "holder")
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ start helper")
+        shell.wait_for_normalized(b"received turn 1")
+        descriptor = os.open(root / "holder", os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            gate.write(b"k")
+            assert select.select([descriptor], [], [], 3)[0]
+            helper = int(os.read(descriptor, 32))
+            try:
+                shell.wait_for_normalized(b"Session lost")
+                assert select.select([descriptor], [], [], 3)[0]
+                assert not os.read(descriptor, 1)
+            except BaseException:
+                try:
+                    os.kill(helper, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                raise
+        finally:
+            os.close(descriptor)
+
+
+def screen():
+    # The command redirects both output streams. It retains a terminal on stdin.
+    assert os.path.samestat(os.fstat(8), os.stat("reserved"))
+    os.write(0, b"\x1b[?1049h")
+    assert sys.stdin.readline().strip() == "return"
+    print("expected")
+    os.write(0, b"\x1b[?1049l")
+
+def main():
+    if sys.argv[1:] == ["--screen"]:
+        screen()
+        return
+    if sys.argv[1:] == ["--acp"]:
+        acp_server()
+        return
+    if sys.argv[1:] == ["--server"]:
+        serve()
+        return
+    if sys.argv[1:] == ["--answer"]:
+        sys.stdin.buffer.read()
+        send(text="fixture answer")
+        return
+    executable = cjsh_binary_argument()
+    if executable is None:
+        sys.exit(2)
+    for check in (check_conversation, check_history, check_decisions, check_cancel, check_scope,
+                  check_pasted_keys, check_stream, check_ownership, check_pressure, check_failures,
+                  check_helper_exit,
+                  check_resume, check_mismatch, check_disabled, check_editing, check_search_recall,
+                  check_literal_editing, check_acp, check_steering_order, check_session_options):
+        with tempfile.TemporaryDirectory(prefix="cjsh-session-") as directory:
+            check(executable, Path(directory))
+            print(f"{check.__name__} passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()

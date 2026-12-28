@@ -245,7 +245,20 @@ static bool edit_should_submit_current_buffer(ic_env_t* env, editor_t* eb) {
     return callback(buffer, env->continuation_check_arg);
 }
 
+// History selection, widgets and typeahead can submit without an Enter key event.
+static bool edit_consume_literal_input(ic_env_t* env, editor_t* eb) {
+    if (env->literal_input == NULL ||
+        !env->literal_input(sbuf_string(eb->input), true, env->literal_input_arg)) {
+        return false;
+    }
+    eb->request_submit = false;
+    return true;
+}
+
 static bool edit_prepare_submission(ic_env_t* env, editor_t* eb) {
+    if (edit_consume_literal_input(env, eb)) {
+        return false;
+    }
     bool should_submit = edit_should_submit_current_buffer(env, eb);
     if (should_submit && edit_try_spell_correct_on_enter(env, eb)) {
         should_submit = edit_should_submit_current_buffer(env, eb);
@@ -1007,6 +1020,10 @@ edit_loop_entry:
             }
         }
     } else {
+        if (edit_consume_literal_input(env, &eb)) {
+            initial_requests_submit = false;
+            goto edit_loop_entry;
+        }
         if (!edit_should_submit_current_buffer(env, &eb) && !env->singleline_only) {
             initial_requests_submit = false;
             edit_insert_auto_indented_linefeed(env, &eb);

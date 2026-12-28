@@ -39,9 +39,14 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Added
+
+- Use `cjshopt agent-mode session` to keep a conversation open while you run shell commands. Choose Codex, OpenCode, Antigravity, or another ACP server.
+
 ### Changed
 
 - Agent executors now read the request from standard input. Update executors that expect a final command argument.
+- Shell history now includes submitted agent prompts with their prefixes, including prompts that you send with a key. Avoid secrets in prompts.
 
 ### Fixed
 

@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "agent_mode.h"
+#include "agent_session.h"
 #include "builtin.h"
 #include "builtins_completions_handler.h"
 #include "cjsh_filesystem.h"
@@ -168,7 +169,7 @@ std::string sanitize_for_status(const std::string& text) {
             normalized = ' ';
         }
 
-        if (std::iscntrl(uch) && normalized != ' ') {
+        if (uch < 0x80 && std::iscntrl(uch) && normalized != ' ') {
             continue;
         }
 
@@ -204,7 +205,7 @@ std::string sanitize_for_status(const std::string& text) {
 // Status content is parsed as BBCode. Show commands, paths, and messages as literal
 // text. A value with only control bytes shows them in caret notation.
 std::string literal_status_text(const std::string& text) {
-    std::string sanitized = sanitize_for_status(text);
+    std::string sanitized = sanitize_for_status(prompt::caret_notation(text, true));
     if (sanitized.empty()) {
         sanitized = prompt::caret_notation(text, false);
     }
@@ -916,6 +917,12 @@ const char* create_below_syntax_message_at_cursor(const char* input_buffer, size
         (void)status_message.append(command_hint);
     }
 
+    if (!agent_session::preview().empty()) {
+        if (!status_message.empty()) {
+            status_message.push_back('\n');
+        }
+        status_message += literal_status_text(agent_session::preview());
+    }
     if (status_message.empty()) {
         return nullptr;
     }

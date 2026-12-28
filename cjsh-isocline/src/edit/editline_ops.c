@@ -572,7 +572,8 @@ static bool edit_try_expand_abbreviation(ic_env_t* env, editor_t* eb, bool bound
     }
 
     const char* buffer = sbuf_string(eb->input);
-    if (buffer == NULL) {
+    if (buffer == NULL ||
+        (env->literal_input != NULL && env->literal_input(buffer, false, env->literal_input_arg))) {
         return false;
     }
 

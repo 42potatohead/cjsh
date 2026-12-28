@@ -323,28 +323,32 @@ cjsh-widget accept
 
 ## Agent-assisted command writing
 
-cjsh sends the current buffer to an AI executor that reads standard input. It does not pick a
-provider or store credentials. The executor returns JSON. cjsh shows command suggestions in a menu
-or prints a text answer to a general question.
+For a single request, cjsh sends the current buffer to an executor through standard input.
+The executor returns JSON. cjsh shows suggestions in a menu or prints a text answer.
+Your executor supplies the provider and manages its credentials.
 
 ```bash
 cjshopt agent-mode set \
-  --trigger-prefix '@@ ' \
+  --trigger-prefix 'ask:' \
   --system-prompt 'Prefer portable commands and flag destructive behavior.' \
   --command '/path/to/agent-executor'
 ```
 
 Replace `/path/to/agent-executor` with a command that reads standard input and writes the JSON response.
 
-Then type:
+Type a request with the configured prefix.
 
 ```text
-@@ find the largest files under this directory
+ask: find the largest files under this directory
 ```
 
-Press `Enter`, pick a suggestion with `Up`/`Down`, and press `Tab` or `Enter` to load it into the
-editor for review. `Esc` keeps the original buffer. Press `Alt+A` to invoke the agent on the current
-buffer, or use **Ask agent** from the command palette. Other controls:
+1. Press `Enter` to send the request.
+2. Select a suggestion with `Up` or `Down`.
+3. Press `Tab` or `Enter` to insert the suggestion for review. `Esc` keeps the original buffer.
+4. Press `Enter` again to run the command.
+
+You can also press `Alt+A` or choose **Ask agent** from the command palette.
+Use these commands to inspect or change the configuration.
 
 ```bash
 cjshopt agent-mode status
@@ -354,9 +358,105 @@ cjshopt agent-mode clear --all
 cjshopt agent-mode reset
 ```
 
-Start with `--no-agent` to keep agent mode off even when configured. cjsh sends the protocol,
-configured instructions, and request to the executor's standard input. Existing executors must
-read standard input instead of a final command argument.
+Start cjsh with `--no-agent` to disable both modes during startup. Use `cjshopt agent-mode on` to enable them explicitly.
+An executor must read the protocol, instructions and request from standard input.
+
+## Persistent agent sessions
+
+Use one conversation while you work at the prompt. Install and authenticate the CLI you want to use.
+Choose one command for your shell or add it to `~/.cjshrc`.
+
+```bash
+cjshopt agent-mode session codex
+cjshopt agent-mode session opencode
+cjshopt agent-mode session agy
+cjshopt agent-mode session acp --command '/path/to/server acp'
+```
+
+The first message starts the server in the current directory. Startup and noninteractive commands do not start it.
+Type `@@` before a message or press `Alt+G` to send the current buffer.
+The following example uses one conversation across two requests.
+
+```text
+@@ identify the test for alias expansion
+git status --short
+@@ explain the first assertion in that test
+```
+
+cjsh sends the message as text. The intervening shell command and its output stay in the terminal.
+Replies appear above the editor. During a foreground command, cjsh reads the server pipes and waits to display replies.
+The status line previews unfinished text. cjsh reports excess output that it omits.
+
+!!! warning "History and tool access"
+    Shell history includes submitted prompts from both modes, with their prefixes. Avoid secrets in prompts.
+    The server inherits the environment and can read or change files under its own policy.
+    It can run a tool without asking cjsh for approval. Check the server policy before you send a prompt.
+    Avoid editing the same files as the agent.
+
+### Control a conversation
+
+| Action | Effect |
+| --- | --- |
+| `cjshopt agent-mode status` | Show the harness, directory, state, session ID, pending requests and controls. The server can also report its model and ACP commands. |
+| `cjshopt agent-mode interrupt` | Request cancellation of the active turn. Wait for confirmation from the server. `Ctrl+C` still controls the editor or foreground job. |
+| `cjshopt agent-mode stop` | End the session. The next message starts a new conversation in the current directory. |
+| `cjshopt agent-mode session off` | End the session and remove its settings. Keep the one-shot executors. |
+| `cjshopt agent-mode off` | Stop the server and disable both modes. `on` restores their settings. |
+| `cjshopt agent-mode reset` | Stop the server and clear both configurations. Restore the default one-shot key. |
+
+The session keeps its original directory after `cd`. cjsh shows that directory when it differs.
+Stop the session before you switch projects or change its settings.
+To resume a conversation, return to its original directory and use its ID from `status`.
+
+```bash
+cjshopt agent-mode session codex --resume THREAD_ID
+```
+
+cjsh checks the saved directory before it sends a message. It uses the resume ID once.
+The server restores context without printing the old transcript. If the session disconnects, check any file changes before you retry.
+cjsh never resends a request automatically.
+
+### Choose a prefix, keys or model
+
+```bash
+cjshopt agent-mode session codex --trigger-prefix 'talk:' --key F3 --review-key F4
+cjshopt agent-mode session agy --model MODEL_ID
+```
+
+Choose a different prefix if a one-shot executor already uses `@@`. The longest matching prefix wins.
+The keys must differ from each other and the one-shot key. Use `--command` to specify a server and its arguments.
+cjsh passes an argument vector directly to the server. It does not interpret shell operators in that command.
+Use `--model` to request a specific model. Check the requested model and resume ID with `cjshopt agent-mode status` before the first message.
+If the server cannot select the model, cjsh withholds the prompt.
+Without that option the server chooses its default, which can differ from its interactive CLI.
+
+Both keys and typed prefixes create recallable history entries. A one-shot executor without an explicit prefix uses `@ ` for recall.
+cjsh adds another `@` if a prefix already uses that name. Normal history filters and duplicate rules apply.
+Use `Up` or `Ctrl+R` to recall a prompt with the same configuration.
+If the server is busy, cjsh keeps your draft. If it rejects a message, press `Alt+V` at an empty prompt to recover it.
+
+### Review a request
+
+1. Read the request ID, action and scope above the prompt.
+2. Press `Alt+V` to review the oldest pending request.
+3. Choose a response. The default leaves the request pending.
+4. To confirm a grant, press the review key again as your next key.
+
+Ordinary typing and pasted text cannot approve requests. A command or patch grant applies once.
+A Codex permission grant applies to the current turn. cjsh offers no permanent grant.
+cjsh displays single-choice questions separately and declines unsupported forms, including secret input.
+
+### Server differences
+
+| Server | During an active turn | Recovery and controls |
+| --- | --- | --- |
+| [Codex App Server](https://learn.chatgpt.com/docs/app-server) 0.180.0 | Send a steering message to the current turn. | Resume a saved thread. Review commands, patches and permissions separately. |
+| [OpenCode ACP](https://opencode.ai/docs/cli/acp/) 2.5.1 | Keep the draft until the turn ends. | Resume a listed session. In testing, a denied tool ended the turn as cancelled. |
+| [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/) 1.6.4 | Send a steering message. | Resume a listed CLI session. The test server ran workspace commands without an approval request. |
+| Other [ACP servers](https://agentclientprotocol.com/protocol/v1/prompt-turn) | Keep the draft until the turn ends. | Require ACP v1 over standard input and output. Resume requires a directory listing and load or resume support. |
+
+cjsh displays the text, tool events and file changes that the server supplies. The native CLI retains its full-screen panels and pickers.
+Use the native CLI for attachments and other interactive forms. cjsh offers no ACP client file or terminal services.
 
 ## Open the buffer in a browser
 

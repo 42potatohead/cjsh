@@ -521,6 +521,12 @@ if(Python3_Interpreter_FOUND)
     )
 
     cjsh_add_test(
+        NAME persistent_agent_interactive_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_persistent_agent.py"
+                $<TARGET_FILE:cjsh>
+    )
+
+    cjsh_add_test(
         NAME browser_interactive_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_browser_interactive.py"
                 $<TARGET_FILE:cjsh>
@@ -657,6 +663,7 @@ if(Python3_Interpreter_FOUND)
             build_system_configuration_tests:380
             completion_tests:70
             agent_mode_interactive_tests:60
+            persistent_agent_interactive_tests:50
             completion_round_trip_tests:55
             isocline_input_scrollbar_tests:45
             completion_latency_tests:42

@@ -174,8 +174,9 @@ void ic_notify_resize(void);
 /// and deferred until an open menu or bracketed paste finishes.
 void ic_notify_readline(void);
 
-/// Return a number that changes each time the editor reads a key or event.
-/// Returns 0 when no terminal input exists. Completers use it to tell key presses apart.
+/// Return a number that changes when the editor reads input. Exclude background readline
+/// notifications. Returns 0 when no terminal input exists. Completers use it to tell key presses
+/// apart.
 unsigned long ic_key_serial(void);
 
 typedef void(ic_readline_event_fun_t)(void* arg);
@@ -1279,6 +1280,11 @@ bool ic_enable_brace_insertion(bool enable);
 /// Set matching brace pairs for automatic insertion.
 /// Pass \a NULL for the default `()[]{}\"\"''`
 void ic_set_insertion_braces(const char* brace_pairs);
+
+/// Return true to protect literal input from abbreviation expansion.
+/// When submit is true, return true if the application consumed the submission.
+typedef bool(ic_literal_input_fun_t)(const char* input, bool submit, void* arg);
+void ic_set_literal_input_callback(ic_literal_input_fun_t* callback, void* arg);
 
 /// Register or update a fish-style abbreviation.
 /// Abbreviations expand when the trigger is followed by a space, newline, or when

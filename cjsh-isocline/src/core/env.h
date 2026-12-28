@@ -176,6 +176,8 @@ struct ic_env_s {
     char* vi_yank_buffer;  // last yanked or deleted text in modal Vi mode
 
     ic_abbreviation_entry_t* abbreviations;
+    ic_literal_input_fun_t* literal_input;
+    void* literal_input_arg;
     ssize_t abbreviation_count;
     ssize_t abbreviation_capacity;
 

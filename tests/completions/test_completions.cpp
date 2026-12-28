@@ -4531,6 +4531,21 @@ static bool test_builtin_docs() {
     EXPECT_TRUE(has_entry(agent_mode_doc, "reset", builtin_completions::EntryKind::Subcommand),
                 test_name, "agent-mode should include reset subcommand");
 
+    for (const auto* command : {"session", "interrupt", "stop"}) {
+        EXPECT_TRUE(has_entry(agent_mode_doc, command, builtin_completions::EntryKind::Subcommand),
+                    test_name, "agent-mode should include session commands");
+    }
+    const auto* session_doc =
+        builtin_completions::lookup_builtin_command_doc("cjshopt-agent-mode-session");
+    EXPECT_TRUE(session_doc != nullptr, test_name,
+                "agent-mode session should explain the harnesses");
+    if (session_doc) {
+        for (const auto* harness : {"codex", "opencode", "agy", "acp", "off"}) {
+            EXPECT_TRUE(has_entry(session_doc, harness, builtin_completions::EntryKind::Subcommand),
+                        test_name, "agent-mode session should include each harness");
+        }
+    }
+
     const auto* agent_mode_set_doc =
         builtin_completions::lookup_builtin_command_doc("cjshopt-agent-mode-set");
     EXPECT_TRUE(agent_mode_set_doc != nullptr, test_name,

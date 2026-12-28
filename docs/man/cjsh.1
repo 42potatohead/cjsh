@@ -362,6 +362,41 @@ shows the key-binding summary.
 Use
 .B cjshopt keybind profile set vi
 for modal Vi editing.
+.PP
+Use
+.B cjshopt agent\-mode session codex
+to configure a persistent conversation.
+Other choices include
+.BR opencode ,
+.BR agy ,
+and
+.BR "acp \-\-command 'server command'" .
+Type
+.B @@
+before a message or press
+.B Alt+G
+to send the current buffer.
+The first message starts the server in the current directory.
+The server keeps that directory after you change directories.
+Press
+.B Alt+V
+to review requests that the server sends.
+The server can run tools under its own permission policy.
+Use
+.B cjshopt agent\-mode status
+to inspect the session,
+.B cjshopt agent\-mode interrupt
+to cancel the current turn, or
+.B cjshopt agent\-mode stop
+to end the session.
+.PP
+.B Alt+A
+uses a one\-shot executor.
+Shell history includes submitted prompts from both modes with their prefixes.
+Avoid secrets in prompts.
+Run
+.B cjshopt agent\-mode \-\-help
+for all options.
 .SH FILES
 Each native configuration file also has an alternate location under
 .I ~/.config/cjsh/

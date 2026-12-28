@@ -1,0 +1,1038 @@
+/*
+  agent_session.cpp
+
+  This file is part of cjsh, CJ's Shell
+
+  MIT License
+
+  Copyright (c) 2026 Caden Finley
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+*/
+
+#include "agent_session.h"
+
+#include <sys/types.h>
+#include <unistd.h>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "agent_json.h"
+#include "agent_review.h"
+#include "agent_transport.h"
+#include "isocline.h"
+#include "main_loop.h"
+#include "prompt.h"
+#include "unicode.h"
+
+namespace agent_session {
+namespace {
+using agent_json::quote;
+using agent_json::Value;
+
+constexpr size_t max_line = 16384;
+constexpr size_t max_transcript = 256 * 1024;
+
+std::string request_key(const Value& id) {
+    return id.is('"') ? quote(id.text) : std::string(id.raw);
+}
+
+struct Stream {
+    std::string fragment;
+    size_t received{0};
+    bool published{false};
+    enum class Escape : std::uint8_t {
+        Text,
+        Start,
+        Csi,
+        String,
+        EndString
+    };
+    Escape escape{Escape::Text};
+
+    // Keep escape state across deltas so an OSC payload never becomes visible text.
+    std::string clean(std::string_view input) {
+        std::string result;
+        while (!input.empty()) {
+            unicode_codepoint_t c;
+            ssize_t size;
+            if (!unicode_decode_utf8(reinterpret_cast<const uint8_t*>(input.data()),
+                                     static_cast<ssize_t>(input.size()), &c, &size)) {
+                input.remove_prefix(1);
+                continue;
+            }
+            const auto bytes = input.substr(0, static_cast<size_t>(size));
+            input.remove_prefix(bytes.size());
+            if (escape == Escape::String || escape == Escape::EndString) {
+                if (c == 7 || c == 0x9c || (escape == Escape::EndString && c == '\\')) {
+                    escape = Escape::Text;
+                } else {
+                    escape = c == 27 ? Escape::EndString : Escape::String;
+                }
+            } else if (c == 27) {
+                escape = Escape::Start;
+            } else if (escape == Escape::Csi) {
+                if (c >= 0x40 && c <= 0x7e) {
+                    escape = Escape::Text;
+                }
+            } else if (escape == Escape::Start || (c >= 0x80 && c < 0xa0)) {
+                if (c >= 0x80) {
+                    c -= 0x40;
+                }
+                if (c == '[') {
+                    escape = Escape::Csi;
+                } else if (c == ']' || c == 'P' || c == '_' || c == '^' || c == 'X') {
+                    escape = Escape::String;
+                } else {
+                    escape = Escape::Text;
+                }
+            } else if (!unicode_is_control_codepoint(c) || c == '\n' || c == '\t') {
+                result += bytes;
+            }
+        }
+        return result;
+    }
+};
+
+std::string working_directory() {
+    std::error_code error;
+    auto path = std::filesystem::current_path(error);
+    return error ? std::string() : path.string();
+}
+
+std::string preview_text;
+
+struct Session {
+    explicit Session(const Config& config)
+        : harness(config.harness),
+          label("[" + harness + "] "),
+          directory(working_directory()),
+          review_key(config.review_key),
+          acp(config.acp),
+          steering(config.steering),
+          model(config.model) {
+    }
+
+    const pid_t owner{getpid()};
+    const std::string harness;
+    const std::string label;
+    const std::string directory;
+    const std::string review_key;
+    std::string previous_directory;
+    Transport transport;
+    std::mutex mutex;
+    std::string resume_id;
+    std::string thread;
+    std::string turn;
+    std::string request;
+    std::string request_id;
+    std::string interrupt_id;
+    unsigned sequence{0};
+    bool failed{false};
+    bool cancelling{false};
+    std::string query, entry, draft;
+    const bool acp;
+    const bool steering;
+    std::string model;
+    std::string restore_method, last_cursor, commands;
+    std::deque<std::string> saved_entries;
+    std::deque<std::string> lines;
+    size_t queued{0};
+    bool omitted{false};
+    bool wake_pending{false};
+    std::map<std::string, Stream> streams;
+    std::string preview;
+    std::deque<Review> pending;
+    std::map<std::string, std::string> changes;
+    unsigned review_serial{0};
+    unsigned armed{0};
+    unsigned long confirm_key{0};
+    size_t confirm_choice{0};
+
+    void notice(std::string_view text) {
+        lines.push_back(label + prompt::caret_notation(text, true));
+        queued += lines.back().size();
+    }
+
+    void line(std::string_view text) {
+        if (omitted) {
+            return;
+        }
+        if (text.size() > max_line || lines.size() >= 1024 ||
+            queued + text.size() > max_transcript) {
+            omitted = true;
+            notice("cjsh omitted excess output.");
+        } else {
+            notice(text);
+        }
+    }
+
+    void append(Stream& stream, std::string_view raw) {
+        stream.received += raw.size();
+        const std::string clean = stream.clean(raw);
+        std::string_view text(clean);
+        while (!text.empty()) {
+            const size_t end = text.find('\n');
+            auto part = text.substr(0, end);
+            while (stream.fragment.size() + part.size() > max_line) {
+                size_t cut = max_line - stream.fragment.size();
+                while (cut > 0 && (part[cut] & 0xc0) == 0x80) {
+                    --cut;
+                }
+                stream.fragment.append(part.substr(0, cut));
+                line(stream.fragment);
+                stream.published = true;
+                stream.fragment.clear();
+                part.remove_prefix(cut);
+            }
+            stream.fragment.append(part);
+            if (end == std::string_view::npos) {
+                break;
+            }
+            line(stream.fragment);
+            stream.published = true;
+            stream.fragment.clear();
+            text.remove_prefix(end + 1);
+        }
+        const auto& fragment = stream.fragment;
+        size_t start = fragment.size() > 120 ? fragment.size() - 120 : 0;
+        while (start < fragment.size() && (fragment[start] & 0xc0) == 0x80) {
+            ++start;
+        }
+        preview = fragment.empty() ? "" : label + fragment.substr(start);
+    }
+
+    void finish(Stream& stream, std::string_view final_text = {}) {
+        // A final item can revise text that still occupies only the status preview.
+        if (!stream.published && !final_text.empty()) {
+            stream = {};
+        }
+        if (final_text.size() > stream.received) {
+            append(stream, final_text.substr(stream.received));
+        }
+        if (!stream.fragment.empty()) {
+            line(stream.fragment);
+        }
+        preview.clear();
+    }
+
+    void flush() {
+        for (auto& [id, stream] : streams) {
+            finish(stream);
+        }
+        streams.clear();
+        changes.clear();
+        pending.clear();
+        armed = 0;
+    }
+
+    void reject() {
+        if (!entry.empty()) {
+            draft = std::move(entry);
+            entry.clear();
+            query.clear();
+            notice("Press " + review_key + " on an empty prompt to recover your draft.");
+        }
+        request.clear();
+        request_id.clear();
+    }
+
+    void wake_editor() {
+        if (!wake_pending) {
+            wake_pending = true;
+            ic_notify_readline();
+        }
+    }
+
+    bool fail() {
+        failed = true;
+        flush();
+        reject();
+        notice("Session lost. Check any changes before you start another session.");
+        wake_editor();
+        return false;
+    }
+
+    bool send(const std::string& json) {
+        return transport.send(acp ? "{\"jsonrpc\":\"2.0\"," + json.substr(1) : json) || fail();
+    }
+
+    bool rpc(const std::string& method, const std::string& params) {
+        request = method;
+        request_id = std::to_string(++sequence);
+        return send("{\"id\":" + request_id + ",\"method\":" + quote(method) +
+                    ",\"params\":" + params + "}");
+    }
+
+    bool same_directory(const std::string& cwd) const {
+        std::error_code error;
+        return !cwd.empty() && cwd.front() == '/' && cwd.find('\0') == std::string::npos &&
+               std::filesystem::equivalent(cwd, directory, error);
+    }
+
+    bool prompt() {
+        if (acp) {
+            if (!rpc("session/prompt",
+                     "{\"sessionId\":" + quote(thread) +
+                         ",\"prompt\":[{\"type\":\"text\",\"text\":" + quote(query) + "}]}")) {
+                return false;
+            }
+            if (turn.empty()) {
+                turn = request_id;
+            }
+            return true;
+        }
+        std::string params = "{\"threadId\":" + quote(thread) +
+                             ",\"input\":[{\"type\":\"text\",\"text\":" + quote(query) + "} ]";
+        if (!turn.empty()) {
+            params += ",\"expectedTurnId\":" + quote(turn);
+        }
+        return rpc(turn.empty() ? "turn/start" : "turn/steer", params + "}");
+    }
+
+    void accept() {
+        if (!entry.empty()) {
+            saved_entries.push_back(std::move(entry));
+            entry.clear();
+        }
+        query.clear();
+        request.clear();
+        request_id.clear();
+    }
+
+    void finish_turn(const std::string& status) {
+        flush();
+        notice(status == "completed"     ? "Turn completed."
+               : status == "interrupted" ? "Turn interrupted."
+                                         : "Turn failed.");
+        turn.clear();
+        cancelling = false;
+        interrupt_id.clear();
+    }
+
+    bool acp_response(const Value& message) {
+        const auto id = message["id"].raw;
+        const auto& result = message["result"];
+        if (id == turn && !turn.empty()) {
+            // Either outstanding ACP prompt can finish first during steering.
+            if (request == "session/prompt" && request_id != turn) {
+                turn = request_id;
+                return true;
+            }
+            if (request_id == turn) {
+                if (result.is('{')) {
+                    accept();
+                } else {
+                    reject();
+                }
+            }
+            const auto& reason = result["stopReason"].text;
+            if (message["error"]["code"].raw == "-32000") {
+                line("Sign in to the harness before you send a prompt.");
+            }
+            if (reason != "end_turn" && reason != "cancelled" && !reason.empty()) {
+                line("Stop reason " + reason);
+            }
+            finish_turn(reason == "end_turn"    ? "completed"
+                        : reason == "cancelled" ? "interrupted"
+                                                : "failed");
+            return true;
+        }
+        if (id != request_id) {
+            return true;
+        }
+        if (request == "session/prompt") {
+            if (result.is('{')) {
+                accept();
+            } else {
+                reject();
+                notice("The harness rejected the steering message.");
+            }
+            return true;
+        }
+        if (!result.is('{')) {
+            if (message["error"]["code"].raw == "-32000") {
+                notice("Sign in to the harness before you start a session.");
+            }
+            return fail();
+        }
+        const auto context = "\"cwd\":" + quote(directory);
+        if (request == "initialize") {
+            if (result["protocolVersion"].raw != "1") {
+                return fail();
+            }
+            if (resume_id.empty()) {
+                return rpc("session/new", "{" + context + ",\"mcpServers\":[]}");
+            }
+            const auto& capabilities = result["agentCapabilities"];
+            const auto& sessions = capabilities["sessionCapabilities"];
+            if (sessions["resume"].is('{')) {
+                restore_method = "session/resume";
+            } else if (capabilities["loadSession"].raw == "true") {
+                restore_method = "session/load";
+            }
+            if (restore_method.empty() || !sessions["list"].is('{')) {
+                notice("The harness cannot verify and resume this session.");
+                return fail();
+            }
+            return rpc("session/list", "{" + context + "}");
+        }
+        if (request == "session/list") {
+            for (const auto& session : result["sessions"].items) {
+                if (session["sessionId"].text == resume_id && same_directory(session["cwd"].text)) {
+                    return rpc(restore_method, "{" + context + ",\"sessionId\":" +
+                                                   quote(resume_id) + ",\"mcpServers\":[]}");
+                }
+            }
+            const auto& cursor = result["nextCursor"].text;
+            if (!cursor.empty() && cursor.size() <= 1024 && cursor != last_cursor) {
+                last_cursor = cursor;
+                return rpc("session/list", "{" + context + ",\"cursor\":" + quote(cursor) + "}");
+            }
+            notice("The harness did not list this session in the current directory.");
+            return fail();
+        }
+        if (request == "session/set_model") {
+            return prompt();
+        }
+        const auto& returned_id = result["sessionId"].text;
+        if ((!returned_id.empty() && !resume_id.empty() && returned_id != resume_id) ||
+            (!result["cwd"].text.empty() && !same_directory(result["cwd"].text))) {
+            notice("The harness returned a different session or directory.");
+            return fail();
+        }
+        thread = resume_id.empty() ? returned_id : resume_id;
+        if (thread.empty() || thread.size() > 256) {
+            return fail();
+        }
+        if (!resume_id.empty()) {
+            notice("Resumed the saved session without replaying its transcript.");
+        }
+        const auto& models = result["models"];
+        const auto& current = models["currentModelId"].text;
+        if (model.empty()) {
+            model = current.substr(0, 256);
+        } else if (model != current) {
+            const auto& available = models["availableModels"].items;
+            if (std::none_of(available.begin(), available.end(), [&](const Value& option) {
+                    return option["modelId"].text == model;
+                })) {
+                notice("The harness did not offer the requested model.");
+                return fail();
+            }
+            return rpc("session/set_model",
+                       "{\"sessionId\":" + quote(thread) + ",\"modelId\":" + quote(model) + "}");
+        }
+        return prompt();
+    }
+
+    bool acp_event(const Value& params) {
+        if (thread.empty() || thread != params["sessionId"].text) {
+            return true;
+        }
+        const auto& update = params["update"];
+        const auto& kind = update["sessionUpdate"].text;
+        if (kind == "available_commands_update") {
+            commands.clear();
+            for (const auto& command : update["availableCommands"].items) {
+                const auto& name = command["name"].text;
+                if (!name.empty() && commands.size() + name.size() < 2048) {
+                    commands += " /" + name;
+                }
+            }
+            return true;
+        }
+        if (turn.empty()) {
+            return true;
+        }
+        if (request_id == turn) {
+            accept();
+        }
+        const auto& content = update["content"];
+        if (kind == "agent_message_chunk" && content["type"].text == "text") {
+            append(streams["reply"], content["text"].text);
+        } else if (kind == "tool_call" || kind == "tool_call_update") {
+            if (streams.count("reply")) {
+                finish(streams["reply"]);
+                streams.erase("reply");
+            }
+            const auto& title = update["title"].text;
+            const auto& status = update["status"].text;
+            if (!title.empty() || !status.empty()) {
+                line("Tool " + (title.empty() ? update["toolCallId"].text : title) + " " + status);
+            }
+            for (const auto& block : content.items) {
+                const auto& type = block["type"].text;
+                if (type == "content" && block["content"]["type"].text == "text") {
+                    Stream output;
+                    append(output, block["content"]["text"].text);
+                    finish(output);
+                } else if (type == "diff") {
+                    line("File " + quote(block["path"].text));
+                    for (const auto* field : {"oldText", "newText"}) {
+                        std::string_view text = block[field].text;
+                        while (!text.empty() && !omitted) {
+                            const size_t end = text.find('\n');
+                            line(std::string(field[0] == 'o' ? "-" : "+") +
+                                 std::string(text.substr(0, end)));
+                            text.remove_prefix(end == std::string_view::npos ? text.size()
+                                                                             : end + 1);
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    bool response(const Value& message) {
+        if (acp) {
+            return acp_response(message);
+        }
+        const auto id = message["id"].raw;
+        const auto& result = message["result"];
+        if (id == interrupt_id) {
+            if (!message["error"].raw.empty()) {
+                cancelling = false;
+                notice("The harness did not accept the interrupt.");
+            }
+            interrupt_id.clear();
+            return true;
+        }
+        if (id != request_id) {
+            return true;
+        }
+        if (!result.is('{')) {
+            if (request == "turn/steer" || request == "turn/start") {
+                reject();
+                notice("The harness rejected the message.");
+                return true;
+            }
+            return fail();
+        }
+        const std::string model_override = model.empty() ? "" : ",\"model\":" + quote(model);
+        if (request == "initialize") {
+            if (!send(R"({"method":"initialized","params":{}})")) {
+                return false;
+            }
+            if (!resume_id.empty()) {
+                return rpc("thread/read",
+                           "{\"threadId\":" + quote(resume_id) + ",\"includeTurns\":false}");
+            }
+            return rpc("thread/start", "{\"cwd\":" + quote(directory) + model_override + "}");
+        }
+        if (request == "thread/read" || request == "thread/resume" || request == "thread/start") {
+            const auto& info = result["thread"];
+            const auto& id = info["id"].text;
+            const auto& cwd = info["cwd"].text;
+            if (id.empty() || id.size() > 256 || (!resume_id.empty() && id != resume_id)) {
+                return fail();
+            }
+            if ((!resume_id.empty() || !cwd.empty()) && !same_directory(cwd)) {
+                notice("The session uses a different directory. cjsh did not send your message.");
+                return fail();
+            }
+            if (request == "thread/read") {
+                return rpc("thread/resume", "{\"threadId\":" + quote(id) +
+                                                ",\"excludeTurns\":true" + model_override + "}");
+            }
+            if (!model.empty() && model != result["model"].text) {
+                notice("The harness did not select the requested model.");
+                return fail();
+            }
+            model = result["model"].text.substr(0, 256);
+            if (request == "thread/resume") {
+                notice("Resumed the saved thread without replaying its transcript.");
+            }
+            thread = id;
+            return prompt();
+        }
+        if (request == "turn/start") {
+            turn = result["turn"]["id"].text;
+            if (turn.empty() || turn.size() > 256) {
+                return fail();
+            }
+        } else if (request == "turn/steer" && (turn.empty() || result["turnId"].text != turn)) {
+            reject();
+            notice("The turn ended before the harness accepted the message.");
+            return true;
+        }
+        accept();
+        return true;
+    }
+
+    bool answer(const Review& review, const std::string& result) {
+        return send("{\"id\":" + review.id + ",\"result\":" + result + "}");
+    }
+
+    bool requested(const Value& message) {
+        const auto& id = message["id"];
+        if (id.raw.size() > 256 ||
+            (!id.is('"') && id.raw.find_first_not_of("-0123456789") != std::string_view::npos)) {
+            return fail();
+        }
+        const auto& params = message["params"];
+        const auto it = changes.find(params["itemId"].text);
+        if (params.raw.size() > max_line) {
+            return fail();
+        }
+        Review review;
+        if (acp && message["method"].text == "session/request_permission") {
+            review = acp_review(params, directory);
+        } else if (!acp) {
+            review = codex_review(message["method"].text, params, directory,
+                                  it == changes.end() ? "" : it->second);
+        }
+        review.id = request_key(id);
+        if (review.cancel.empty()) {
+            line("cjsh declined an unsupported request.");
+            return send("{\"id\":" + review.id +
+                        R"(,"error":{"code":-32601,"message":"Unsupported request"}})");
+        }
+        const bool matches =
+            acp ? params["sessionId"].text == thread
+                : params["turnId"].text == turn && params["threadId"].text == thread;
+        if (turn.empty() || cancelling || !matches || review.choices.empty() ||
+            review.summary.size() > max_line / 2) {
+            line("cjsh cancelled an unsupported or stale request.");
+            return answer(review, review.cancel);
+        }
+        if (pending.size() >= 32 ||
+            std::any_of(pending.begin(), pending.end(),
+                        [&](const Review& existing) { return existing.id == review.id; })) {
+            return fail();
+        }
+        if (acp && request_id == turn) {
+            accept();
+        }
+        review.serial = ++review_serial;
+        review.summary =
+            prompt::caret_notation("Request " + review.id + " " + review.summary, false);
+        pending.push_back(std::move(review));
+        return true;
+    }
+
+    bool patch(const std::string& id, const Value& records, bool complete) {
+        if (changes.size() >= 64 && !changes.count(id)) {
+            return fail();
+        }
+        // A confirmation applies only to the version that the user reviewed.
+        for (auto it = pending.begin(); it != pending.end();) {
+            if (it->patch_id != id) {
+                ++it;
+                continue;
+            }
+            if (!answer(*it, it->cancel)) {
+                return false;
+            }
+            line("The patch changed. cjsh cancelled the earlier request.");
+            it = pending.erase(it);
+        }
+        std::string paths;
+        std::string preview_diff;
+        bool show_preview = true;
+        for (const auto& change : records.items) {
+            if (change["path"].text.empty()) {
+                return fail();
+            }
+            paths += quote(change["path"].text) + " ";
+            if (paths.size() > max_line / 2) {
+                return fail();
+            }
+            if (complete) {
+                line("File " + quote(change["path"].text));
+                Stream diff;
+                append(diff, change["diff"].text);
+                finish(diff);
+            } else if (show_preview) {
+                const auto& diff = change["diff"].text;
+                show_preview = !diff.empty() && diff.size() < 4096;
+                if (show_preview) {
+                    preview_diff += quote(change["path"].text) + " " + quote(diff) + " ";
+                    show_preview = preview_diff.size() < 4096;
+                }
+            }
+        }
+        if (complete) {
+            changes.erase(id);
+        } else {
+            if (!paths.empty()) {
+                paths = show_preview ? preview_diff : paths + "cjsh omitted the patch preview.";
+            }
+            changes[id] = std::move(paths);
+        }
+        return true;
+    }
+
+    bool event(const std::string& method, const Value& params) {
+        if (acp && method == "session/update") {
+            return acp_event(params);
+        }
+        if (!acp && (thread.empty() || params["threadId"].text != thread)) {
+            return true;
+        }
+        if ((acp && method == "$/cancel_request") || (!acp && method == "serverRequest/resolved")) {
+            const auto id = request_key(params["requestId"]);
+            auto it = std::find_if(pending.begin(), pending.end(),
+                                   [&](const Review& review) { return review.id == id; });
+            if (it != pending.end()) {
+                pending.erase(it);
+            }
+            return true;
+        }
+        if (acp) {
+            return true;
+        }
+        if (method == "turn/completed" && !turn.empty() && params["turn"]["id"].text == turn) {
+            finish_turn(params["turn"]["status"].text);
+            return true;
+        }
+        if (turn.empty() || turn != params["turnId"].text) {
+            return true;
+        }
+        const auto& item = params["item"];
+        const auto& id = method == "item/completed" || method == "item/started"
+                             ? item["id"].text
+                             : params["itemId"].text;
+        if (id.empty() || id.size() > 256) {
+            return true;
+        }
+        const auto& type = item["type"].text;
+        if (method == "item/fileChange/patchUpdated") {
+            return patch(id, params["changes"], false);
+        }
+        if (type == "fileChange") {
+            return patch(id, item["changes"], method == "item/completed");
+        }
+        if (method == "item/started") {
+            if (type == "commandExecution") {
+                line("Command " + item["command"].text);
+            } else if (type == "mcpToolCall" || type == "dynamicToolCall" ||
+                       type == "collabAgentToolCall") {
+                line("Tool " + item["tool"].text);
+            } else if (type == "webSearch") {
+                line("Search " + item["query"].text);
+            }
+        } else if (method == "item/agentMessage/delta" ||
+                   method == "item/commandExecution/outputDelta") {
+            if (streams.size() >= 64 && !streams.count(id)) {
+                return fail();
+            }
+            append(streams[id], params["delta"].text);
+        } else if (method == "item/completed") {
+            if (type == "agentMessage" || type == "commandExecution") {
+                finish(streams[id],
+                       item[type == "agentMessage" ? "text" : "aggregatedOutput"].text);
+                streams.erase(id);
+                if (type == "commandExecution" && !item["exitCode"].raw.empty()) {
+                    line("Command exit " + std::string(item["exitCode"].raw));
+                }
+            } else if (type == "mcpToolCall" || type == "dynamicToolCall" ||
+                       type == "collabAgentToolCall") {
+                line("Tool " + item["tool"].text + " " + item["status"].text);
+            }
+        }
+        return true;
+    }
+
+    bool receive(std::string_view frame) {
+        Value message;
+        const bool valid = agent_json::Reader(frame).parse(message) && message.is('{');
+        std::lock_guard<std::mutex> lock(mutex);
+        if (failed) {
+            return false;
+        }
+        bool ok = false;
+        if (!valid || (acp && message["jsonrpc"].text != "2.0")) {
+            ok = fail();
+        } else if (message["method"].is('"')) {
+            if (!message["id"].raw.empty()) {
+                ok = requested(message);
+            } else {
+                ok = event(message["method"].text, message["params"]);
+            }
+        } else if (!message["id"].raw.empty()) {
+            ok = response(message);
+        } else {
+            ok = fail();
+        }
+        wake_editor();
+        return ok;
+    }
+};
+
+struct EndSession {
+    void operator()(Session* session) const {
+        if (session->owner == getpid()) {
+            session->transport.stop();
+            delete session;
+        }
+    }
+};
+
+std::unique_ptr<Session, EndSession> active;
+
+bool owner() {
+    return active && active->owner == getpid();
+}
+
+}  // namespace
+
+bool running() {
+    return owner();
+}
+
+bool owns_child(pid_t pid) {
+    return owner() && active->transport.owns(pid);
+}
+
+void check_child_exit() {
+    if (owner()) {
+        active->transport.terminate_group();
+    }
+}
+
+bool submit(Config& config, const std::string& query, const std::string& entry) {
+    if (query.size() > max_frame / 2 || !agent_json::valid_utf8(query)) {
+        (void)ic_queue_notification(
+            "cjsh cannot send this message. Check its size and UTF-8 encoding.");
+        return false;
+    }
+    const bool start = !active;
+    if (start) {
+        active.reset(new Session(config));
+        if (active->directory.empty() || !agent_json::valid_utf8(active->directory) ||
+            !active->transport.start(
+                config.command, [](std::string_view frame) { return active->receive(frame); })) {
+            active.reset();
+            (void)ic_queue_notification(
+                "cjsh could not start the agent. Check the session command.");
+            return false;
+        }
+    }
+    if (!owner()) {
+        return false;
+    }
+    auto& session = *active;
+    std::lock_guard<std::mutex> guard(session.mutex);
+    if (session.failed || !session.draft.empty()) {
+        (void)ic_queue_notification("Review the unsent message or stop this session.");
+        return false;
+    }
+    if (!session.request.empty() || session.cancelling || session.saved_entries.size() >= 16 ||
+        (!session.steering && !session.turn.empty())) {
+        (void)ic_queue_notification("Agent busy. cjsh kept your draft.");
+        return false;
+    }
+    session.query = query;
+    session.entry = entry;
+    if (start) {
+        session.resume_id.swap(config.resume_id);
+        if (session.acp) {
+            return session.rpc(
+                "initialize",
+                R"({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"cjsh","version":"1"}})");
+        }
+        return session.rpc("initialize",
+                           R"({"clientInfo":{"name":"cjsh","title":"cjsh","version":"1"}})");
+    }
+    return session.prompt();
+}
+
+void drain() {
+    if (!owner()) {
+        return;
+    }
+    auto& session = *active;
+    std::deque<std::string> saved;
+    bool failed;
+    {
+        std::lock_guard<std::mutex> guard(session.mutex);
+        session.wake_pending = false;
+        failed = session.failed;
+        const std::string cwd = working_directory();
+        if (cwd != session.previous_directory) {
+            session.previous_directory = cwd;
+            if (cwd != session.directory) {
+                session.notice("Session directory: " + session.directory);
+            }
+        }
+        size_t bytes = 0;
+        while (!session.lines.empty() && bytes < 32768) {
+            const auto& line = session.lines.front();
+            if (!ic_queue_notification(line.c_str())) {
+                return;
+            }
+            session.queued -= line.size();
+            bytes += line.size();
+            session.lines.pop_front();
+        }
+        saved.swap(session.saved_entries);
+        for (auto& review : session.pending) {
+            if (review.announced) {
+                continue;
+            }
+            if (bytes >= 32768) {
+                ic_notify_readline();
+                break;
+            }
+            const auto message =
+                session.label + review.summary + "  Press " + session.review_key + " to review.";
+            review.announced = ic_queue_notification(message.c_str());
+            bytes += message.size();
+        }
+        if (session.lines.empty()) {
+            session.omitted = false;
+        } else {
+            ic_notify_readline();
+        }
+        preview_text = session.preview;
+        if (!session.pending.empty()) {
+            preview_text = session.label + std::to_string(session.pending.size()) +
+                           " pending. Press " + session.review_key + " to review.";
+        }
+    }
+    for (const auto& entry : saved) {
+        record_agent_query(entry);
+    }
+    if (failed) {
+        session.transport.stop();
+    }
+}
+
+const std::string& preview() {
+    return preview_text;
+}
+
+void review() {
+    if (!owner()) {
+        return;
+    }
+    auto& session = *active;
+    std::unique_lock<std::mutex> guard(session.mutex);
+    if (!session.draft.empty() && ic_get_buffer() && !*ic_get_buffer() &&
+        ic_set_buffer(session.draft.c_str()) && ic_set_cursor_pos(session.draft.size())) {
+        session.draft.clear();
+        preview_text.clear();
+        return;
+    }
+    if (session.pending.empty()) {
+        (void)ic_queue_notification("No request awaits review.");
+        return;
+    }
+    const auto review = session.pending.front();
+    const bool confirm = session.armed == review.serial && ic_key_serial() == session.confirm_key;
+    session.armed = 0;
+    guard.unlock();
+    const size_t choice = confirm ? session.confirm_choice : review.select();
+    if (choice == 0 || choice > review.choices.size()) {
+        return;
+    }
+    guard.lock();
+    if (session.pending.empty() || session.pending.front().serial != review.serial) {
+        (void)ic_queue_notification("This request is no longer pending.");
+        return;
+    }
+    const auto& selected = review.choices[choice - 1];
+    if (selected.grant && !confirm) {
+        const auto summary = review.summary + "\nPress " + session.review_key +
+                             " again to confirm " + selected.label + ".";
+        if (ic_queue_notification(summary.c_str())) {
+            session.armed = review.serial;
+            session.confirm_key = ic_key_serial() + 1;
+            session.confirm_choice = choice;
+        }
+        return;
+    }
+    if (session.answer(review, selected.result)) {
+        session.pending.pop_front();
+    }
+    ic_notify_readline();
+}
+
+bool interrupt() {
+    if (!owner()) {
+        return false;
+    }
+    auto& session = *active;
+    std::lock_guard<std::mutex> guard(session.mutex);
+    if (session.turn.empty() || session.failed || session.cancelling) {
+        return false;
+    }
+    session.cancelling = true;
+    session.armed = 0;
+    while (!session.pending.empty()) {
+        auto review = std::move(session.pending.front());
+        session.pending.pop_front();
+        if (!session.answer(review, review.cancel)) {
+            return false;
+        }
+    }
+    if (session.acp) {
+        return session.send("{\"method\":\"session/cancel\",\"params\":{\"sessionId\":" +
+                            quote(session.thread) + "}}");
+    }
+    session.interrupt_id = std::to_string(++session.sequence);
+    return session.send("{\"id\":" + session.interrupt_id +
+                        ",\"method\":\"turn/interrupt\",\"params\":{\"threadId\":" +
+                        quote(session.thread) + ",\"turnId\":" + quote(session.turn) + "}}");
+}
+
+void stop() {
+    if (owner()) {
+        active->transport.stop();
+        for (const auto& entry : active->saved_entries) {
+            record_agent_query(entry);
+        }
+        active.reset();
+        preview_text.clear();
+    }
+}
+
+std::string status() {
+    if (!owner()) {
+        return "stopped";
+    }
+    auto& session = *active;
+    std::lock_guard<std::mutex> guard(session.mutex);
+    std::string state = session.failed             ? "disconnected"
+                        : session.cancelling       ? "interrupting"
+                        : !session.turn.empty()    ? "running"
+                        : !session.request.empty() ? "starting"
+                                                   : "idle";
+    return state + " in " + prompt::caret_notation(session.directory, false) + "  ID " +
+           prompt::caret_notation(session.thread, false) + "  Pending " +
+           std::to_string(session.pending.size()) +
+           (session.model.empty() ? ""
+                                  : "  Model " + prompt::caret_notation(session.model, false)) +
+           prompt::caret_notation(session.commands, false);
+}
+
+}  // namespace agent_session

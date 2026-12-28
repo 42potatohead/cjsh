@@ -53,6 +53,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -74,8 +75,8 @@ struct tty_s {
     bool is_utf8;
     bool has_term_resize_event;
     volatile sig_atomic_t term_resize_event;
-    volatile sig_atomic_t readline_event;
-    volatile sig_atomic_t readline_wakeup_enabled;
+    atomic_int readline_event;
+    atomic_int readline_wakeup_enabled;
     bool lost_terminal;
     alloc_t* mem;
     code_t pushbuf[TTY_PUSH_MAX];
@@ -87,7 +88,7 @@ struct tty_s {
     bool typeahead_capture_mode;
     bool typeahead_crlf_swapped;
     long esc_initial_timeout;
-    unsigned long key_serial;  // counts the codes that tty_read_timeout returned
+    unsigned long key_serial;  // Exclude asynchronous readline notifications.
 
     long esc_timeout;
     struct termios orig_ios;
@@ -259,7 +260,9 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code);
 ic_private bool tty_read_timeout(tty_t* tty, long timeout_ms, code_t* code) {
     const bool read = tty_read_timeout_code(tty, timeout_ms, code);
     if (read) {
-        tty->key_serial++;
+        if (*code != KEY_EVENT_READLINE) {
+            tty->key_serial++;
+        }
         // A key proves focus even when the terminal lost a focus-in report. Mouse events do
         // not, because some terminals report the wheel over an unfocused window.
         const code_t base = KEY_NO_MODS(*code);
@@ -286,8 +289,8 @@ static bool tty_read_timeout_code(tty_t* tty, long timeout_ms, code_t* code) {
     while (true) {
         tty_clear_last_mouse_event(tty);
 
-        if (!tty->paste_mode && tty->readline_event != 0) {
-            tty->readline_event = 0;
+        if (!tty->paste_mode && tty->readline_event != 0 &&
+            atomic_exchange(&tty->readline_event, 0) != 0) {
             tty_drain_wakeup_pipe(tty);
             *code = KEY_EVENT_READLINE;
             return true;
@@ -659,6 +662,8 @@ static bool tty_init_utf8(tty_t* tty) {
 ic_private tty_t* tty_new(alloc_t* mem, int fd_in) {
     tty_t* tty = mem_zalloc_tp(mem, tty_t);
     tty->mem = mem;
+    tty->readline_event = 0;
+    tty->readline_wakeup_enabled = 0;
     tty->fd_in = (fd_in < 0 ? STDIN_FILENO : fd_in);
     tty->lost_terminal = false;
 #if defined(__APPLE__)

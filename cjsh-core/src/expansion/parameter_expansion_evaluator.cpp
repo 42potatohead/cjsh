@@ -28,6 +28,7 @@
 
 #include "parameter_expansion_evaluator.h"
 #include "arithmetic_evaluator.h"
+#include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
@@ -68,6 +69,9 @@ constexpr auto kPatternMetaFlags = [] {
 
 bool is_literal_pattern(std::string_view pattern) {
     // Quoted, escaped and glob patterns still need the shell pattern matcher.
+    if (syntax::may_have_zsh_pattern(pattern)) {
+        return false;
+    }
     return std::all_of(pattern.begin(), pattern.end(), [](char ch) {
         return kPatternMetaFlags[static_cast<unsigned char>(ch)] == 0;
     });

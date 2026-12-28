@@ -39,6 +39,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -60,20 +61,23 @@
 
 namespace {
 
-bool has_zsh_alternation_group(std::string_view text) {
-    if (shell && shell->get_shell_option(ShellOption::ShGlob)) {
-        return false;
-    }
+bool has_zsh_pattern(std::string_view text) {
+    const bool groups = !shell || !shell->get_shell_option(ShellOption::ShGlob);
     size_t depth = 0;
     bool escaped = false;
-    for (const char ch : text) {
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char ch = text[i];
         if (escaped) {
             escaped = false;
         } else if (ch == '\\') {
             escaped = true;
         } else if (ch == '\x1f') {
             escaped = true;
-        } else if (ch == '(') {
+        } else if ((ch == '<' && groups && syntax::zsh_number_pattern_size(text.substr(i))) ||
+                   ((ch == '#' || ch == '^' || (ch == '~' && i != 0 && i + 1 < text.size())) &&
+                    shell && shell->get_shell_option(ShellOption::Extglob))) {
+            return true;
+        } else if (ch == '(' && groups) {
             ++depth;
         } else if (ch == ')' && depth > 0) {
             --depth;
@@ -182,8 +186,9 @@ std::vector<std::string> split_pattern_list(const std::string& text, char delimi
         if (ch == '[') {
             const size_t close = bracket_end(text, i);
             length = close == std::string::npos ? 1 : close + 1 - i;
-        } else if (ch == '(' && i > 0 && config::extglob_enabled &&
-                   std::string_view("?*+@!").find(text[i - 1]) != std::string_view::npos) {
+        } else if (ch == '(' && (delimiter == '~' || (i > 0 && config::extglob_enabled &&
+                                                      std::string_view("?*+@!").find(text[i - 1]) !=
+                                                          std::string_view::npos))) {
             ++depth;
         } else if (ch == ')' && depth > 0) {
             --depth;
@@ -256,7 +261,7 @@ bool component_has_wildcards(const std::string& text) {
 }
 
 bool component_has_extglob(const std::string& text) {
-    if (config::is_zsh_mode() && has_zsh_alternation_group(text)) {
+    if (config::is_zsh_mode() && has_zsh_pattern(text)) {
         return true;
     }
     if (!config::extglob_enabled) {
@@ -822,7 +827,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             break;
         }
     }
-    if (config::is_zsh_mode() && has_zsh_alternation_group(pattern)) {
+    if (config::is_zsh_mode() && has_zsh_pattern(pattern)) {
         has_wildcards = true;
     }
 
@@ -838,7 +843,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const auto qualifies = [qualifiers](char flag) {
         return qualifiers.find(flag) != std::string_view::npos;
     };
-    const std::string matching_pattern =
+    std::string matching_pattern =
         qualifiers.empty()
             ? preserve_quoted_glob_chars(pattern)
             : preserve_quoted_glob_chars(pattern.substr(0, pattern.size() - qualifiers.size() - 2));
@@ -848,6 +853,17 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         return result;
     }
 
+    // A top-level Zsh exclusion matches the complete path, including directory separators.
+    std::vector<std::string> excluded_paths;
+    if (config::is_zsh_mode() && shell && shell->get_shell_option(ShellOption::Extglob) &&
+        matching_pattern.find('~') != std::string::npos) {
+        auto parts = split_pattern_list(matching_pattern, '~');
+        if (parts.size() > 1 && !parts.front().empty() && !parts.back().empty()) {
+            matching_pattern = std::move(parts.front());
+            excluded_paths.assign(std::make_move_iterator(parts.begin() + 1),
+                                  std::make_move_iterator(parts.end()));
+        }
+    }
     const bool non_posix = !config::is_posix_mode();
     const bool globstar_enabled =
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Globstar);
@@ -881,6 +897,19 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     };
 
     auto filter_matches = [&](std::vector<std::string> candidates) -> std::vector<std::string> {
+        if (!excluded_paths.empty()) {
+            PatternMatcher matcher;
+            const auto exclude = [&](const std::string& path) {
+                return std::any_of(
+                    excluded_paths.begin(), excluded_paths.end(),
+                    [&](const auto& item) { return matcher.matches_pattern(path, item); });
+            };
+            candidates.erase(std::remove_if(candidates.begin(), candidates.end(), exclude),
+                             candidates.end());
+            if (candidates.empty()) {
+                return finish_no_match();
+            }
+        }
         if (qualifiers.find_first_of("./@*x") != std::string_view::npos) {
             const auto reject = [&](const std::string& path) {
                 struct stat info{};

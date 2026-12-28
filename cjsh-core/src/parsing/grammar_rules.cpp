@@ -145,6 +145,19 @@ std::string_view zsh_parameter_flags(std::string_view& expr) {
     return flag;
 }
 
+// A Zsh numeric range is part of a word, even where '<' can start a redirection.
+size_t zsh_number_pattern_size(std::string_view text) {
+    if (text.empty() || text.front() != '<') {
+        return 0;
+    }
+    const auto dash = text.find_first_not_of("0123456789", 1);
+    if (dash == std::string_view::npos || text[dash] != '-') {
+        return 0;
+    }
+    const auto end = text.find_first_not_of("0123456789", dash + 1);
+    return end != std::string_view::npos && text[end] == '>' ? end + 1 : 0;
+}
+
 bool is_zsh_glob_qualifier(std::string_view suffix) {
     return suffix.size() > 2 && suffix.front() == '(' && suffix.back() == ')' &&
            suffix.substr(1, suffix.size() - 2).find_first_not_of("./@*xDN") ==

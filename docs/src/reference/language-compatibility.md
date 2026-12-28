@@ -691,6 +691,16 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - `APPEND_CREATE` lets `>>` create a file with `NO_CLOBBER`. `CLOBBER_EMPTY` lets `>` replace an empty regular file.
 - After a successful `[[ text =~ pattern ]]` test, `$MATCH` contains the match and `$match` contains the captures.
 - Use `**/*.txt` to search the current directory and its subdirectories. This pattern does not follow directory symlinks.
+- Use `<->` to match one or more digits. Use `<4-9>` to match a number from 4 through 9.
+- With `EXTENDED_GLOB`, `a#` matches zero or more copies of `a`. Use `a##` for one or more copies.
+- With `EXTENDED_GLOB`, use `^pat` to exclude a pattern or `left~right` to remove matches for `right`.
+  Use `*~a~b` to exclude both `a` and `b`. The first tilde in `a~~b` is literal.
+  In filename generation, a top-level exclusion tests the entire path.
+- Use `(#i)` to ignore case in literal letters. Use `(#l)` to match lowercase letters in either case. Use `(#I)` to restore case sensitivity.
+- Use `(#s)` and `(#e)` to match the start and end of a value.
+- Use `(#b)` and `(#B)` with `EXTENDED_GLOB` to start and stop capture of parenthesized patterns.
+  Read `match`, `mbegin`, and `mend` for each capture and its character positions.
+  Use `(#m)` to record the whole match in `MATCH`, `MBEGIN`, and `MEND`.
 - Use `setopt KSH_GLOB` to enable KornShell pattern groups such as `@(one|two)`.
 - Use `print -l -- "$@"` to print one argument per line.
 - Apply `:h`, `:t`, `:r`, `:e`, `:l`, and `:u` to parameters. For example, `${path:t:r}` removes the directory and final extension.

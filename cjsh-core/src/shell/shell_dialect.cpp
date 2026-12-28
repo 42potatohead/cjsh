@@ -157,7 +157,7 @@ int syntax_error_status(bool sourced_file) {
     if (is_zsh_mode()) {
         return sourced_file ? 126 : 1;
     }
-    return is_ksh_mode() ? 3 : 2;
+    return 2;
 }
 
 void set_posix_mode(bool enabled) {
@@ -179,12 +179,6 @@ std::optional<ShellDialect> parse_shell_dialect(std::string_view name) {
     if (name == "bash") {
         return ShellDialect::Bash;
     }
-    if (name == "dash") {
-        return ShellDialect::Dash;
-    }
-    if (name == "ksh93") {
-        return ShellDialect::Ksh93;
-    }
     if (name == "zsh") {
         return ShellDialect::Zsh;
     }
@@ -199,10 +193,6 @@ const char* shell_dialect_name(ShellDialect dialect) {
             return "posix";
         case ShellDialect::Bash:
             return "bash";
-        case ShellDialect::Dash:
-            return "dash";
-        case ShellDialect::Ksh93:
-            return "ksh93";
         case ShellDialect::Zsh:
             return "zsh";
     }
@@ -247,7 +237,7 @@ void set_shell_dialect(ShellDialect dialect) {
         pre_posix_dialect.store(previous, std::memory_order_relaxed);
     }
     const auto settings = posix_settings();
-    if (is_ksh_mode() || is_zsh_mode()) {
+    if (is_zsh_mode()) {
         extglob_enabled = saved_extglob;
     }
     if (is_posix_mode()) {
@@ -257,10 +247,9 @@ void set_shell_dialect(ShellDialect dialect) {
         // Keep security, minimal-mode, and non-interactive invariants intact after leaving POSIX.
         enforce_mode_invariants();
     }
-    if (dialect == ShellDialect::Ksh93 || dialect == ShellDialect::Zsh) {
+    if (dialect == ShellDialect::Zsh) {
         saved_extglob = extglob_enabled;
-        extglob_enabled = dialect == ShellDialect::Ksh93 ||
-                          (shell && shell->get_shell_option(ShellOption::KshGlob));
+        extglob_enabled = shell && shell->get_shell_option(ShellOption::KshGlob);
     } else if (uses_posix_grammar(dialect)) {
         for (size_t i = 0; i < settings.size(); ++i) {
             saved_native_settings[i] = *settings[i];

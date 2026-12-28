@@ -114,7 +114,7 @@ std::optional<ResolvedJob> resolve_control_job_target(const std::vector<std::str
 
 pid_t wait_for_child_event(pid_t target, int* status, int options);
 
-// The wait builtin must wait longer while a CHLD action is pending. As in dash, POSIX mode
+// The wait builtin must wait longer while a CHLD action is pending. POSIX mode
 // stops wait and sets the signal. As in Bash, the other dialects run the action and continue.
 // A true result means that wait stops.
 bool child_trap_stops_wait(int* trapped_signal);

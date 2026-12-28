@@ -805,7 +805,7 @@ bool test_prompt_dialects() {
             config::ScopedDialect bash(config::ShellDialect::Bash);
             check(variables.assign_numeric_variable(name, 1), "captures the first numeric write");
             {
-                config::ScopedDialect dash(config::ShellDialect::Dash);
+                config::ScopedDialect zsh(config::ShellDialect::Zsh);
                 check(variables.assign_numeric_variable(name, 2), "captures a numeric update");
             }
             check(variables.assign_variable(name, "text"), "captures a text update");

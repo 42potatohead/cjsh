@@ -144,7 +144,6 @@ struct Command {
     Span span;
     std::string name;  // loop variable or function name
     std::vector<std::string> additional_loop_names;
-    bool function_keyword = false;
     bool has_in = false;  // for and select: the words come from an in clause
     std::vector<Word> assignments;
     std::vector<Word> words;

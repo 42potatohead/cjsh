@@ -46,8 +46,6 @@ enum class ShellDialect : std::uint8_t {
     Cjsh,
     Posix,
     Bash,
-    Dash,
-    Ksh93,
     Zsh
 };
 
@@ -126,32 +124,20 @@ class ScopedDialect {
 };
 
 constexpr bool uses_posix_grammar(ShellDialect dialect) {
-    return dialect == ShellDialect::Posix || dialect == ShellDialect::Dash;
+    return dialect == ShellDialect::Posix;
 }
 inline bool is_session_posix_mode() {
     return uses_posix_grammar(session_dialect());
 }
 constexpr bool supplies_pipestatus(ShellDialect dialect) {
-    return dialect == ShellDialect::Cjsh || dialect == ShellDialect::Bash ||
-           dialect == ShellDialect::Posix;
+    return dialect != ShellDialect::Zsh;
 }
 constexpr bool rejects_local_option(ShellDialect dialect, std::string_view operand) {
-    if (dialect == ShellDialect::Dash && operand == "-") {
-        return false;
-    }
     return uses_posix_grammar(dialect) && !operand.empty() &&
            (operand.front() == '-' || operand.front() == '+');
 }
 inline bool is_posix_mode() {
     return uses_posix_grammar(shell_dialect());
-}
-
-inline bool is_dash_mode() {
-    return shell_dialect() == ShellDialect::Dash;
-}
-
-inline bool is_ksh_mode() {
-    return shell_dialect() == ShellDialect::Ksh93;
 }
 
 inline bool is_zsh_mode() {
@@ -171,7 +157,7 @@ inline bool is_zsh_dimension(std::string_view name) {
     return (name == "LINES" || name == "COLUMNS") && is_zsh_mode();
 }
 inline bool is_readonly_dialect_variable(std::string_view name) {
-    return ((name == "UID" || name == "EUID") && !is_posix_mode() && !is_ksh_mode()) ||
+    return ((name == "UID" || name == "EUID") && !is_posix_mode()) ||
            ((name == "GID" || name == "EGID" || name == "ZSH_SUBSHELL") && is_zsh_mode()) ||
            ((name == "SHELLOPTS" || name == "BASHOPTS" || name == "BASH_VERSINFO") &&
             uses_bash_variables()) ||

@@ -31,7 +31,6 @@
 import os
 from pathlib import Path
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -81,8 +80,8 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None, arguments
         return proc.returncode, stdout, stderr
 
 
-# dash 0.5.13.6, ksh 93u+m/1.0.10, and Zsh 5.9.
-SHARED_CASES = [
+# Zsh 5.9
+ZSH_CASES = [
     ('set -- a b c d; n=1; shift n+1; echo "$?:$*"; shift 1.8; echo "$?:$*"; shift unset_count; echo "$?:$*"',
      '0:c d\n0:d\n0:d\n'),
     ('x=ab; p=; printf \'<%s>\\n\' "${x/$p/X}" "${x/#$p/X}" "${x/%$p/X}"; x=; printf \'<%s>\\n\' "${x//$p/X}" "${x/$p/X}"',
@@ -155,432 +154,9 @@ SHARED_CASES = [
     ('x=1.5; n=$((x*2 + .125)); echo "$n:$((1.5e1 / 4))"', "3.125:3.75\n"),
     ('echo "$((.5 < 1 && 0.25 != 0.0)) $((1 ? -2.75 : 1.0/0))"', "1 -2.75\n"),
 ]
+
 SCRIPT_CASES = {
-    "dash": [
-        ('set -- a b; shift 1 unused; echo "$?:$*"; command shift 2 2>/dev/null; echo "$?:$*"; command shift -- 2>/dev/null; echo "$?:$*"',
-         '0:b\n2:b\n2:b\n'),
-        ('command set -o errtrace 2>/dev/null; echo "$?"; for x in a; do command break x 2>/dev/null; echo "$?"; command continue x 2>/dev/null; echo "$?"; done',
-         '2\n2\n2\n'),
-        ('[ -a / ] 2>/dev/null; echo "$?"; test -N / 2>/dev/null; echo "$?"; test -e /; echo "$?"',
-         '2\n2\n0\n'),
-        ('[ -z -a ] ] 2>/dev/null; echo "$?"; [ -z -a -a ]; echo "$?"; test -n -a x 2>/dev/null; echo "$?"',
-         '2\n1\n2\n'),
-        ('alias cj_a=echo; alias -p cj_a 2>/dev/null; echo "$?"', "'cj_a=echo'\n1\n"),
-        ('command local a=b; echo "$?:${a-unset}"; command local -; echo "$?"', '0:unset\n0\n'),
-        ('f() { return 360; }; f; echo "$?"; f() { return " 42 "; }; f; echo "$?"', '360\n42\n'),
-        ('umask 022; umask 002 077 2>/dev/null; echo $?; umask; umask -p 2>/dev/null; echo $?; umask invalid 2>/dev/null; echo $?',
-         '0\n0002\n2\n2\n'),
-        ('umask 022; umask 10077 2>/dev/null; echo $?; umask; umask 0888 2>/dev/null; echo $?; umask',
-         '0\n0077\n2\n0077\n'),
-        ("trap 'echo bye' EXIT; trap 'echo go' INT; trap EXIT; trap; trap INT; trap",
-         "trap -- 'echo go' INT\n"),
-        ('trap \'echo bye\' EXIT; (trap); echo ONE; echo "$(trap)"; echo TWO; trap | cat',
-         "ONE\ntrap -- 'echo bye' EXIT\nTWO\nbye\n"),
-        ('trap \'echo bye\' EXIT; echo "$(echo ok; trap)"; trap \'\' INT; (trap); trap | cat',
-         "ok\ntrap -- '' INT\ntrap -- '' INT\nbye\n"),
-        ("trap 'echo hello' INT; trap - SIGINT 2>/dev/null; echo $?; trap; trap - int; echo $?; trap",
-         "1\ntrap -- 'echo hello' INT\n0\n"),
-        ('trap \'echo hi\' INT; trap \'echo end\' EXIT; echo "`trap`"; echo "$(trap; echo a)"; trap 0',
-         "trap -- 'echo end' EXIT\ntrap -- 'echo hi' INT\na\n"),
-        ('false | true; echo "${PIPESTATUS-unset}"; PIPESTATUS=mine; false; echo "$PIPESTATUS"',
-         'unset\nmine\n'),
-        ('wait %% 2>/dev/null; echo "$?"; wait %foo 2>/dev/null; echo "$?"; wait -n 2>/dev/null; echo "$?"',
-         '2\n2\n2\n'),
-        ('/bin/sh -c \'exit 4\' & p=$!; wait; wait "$p" 2>/dev/null; echo "$?"; wait %% 2>/dev/null; echo "$?"',
-         '4\n4\n'),
-        ('wait -n 2>/dev/null; echo "$?"; wait -p p 2>/dev/null; echo "$?"; wait -f 2>/dev/null; echo "$?"',
-         '2\n2\n2\n'),
-        ('/bin/sh -c \'exit 4\' & p=$!; kill -0 %% 2>/dev/null; echo "$?"; wait "$p"; echo "$?"', '1\n4\n'),
-        ('kill -l 9 15; kill -l 143; kill -l 128 2>/dev/null; echo "s=$?"; kill -l TERM 2>/dev/null; echo "n=$?"',
-         'KILL\nTERM\ns=2\nn=2\n'),
-        ('kill -n 0 $$ 2>/dev/null; echo "$?"; kill -s 9999 $$ 2>/dev/null; echo "$?"; kill -SIG0 $$ 2>/dev/null; echo "$?"; kill -0 $$; echo "$?"',
-         '2\n2\n2\n0\n'),
-        ('kill -l 0 2>/dev/null; echo $?; kill -l 129 2>/dev/null; echo $?; kill -L 2 2>/dev/null; echo $?',
-         '2\nHUP\n0\n2\n'),
-        ('/bin/sh -c \'exit 4\' & p=$!; wait "$p"; echo "$?"; wait "$p" 2>/dev/null; echo "$?"', '4\n4\n'),
-        ('/bin/sh -c \'exit 4\' & p=$!; wait %% 2>/dev/null; echo "$?"; wait %% 2>/dev/null; echo "$?"; wait "$p" 2>/dev/null; echo "$?"',
-         '4\n4\n4\n'),
-        ('set -- -abcTake -d val -- tail; while getopts ":abc:d:" o; do echo "$o:$OPTIND:${OPTARG-unset}"; done; echo "$o:$OPTIND:${OPTARG-unset}"',
-         'a:2:\nb:2:\nc:2:Take\nd:4:val\n?:5:val\n'),
-        ('set -- -x -a -b; while getopts ":ab:" o; do echo "$o:$OPTIND:${OPTARG-unset}"; done; echo "$o:$OPTIND:${OPTARG-unset}"',
-         '?:2:x\na:3:\n::4:b\n?:4:b\n'),
-        ('set -- -ab; getopts ab o; echo "$o:$OPTIND"; set -- -cd -e; while getopts cde o; do echo "$o:$OPTIND"; done; echo "$o:$OPTIND"',
-         'a:2\nc:2\nd:2\ne:3\n?:3\n'),
-        ('OPTIND=9; getopts f o -f -f; echo "$?:${o-none}:$OPTIND:${OPTARG-unset}"; set -- -a; echo "O=$OPTIND"; getopts a o; echo "$?:${o-none}:$OPTIND"',
-         '0:f:2:\nO=2\n0:a:2\n'),
-        ('set -- -ab; getopts ab o; echo "$o:$OPTIND"; f() { echo in:$OPTIND; getopts cd p; echo "$?:$p:$OPTIND"; }; f -cd; getopts ab o; echo "$?:$o:$OPTIND"',
-         'a:2\nin:2\n0:c:2\n0:b:2\n'),
-        ('set -- -a -b -c -d; getopts abcd o; echo "$o:$OPTIND"; shift; getopts abcd o; echo "$o:$OPTIND"; set -- -a -b -d; echo "$OPTIND"; getopts abcd o; echo "$o:$OPTIND"',
-         'a:2\nb:2\n2\na:2\n'),
-        ('set -u; getopts ab n -a; echo "$n:$OPTARG:$OPTIND"; getopts ab n -a; echo "$n:$OPTARG:$OPTIND"',
-         'a::2\n?::2\n'),
-        ('printf \'x y\\n\' > input; REPLY=old; read < input 2>/dev/null; echo "$?:$REPLY"', '2:old\n'),
-        ('printf \'x y\\n\' > input; read -r <input 2>/dev/null; echo "$?"; read -rd : x <input 2>/dev/null; echo "$?:$x"',
-         '2\n2:\n'),
-        ('printf \'a b\\n\' > input; read -p foo a b <input; echo "$?:$a:$b"', '0:a:b\n'),
-        ('IFS=\'x \'; echo \'x\\  \\ \' | (read a b; printf \'<%s>\' "$a" "$b")', '<>< >'),
-        ('for v in \'a b \\x\' \'a b\\z\' \'a \\xy\' \'a \\x \\y c\'; do printf \'%s\\n\' "$v" | (read a; printf \'[%s]\' "$a"); done',
-         '[a b][a bz][a xy][a x y c]'),
-        ('printf \'[%q]\' test 2>/dev/null; echo "$?"; printf \'%(\' 2>/dev/null; echo "$?"', '[2\n2\n'),
-        ("printf '%06s|%-06s|%06c|%06b\\n' a a c d", '00000a|a     |00000c|00000d\n'),
-        ("printf '%b|' '\\x41' '\\E' '\\141' '\\0141' '\\Z'; printf '\\\\|\\E|\\Z|\\cX\\n'",
-         'A|\\E|a|a|\\Z|\\|\\E|\\Z|\\cX\n'),
-        ("printf '%b' '\\xg'", '\x00g'),
-        ('type -t pwd 2>/dev/null; echo "$?"; type -a pwd 2>/dev/null; echo "$?"', "2\n2\n"),
-        ('alias hi="echo hello"; f() { :; }; type hi f if : no_cjsh_cmd; echo "$?"',
-         "hi is an alias for echo hello\nf is a shell function\nif is a shell keyword\n"
-         ": is a special shell builtin\nno_cjsh_cmd: not found\n127\n"),
-        ("alias hi='echo hello'; command -v hi pwd; command -V hi; command -v no_cjsh_cmd; echo \"$?\"",
-         "alias 'hi=echo hello'\nhi is an alias for echo hello\n127\n"),
-        ('PATH=/bin; type sh; command -V sh; type /bin/sh',
-         "sh is /bin/sh\nsh is a tracked alias for /bin/sh\n/bin/sh is /bin/sh\n"),
-        ('command -V no_cjsh_cmd; echo "$?"; command -v pwd if', "no_cjsh_cmd: not found\n127\npwd\n"),
-        ('x=2; echo "$((++x)):$x/$((--x)):$x"', "2:2/2:2\n"),
-        ('f() {\n echo outer:$LINENO\n g() { echo inner:$LINENO; }\n g\n echo last:$LINENO\n}\nf',
-         "outer:2\ninner:1\nlast:5\n"),
-        ("echo $LINENO\ng() {\n echo G:$LINENO\n}\nf() {\n echo F:$LINENO\n g\n"
-         " echo F2:$LINENO\n}\nf",
-         "1\nF:2\nG:2\nF2:4\n"),
-        ("echo top:$LINENO\nf() {\n echo outer:$LINENO\n g() { echo inner:$LINENO; }\n g\n"
-         " echo last:$LINENO\n}\nf\necho after:$LINENO",
-         "top:1\nouter:2\ninner:1\nlast:5\nafter:9\n"),
-        ("""eval 'f() {
- echo eval-f:$LINENO
- g() { echo eval-g:$LINENO; }
- g
- echo eval-last:$LINENO
-}'
-f""",
-         "eval-f:2\neval-g:1\neval-last:5\n"),
-        ("echo top:$LINENO\nf()\n{\n echo first:$LINENO\n local a=one \\\n"
-         " b=two\n echo after:$LINENO:$a:$b\n}\nf",
-         "top:1\nfirst:3\nafter:6:one:two\n"),
-        ('f() {\n E=env local v=var\n echo "$E $v"\n}\nf\necho "after:${E-unset}:${v-unset}"',
-         "env var\nafter:env:unset\n"),
-        ('x=outer\nf() {\n x=inner local x\n echo "inside:$x"\n}\nf\necho "after:$x"',
-         "inside:inner\nafter:inner\n"),
-        ('x=outer\nf() {\n x=prefix local x=local\n echo "inside:$x"\n}\nf\necho "after:$x"',
-         "inside:local\nafter:prefix\n"),
-        ('set -euaCf; case $- in *uaC*fe*) echo ok;; esac', "ok\n"),
-        ('case $- in *h*) echo unexpected;; *) echo ok;; esac', "ok\n"),
-        ('x=outer; f() { local x; echo "$x"; x=inner; }; f; echo "$x"', "outer\nouter\n"),
-        ('f() { local -; set -u; }; f; echo "${x-unset}"', "unset\n"),
-        ('f() { local -; set -o pipefail; false | true; echo "$?"; }; f; false | true; echo "$?"', "1\n0\n"),
-        ('x=before; echo after | read x; echo "$x"', "before\n"),
-        (r'echo -n -n "a\tb"; echo -e x; echo "$(echo -e y)"', "-n a\tb-e x\n-e y\n"),
-        ('echo "${POSIXLY_CORRECT-unset}"', "unset\n"),
-    ],
-    "ksh93": SHARED_CASES + [
-        ("a=(x y); typeset -n r='a[-1]'; echo ${!r} $r", 'a[1] y\n'),
-        ('typeset -A a; typeset -n ref=\'a[$x]\'; ref=ok; echo "${!a[@]}" $ref', '$x ok\n'),
-        ('typeset -A a; typeset -n ref=\'a[$(echo 2)]\'; ref=ok; echo "${!a[@]}" $ref', '$(echo 2) ok\n'),
-        ('typeset -F1 x=1.34; echo $x $((x*100)); x+=0.04; echo $x $((x*100)); typeset -F3 x;echo $x',
-         '1.3 134\n1.4 138\n1.380\n'),
-        ('typeset -F2 a=1.2345; typeset -E a; echo $a; typeset -F a;echo $a', '1.23\n1.2300000000\n'),
-        ('typeset -F2 x=1.234; unset x; x=42;echo $((x+1)); typeset -F2 x=1.234; integer x=7; echo $((x+1))',
-         '43\n8\n'),
-        ('typeset -F2 v=1.23456789;typeset -F v;echo $v; typeset -F1 v;echo $v $((v*10))',
-         '1.2345678900\n1.2 12.3456789\n'),
-        ('set -- a b; shift 1 unused; echo "$?:$*"; command shift 2 2>/dev/null; echo "$?:$*"; command shift -1 2>/dev/null; echo "$?:$*"',
-         '0:b\n1:b\n2:b\n'),
-        ('for v in a; do command break x 2>/dev/null; echo "$?"; command continue 0 2>/dev/null; echo "$?"; done; break; echo ok',
-         '1\n1\nok\n'),
-        ('x="/_/"; print -r -- "${x////c}" "${x//\\//c}" "${x///c}" "${x///}"',
-         '/c//c_/c//c c_c c/c_c/c /_/\n'),
-        ('echo "$(( + )):$(( + + ))"; i=1; echo "$((+i=42)):$i"; test + -eq 0; echo "$?"', '0:0\n42:42\n0\n'),
-        ('test ! -a /; echo "$?"; test ! -o glob; echo "$?"; test ! -a \'\'; echo "$?"', '1\n1\n0\n'),
-        ('op=-t; test $op; echo "$?"; test -t; echo "$?"; test -t $missing; echo "$?"; test ! -t; echo "$?"',
-         '0\n1\n0\n0\n'),
-        ('test -t; echo "$?"\n[ -t ]; echo "$?"\ntest ! -t; echo "$?"', '1\n1\n0\n'),
-        ('set -u; test not_defined -eq 0 2>/dev/null; echo "$?"', '2\n'),
-        ('a=3; test \'a+1\' -eq 4; echo "$?"; [ \'a+=2\' -eq 5 ]; echo "$?:$a"; test b -eq 0; echo "$?"',
-         '0\n0:5\n0\n'),
-        ('[ 0xff -eq 255 ]; echo "$?"; [ -64#a -eq -10 ]; echo "$?"; test 1.5 -lt 1.75; echo "$?"',
-         '0\n0\n0\n'),
-        ('test 1/0 -eq 0 2>/dev/null; echo "$?"; [ 1+ -eq 1 ] 2>/dev/null; echo "$?"', '2\n2\n'),
-        ('test -o glob; echo "$?"; test -o \'?errexit\'; echo "$?"; test -o \'?missing\'; echo "$?"; set -f; [[ -o glob ]]; echo "$?"',
-         '0\n0\n1\n1\n'),
-        ('[ -z -a ] ]; echo "$?"; [ -z -a -a ] 2>/dev/null; echo "$?"; test -n x extra; echo "$?"; test -z y extra; echo "$?"',
-         '1\n2\n0\n1\n'),
-        ('alias cj_a=echo cj_b=\'a b\'; alias -p cj_b; alias cj_a none 2>/dev/null; echo "$?"',
-         "alias cj_b='a b'\ncj_a=echo\n1\n"),
-        ('alias cj_a=echo nonexistent_cj; echo "$?"; alias cj_b=foo cj_a; echo "$?"; alias cj_a',
-         '0\n0\ncj_a=echo\n'),
-        ('alias cj_a=echo; alias -- cj_a; echo "$?"; unalias -a extra; echo "$?"', '0\n0\n'),
-        ('typeset -A m=([a]=$(false) [b]=2); echo "rc:$?"; typeset -p m',
-         "rc:0\ntypeset -A m=([a]='' [b]=2)\n"),
-        ('m=([a]=$(false) [b]=2); echo "rc:$?"; typeset -p m', "rc:1\ntypeset -A m=([a]='' [b]=2)\n"),
-        ('function fun { typeset q=foo; q=([k]=${q-none} [b]=2); typeset -p q; }; q=global; fun; echo after=$q',
-         'typeset -A q=([b]=2 [k]=none)\nafter=global\n'),
-        ('typeset -A m=([old]=x); m=("${m[old]-none}" hi); typeset -p m', 'typeset -a m=(x hi)\n'),
-        ('typeset -a a=(v); a+=([key]=foo); typeset -p a', "typeset -a a=(v '[key]=foo')\n"),
-        ('echo \'echo "from:$0"\' >child; g() { echo "$0"; }; function f { g; . ./child; echo "$0"; }; f',
-         'f\nfrom:f\nf\n'),
-        ('orig=$0; f() { test "$0" = "$orig" && echo same; }; f', 'same\n'),
-        ('set -- old one; set -; echo "$#:$*"; set + - -v x y; echo "$#:$*"', '2:old one\n4:- -v x y\n'),
-        ('set -o pipe_fail; false | true; echo "$?"; set +o pipefail; false | true; echo "$?"', '1\n0\n'),
-        ('command set -o errtrace 2>/dev/null; echo status=$?; set -o functrace; echo status=$?',
-         'status=2\nstatus=0\n'),
-        ("trap 'echo ERR' ERR; ((0)) >/dev/null; echo result:$?; ((0)) | ((0)); echo result:$?",
-         'result:1\nERR\nresult:1\n'),
-        ("set -e; trap 'echo err' ERR; ((0)); echo status:$?; echo after", 'status:1\nafter\n'),
-        ("trap 'echo err:$?:$LINENO' ERR\n((0))\necho after1\n((1==2))\necho after2\n[[ 1 = 2 ]]\necho done",
-         'after1\nafter2\nerr:1:6\ndone\n'),
-        ("trap 'echo dbg:$LINENO' DEBUG\necho a |\ncat\nfalse || true\ntrue && echo yes\n{ true; } | cat\necho done",
-         'dbg:3\na\ndbg:4\ndbg:4\ndbg:5\ndbg:5\nyes\ndbg:6\ndbg:7\ndone\n'),
-        ("printf '<%#x><%#04X><%#8x><%#-8x><%#.4x><%#.0x><%#08.3x>' 0 42 0 12 42 0 1",
-         '<0x0><0X002A><     0x0><0xc     ><0x002a><><0x00000001>'),
-        ("printf '%z' 42; echo :$?; printf '%-z' 42; echo :$?; printf '%zx' 12", '%:0\n%:0\nc'),
-        ('printf \'%d\' "\'ab" 2>/dev/null; echo :$?; printf \'%d\' "\'a\'"; echo :$?', '97:1\n97:0\n'),
-        ("printf '%d|%u' ' -42x' '-123z' 2>/dev/null; echo :$?", '42|123:1\n'),
-        ("printf '%d|%u|%x' 9007199254740993 9223372036854775807 9223372036854775807; echo :$?",
-         '9007199254740992|9223372036854775807|7fffffffffffffff:0\n'),
-        ("printf '%u' 18446744073709551616; echo :$?; printf '%d' 18446744073709551616 2>/dev/null; echo :$?",
-         '9223372036854775807:0\n9223372036854775807:1\n'),
-        ("printf '%u|%d' -18446744073709551615 -18446744073709551616 2>/dev/null; echo :$?",
-         '9223372036854775808|-9223372036854775808:1\n'),
-        ("typeset -A a; a[0]=$'(\\n)'; typeset -p a; a[0]=hi; typeset -p a",
-         "typeset -A a=([0]=$'(\\n)')\ntypeset -A a=([0]=hi)\n"),
-        ("a=(); a+=([foo]=one); typeset -p a; a[0]=$'(\\n)'; typeset -p a",
-         "typeset -A a=([0]=() [foo]=one)\ntypeset -A a=([0]=$'(\\n)' [foo]=one)\n"),
-        ('echo $((missing+1)); a=3; s=a+1; echo $((s+3)); echo $((0 ? 1 : b=2)); echo $b', '1\n7\n2\n2\n'),
-        ('x=$(printf \'a\\0b\\n\'); y=$(printf \'a\\n\\0b\\n\'); printf \'<%s|%s>\' "$x" "$y"', '<a|a\n>'),
-        ('printf \'a\\0b\\nc\\n\' | { read -n 3 x; echo "$?:<$x>"; read y; echo "$?:<$y>"; }', '0:<a>\n0:<>\n'),
-        ('printf \'a\\0b\\nc\\n\' | { read -N 3 x; echo "$?:<$x>"; read y; echo "$?:<$y>"; }', '0:<a>\n0:<>\n'),
-        ("echo $(( '\\x41' )) $(( '\\101' )) $(( '\\0' )) $(( '\\377' ))", '65 65 0 255\n'),
-        ("echo $(( '\\t' )) $(( '\\q' )) $(( '' ))", '9 113 39\n'),
-        ("echo $(( 'A'+1 )) $(('1' + 2)) $(( '\\n' + 1 )) $(( ' ' )) $((L'Z'))", '66 51 11 32 90\n'),
-        ('(( x=\'A\' )); echo "$?:$x"; let "y=\'B\'"; echo "$?:$y"', '0:65\n0:66\n'),
-        ('echo $(( 0**-1 )) $(( 2**-2 * 16 ))', 'inf 4\n'),
-        ('printf -v v \'a\\0b\'; printf \'<%s:%s>\' "${#v}" "$v"', '<1:a>'),
-        ('printf \'  foo\\nbar\\n\' | { read -rd \'\' v; printf \'%s:<%s>\' "$?" "$v"; }', '1:<foo\nbar\n>'),
-        ('printf \'foo\\nbar,\' | { read -d , a b; printf \'<%s|%s>\' "$a" "$b"; }', '<foo\nbar|>'),
-        ('read -n -1 </dev/null 2>/dev/null; echo status=$?; read -N invalid </dev/null 2>/dev/null; echo status=$?',
-         'status=1\nstatus=2\n'),
-        ('x=\'a b\'; cmd=typeset; $cmd y=$x; command $cmd z=$x; echo "$y:$z"', 'a:a\n'),
-        ('x=\'a b\'; cmd=export; "$cmd" y=$x; command typeset z=$x; \'typeset\' w=$x; echo "$y:$z:$w"',
-         'a:a b:a b\n'),
-        ('f() { return 3+4; }; f; echo $?; f() { return 17abc; }; f; echo $?; f() { return 9 8; }; f; echo $?',
-         '3\n17\n9\n'),
-        ('f() { return 271; }; f; echo $?; (f); echo $?; value=$(f); echo $?', '271\n15\n15\n'),
-        ('umask 022; umask 002 077 2>/dev/null; echo $?; umask; umask -p 2>/dev/null; echo $?; umask invalid 2>/dev/null; echo $?',
-         '0\n0002\n2\n1\n'),
-        ('umask 022; umask 10077 2>/dev/null; echo $?; umask; umask 0888 2>/dev/null; echo $?; umask',
-         '0\n0077\n1\n0077\n'),
-        ('exec -- 3>&1; echo hi >&3; echo status:$?', 'hi\nstatus:0\n'),
-        ("trap 'echo bye' EXIT; trap 'echo go' INT; trap '' TERM; trap; trap -p TERM INT HUP; trap - EXIT",
-         "trap -- '' TERM\ntrap -- 'echo go' INT\ntrap -- 'echo bye' EXIT\n\necho go\n"),
-        ('trap \'echo bye\' EXIT; (trap); echo ONE; echo "$(trap)"; echo TWO; trap | cat',
-         "trap -- 'echo bye' EXIT\nONE\ntrap -- 'echo bye' EXIT\nTWO\nbye\n"),
-        ("trap 'echo end' EXIT; trap 'echo start\necho second' USR1; trap true HUP; trap -p",
-         "trap -- $'echo start\\necho second' USR1\ntrap -- true HUP\ntrap -- 'echo end' EXIT\nend\n"),
-        ("trap 'echo bye' EXIT; trap -p EXIT; trap 0; trap -p EXIT; echo $?", 'echo bye\n0\n'),
-        ("trap 'echo hello' INT; command trap INT 2>/dev/null; echo $?; trap -p INT; trap - INT; trap -p INT",
-         '1\necho hello\n'),
-        ('echo "${UID-unset}:${EUID-unset}"; UID=hello; EUID=there; echo "$UID-$EUID"',
-         'unset:unset\nhello-there\n'),
-        ('echo "${HOSTNAME-unset}:${HOSTTYPE-unset}:${OSTYPE-unset}:${MACHTYPE-unset}"',
-         'unset:unset:unset:unset\n'),
-        ('echo "${DIRSTACK+set}:${SRANDOM+set}:${EPOCHSECONDS+set}:${EPOCHREALTIME+set}:${HISTCMD+set}"',
-         '::::\n'),
-        ('echo "start:${_-unset}"; echo A B; echo "result:$_"', 'start:unset\nA B\nresult:\n'),
-        ('wait %% 2>/dev/null; echo "$?"; wait %foo 2>/dev/null; echo "$?"; wait -n 2>/dev/null; echo "$?"',
-         '0\n0\n2\n'),
-        ('/bin/sh -c \'exit 4\' & p=$!; wait; wait "$p" 2>/dev/null; echo "$?"; wait %% 2>/dev/null; echo "$?"',
-         '4\n0\n'),
-        ('wait -n 2>/dev/null; echo "$?"; wait -p p 2>/dev/null; echo "$?"; wait -f 2>/dev/null; echo "$?"',
-         '2\n2\n2\n'),
-        ('kill -l 1 3 129 130 143 257 271; kill -l HUP INT TERM; kill -l 128 256; echo $?',
-         'HUP\nQUIT\nHUP\nINT\nTERM\nHUP\nTERM\n1\n2\n15\nEXIT\nEXIT\n0\n'),
-        ('kill -l EXIT ERR DEBUG; kill -L HUP; kill -l 0; echo $?', '0\n128\n130\n1\nEXIT\n0\n'),
-        ('OPTIND=9; getopts f o -f -f; echo "$?:${o-none}:$OPTIND:${OPTARG-unset}"; set -- -a; echo "O=$OPTIND"; getopts a o; echo "$?:${o-none}:$OPTIND"',
-         '1:?:9:unset\nO=9\n1:?:9\n'),
-        ('set -- -c ten -d; getopts "c:d" bad- 2>/dev/null; echo "$?:$OPTIND:${OPTARG-unset}"', '1:1:unset\n'),
-        ('set -- -abc; getopts abc n; function f { getopts cd k; echo "$k:$OPTIND"; }; f -cd; getopts abc n; echo "$n:$OPTIND"',
-         'c:1\nb:1\n'),
-        ('set -- -a -b -c -d; OPTIND=2; f() { echo "in:$OPTIND"; getopts abcd o; echo "$o:$OPTIND"; }; f -c -d; echo "out:$OPTIND"; getopts abcd o; echo "$o:$OPTIND"',
-         'in:2\nd:3\nout:3\nc:4\n'),
-        ('typeset -a x=(); typeset -A y=(); typeset -p x y', 'typeset -a x\ntypeset -A y=()\n'),
-        ('typeset -i n=2; export n; readonly n; typeset -p n; typeset -A h; h[foo]="X Y"; typeset -p h',
-         "typeset -x -r -i n=2\ntypeset -A h=([foo]='X Y')\n"),
-        ('x=$\'a\\nb\'; y="a\'b"; typeset -p x y; typeset -a v=("$x" "$y"); typeset -p v',
-         "x=$'a\\nb'\ny=$'a\\'b'\ntypeset -a v=($'a\\nb' $'a\\'b')\n"),
-        ('typeset -a a; typeset -A b; typeset -p a b; typeset n; typeset -p n',
-         'typeset -a a\ntypeset -A b=()\n'),
-        ('v=\'a b\'; printf \'<%s>\\n\' "{"$v \'{\'$v \\{$v a{$v a{b}$v',
-         '<{a>\n<b>\n<{a>\n<b>\n<{a>\n<b>\n<a{a b>\n<a{b}a b>\n'),
-        ("echo \\{x{a,b} \\{x\\}{a,b} {a,b}x\\{y{c,d}; echo '{'{a,b}",
-         '{x{a,b} {x}{a,b} ax{yc ax{yd bx{yc bx{yd\n{a {b\n'),
-        ('echo {1..8..3}; echo {1..8..-3}; echo {8..1..3}; echo {8..1..-3}; echo {2..3..0}; echo {1..4..0}x{a,b}',
-         '1 4 7\n1\n8\n8 5 2\n{2..3..0}\n{1..4..0}xa {1..4..0}xb\n'),
-        ('echo {1..4..8}; echo {4..1..8}; echo {3..3..-2}; echo {1..8..-4}; echo {8..1..-4}; echo {-3..1..-2}',
-         '1\n4\n3\n1\n8 4\n-3\n'),
-        ('echo {a..f}; echo {f..a}; echo {a..f..2}; echo {a..f..-2}; echo {f..a..2}; echo {f..a..-2}; echo {a..f..0}; echo {A..c}',
-         'a b c d e f\nf e d c b a\na c e\na\nf\nf d b\n{a..f..0}\n{A..c}\n'),
-        ('echo {01..03}; echo {01..003}; echo {001..03}; echo {1..003}; echo {01..3}; echo {09..12}; echo {007..010}; echo {010..007}; echo {+01..3}',
-         '1 2 3\n1 2 3\n1 2 3\n1 2 3\n1 2 3\n{09..12}\n7 8\n8 7\n1 2 3\n'),
-        ('echo {-02..2}; echo {-1..03}; echo {01..-02}; echo {-02..-01}; echo {1..7..02}; echo {0..04..2}',
-         '-2 -1 0 1 2\n-1 0 1 2 3\n1 0 -1 -2\n-2 -1\n1 3 5 7\n0 2 4\n'),
-        ('HOME=/fake; echo {a,}~/foo; echo {~/foo,~}; echo ~/{a,b}; echo x{~,y}',
-         'a~/foo ~/foo\n~/foo ~\n/fake/a /fake/b\nx~ xy\n'),
-        ('echo {{a,b}; echo {a,{b,c}}; echo {{a,b}}; echo {{1..3},z}', '{{a,b}\na b c\n{{a,b}}\n1 2 3 z\n'),
-        ('echo {010..012} {0x9..0xC} {9..0xb} {1..5..03} {1..4..09} {01..04..0}x{a,b}',
-         '8 9 10 9 10 11 12 9 10 11 1 4 {1..4..09} {01..04..0}xa {01..04..0}xb\n'),
-        ('b="{a,b}"; c="a,b"; echo $b; echo {$c}; echo {a\\,b,c}; echo {\'a,b\',c}; echo {\'a\',\'b\'}',
-         'a b\na b\na,b c\na,b c\na b\n'),
-        ('echo \\{{a,b}; echo {x{a,b}y,z}; echo {a,{b,c}}{3..1..1}', '{{a,b}\nxay xby z\na3 b3 c3\n'),
-        ('f() echo "$1"; f hello; function if { :; }; echo ok', "hello\nok\n"),
-        ('false && invalid-name() { :; }; echo ok', "ok\n"),
-        ('typeset -a a=(one two); readonly b=(a b); echo "${a[1]}:${b[1]}"', "two:b\n"),
-        ('command typeset -a a=(one two); echo "${a[1]}"', "two\n"),
-        ("printf '%b|' '\\x41' '\\u0041' '\\e' '\\E' '\\141' '\\0141' '\\Z'; printf '\\x41|\\u0041|\\E|\\Z|\\cX\\n'",
-         '\\x41|\\u0041|\\e|\x1b|\\141|a|\\Z|A|A|\x1b|Z|\x18\n'),
-        ("echo -e '\\x41\\141\\0141\\u0061'; echo -E hi; echo -e 'a\\cb' next; echo fin",
-         '\\x41\\141a\\u0061\n-E hi\na fin\n'),
-        ("print '\\141\\0141\\x41\\u0041\\e\\E\\Z'", '\\141a\\x41\\u0041\\e\x1b\\Z\n'),
-        ('printf \'%q\\n\' \'a b\' "hi\'yo" \'\' foo \'x=y\' \'=x\' \'#fn\' \'a,b\' \'*\'',
-         "'a b'\n$'hi\\'yo'\n''\nfoo\nx=y\n'=x'\n'#fn'\na,b\n'*'\n"),
-        ('printf \'[%d]\' \'3oops\' 2>/dev/null; echo "$?"; printf \'%d\\n\' 64#a', '[3]1\n10\n'),
-        ('printf -v 2bad \'%s\' hello 2>/dev/null; echo "$?"', '1\n'),
-        ('printf \'%\'; echo "$?"', '%0\n'),
-        ("alias hi='echo hello'; f() { :; }; PATH=/bin; type if hi : f sh; type -a pwd; command -v hi",
-         "if is a keyword\nhi is an alias for 'echo hello'\n: is a special shell builtin\n"
-         "f is a function\nsh is a tracked alias for /bin/sh\npwd is a shell builtin\n"
-         "pwd is /bin/pwd\n'echo hello'\n"),
-        ('PATH=/bin; whence -q no_cjsh_cmd; echo "$?"; whence -t if pwd sh; type -p pwd; '
-         'type -P pwd; command -V typeset', "1\nkeyword\nbuiltin\nfile\n/bin/pwd\n/bin/pwd\n"
-         "typeset is a special shell builtin\n"),
-        ('f() { :; }; whence -f f 2>/dev/null; echo "$?"; type -q f; echo "$?"', "1\n0\n"),
-        ('type 2>/dev/null; echo "$?"; command -v 2>/dev/null; echo "$?"', "2\n2\n"),
-        (': > nested/ex; chmod +x nested/ex; PATH=nested; x=$(type -p ex); '
-         'test "$x" = "$PWD/nested/ex" && echo yes', "yes\n"),
-        (r'''printf 'a b\n' | read -a arr; echo "$?:${arr[0]}:${arr[1]}"''', "0:a:b\n"),
-        ('case abc in @(abc|def)) echo match;; esac', "match\n"),
-        (': > nested/foo.cc; : > nested/bar.h; echo nested/@(*.cc|*.h)', "nested/bar.h nested/foo.cc\n"),
-        ('x=abbb; echo "${x%%+(b)}"', "a\n"),
-        (r'''y=old; printf '  a b\n' | read -n 4 x y; printf '<%s>' "$x" "$y"''', "<  a ><old>"),
-        (r'''printf 'a:b\n' | read -d : -n 3 x; echo "$?:$x"''', "0:a:b\n"),
-        (r'''printf 'a\\b\n' | read -n 3 x; printf '<%s>' "$x"''', "<a\\b>"),
-        (r'''printf 'a\nb\n' | read -N 3 x; printf '<%s>' "$x"''', "<a\nb>"),
-        (r'''x=old; printf a | read -N 2 x; echo "$?:<$x>"''', "1:<>\n"),
-        (r'''printf a | read -n 2 x; echo "$?:<$x>"''', "0:<a>\n"),
-        (r'''read -n invalid </dev/null 2>/dev/null; echo "$?"''', "2\n"),
-        ('PATH=$PWD/nested; for b in declare local dirs popd pushd enable history logout which; '
-         'do command -v "$b" || :; done; command -v typeset', "typeset\n"),
-        ('a=foo; foo=bar; echo "${!a}"', "a\n"),
-        ('foo=bar; typeset -n ref=foo; echo "${!ref}"', "foo\n"),
-        ('i=1; a=(zero one two); typeset -n ref="a[i]"; i=2; echo "$ref"; '
-         'ref=changed; echo "${a[1]}:${a[2]}"', "one\nchanged:two\n"),
-        ('typeset -A a=([x]=one [y]=two); i=x; typeset -n ref="a[$i]"; '
-         'i=y; echo "$ref"', "one\n"),
-        ('unset a; echo "${!a:-fallback}"', "a\n"),
-        ('i=5; a=([i]=ABC [X]=x); echo "${!a[@]}:${a[i]}:${a[X]}"', "X i:ABC:x\n"),
-        ('i=5; typeset -a a; a=([i]=ABC [X]=x); echo "${!a[@]}:${a[i]}:${a[X]}"',
-         "X i:ABC:x\n"),
-        ('v="1 2 3"; a=($v [i]=$v); typeset -p a; echo "${!a[@]}:${a[3]}:${a[5]}"',
-         "typeset -a a=(1 2 3 '[i]=1' 2 3)\n0 1 2 3 4 5:[i]=1:3\n"),
-        ('a=(old); a+=([5]=x); typeset -p a; echo "${!a[@]}:${a[1]}:${a[5]}"',
-         "typeset -a a=(old '[5]=x')\n0 1:[5]=x:\n"),
-        ('a+=([foo]=z); typeset -p a; echo "${!a[@]}:${a[foo]}"',
-         "typeset -A a=([foo]=z)\nfoo:z\n"),
-        ('typeset -a a; a+=([foo]=z); typeset -p a; echo "${!a[@]}:${a[0]}"',
-         "typeset -a a=(z)\n0:z\n"),
-        ('typeset empty; typeset -p empty; typeset x=foo; '
-         'typeset -x exported="two words"; typeset -i n=1+2; '
-         'typeset -a a=(one "two words"); typeset -p x exported n a',
-         "x=foo\ntypeset -x exported='two words'\ntypeset -i n=3\n"
-         "typeset -a a=(one 'two words')\n"),
-        ('typeset -x -i n=1+2; typeset -u u=foo; typeset -p n u; '
-         'typeset -l -u x=foo; x=bar; typeset -u -l y=FOO; y=BAR; echo "$x:$y"',
-         "typeset -x -i n=3\ntypeset -u u=FOO\nBAR:bar\n"),
-        ('typeset -F 3 x=1.234567; echo "$x"; typeset -p x; '
-         'typeset -F0 whole=3.7; echo "$whole"; typeset -p whole',
-         "1.235\ntypeset -F 3 x=1.235\n4\ntypeset -F 0 whole=4\n"),
-        ('typeset -A assoc=([k]=v); key=k; '
-         "test -v assoc[$key]; echo unquoted_test=$?; [[ -v assoc[$key] ]]; "
-         "echo unquoted_bracket=$?; test -v 'assoc[$key]'; echo quoted_test=$?; "
-         "[[ -v 'assoc[$key]' ]]; echo quoted_bracket=$?",
-         "unquoted_test=0\nunquoted_bracket=0\nquoted_test=1\nquoted_bracket=1\n"),
-        ('typeset declared=(); typeset -C explicit; typeset -p declared explicit',
-         "typeset -C declared=()\ntypeset -C explicit=()\n"),
-        ('a=(); typeset -p a; echo "<${a}>:<${a[0]}>:${!a[@]}:${#a[@]}"',
-         "typeset -C a=()\n<(\n)>:<(\n)>:0:1\n"),
-        ('a=(); a+=([foo]=z); typeset -p a; '
-         'echo "<${a[0]}>:<${a[foo]}>:${!a[@]}"',
-         "typeset -A a=([0]=() [foo]=z)\n<(\n)>:<z>:0 foo\n"),
-        ('a=(); a+=(x y); typeset -p a; echo "${!a[@]}:<${a[1]}>:<${a[2]}>"',
-         "typeset -a a=([1]=x [2]=y)\n1 2:<x>:<y>\n"),
-        ('a=(); a+=z; typeset -p a; echo "<$a>:${!a[@]}"', "a=z\n<z>:0\n"),
-        ('typeset -A foo=([key]=value1); foo=([key]="${foo[key]} value2"); '
-         'echo "<${foo[key]}>"', "< value2>\n"),
-        ('typeset -a a=(old); a=([0]="${a[0]} new"); echo "<${a[0]}>"',
-         "< new>\n"),
-        ('typeset -a a=(old); a=(x "${a[0]}"); echo "<${a[0]}>:<${a[1]}>"',
-         "<x>:<old>\n"),
-        ('typeset -A foo=([key]=value1); foo+=([key]="${foo[key]} value2"); '
-         'echo "<${foo[key]}>"', "<value1 value2>\n"),
-        ('typeset -A foo=([key]=value1); typeset -A foo=([key]="${foo[key]} value2"); '
-         'echo "<${foo[key]}>"', "< value2>\n"),
-        ('typeset -A m=([old]=v); m=(one foo); typeset -p m',
-         "typeset -a m=(one foo)\n"),
-        ('typeset -A m=([old]=v); '
-         'm=([one]=foo [two]=${m[one]-no} [old]=${m[old]-none}); typeset -p m',
-         "typeset -A m=([old]=none [one]=foo [two]=foo)\n"),
-        ('a=old; a=([x]="${a-unset}"); typeset -p a',
-         "typeset -A a=([x]=unset)\n"),
-        ('a=(); a=([x]="${a-unset}"); typeset -p a',
-         "typeset -A a=([x]=unset)\n"),
-        ('typeset -A m=([old]=old); m+=([one]=foo [two]=${m[one]-no}); typeset -p m',
-         "typeset -A m=([old]=old [one]=foo [two]=foo)\n"),
-        ('typeset -A foo=([key]=value1); name=foo; '
-         'eval "$name=([key]=\\"\\${foo[key]} value2\\")"; echo "<${foo[key]}>"',
-         "< value2>\n"),
-        ('a=(); b=$a; typeset -p a b; echo "<$b>"',
-         "typeset -C a=()\nb=$'(\\n)'\n<(\n)>\n"),
-        ('a=(); a[2]=z; typeset -p a; echo "${!a[@]}:<${a[2]}>"',
-         "typeset -a a=([2]=z)\n2:<z>\n"),
-        ('a[4194303]=x; echo "${a[4194303]}"', "x\n"),
-        ('typeset -a sparse; sparse[0]=x; sparse[2]=z; typeset -p sparse; '
-         'typeset -A map; map[plain]=word; map["two words"]="two words"; typeset -p map',
-         "typeset -a sparse=([0]=x [2]=z)\n"
-         "typeset -A map=([plain]=word ['two words']='two words')\n"),
-        ('a["1"]=double; a[\'2\']=single; a[3+\'4\']=math; '
-         'typeset -p a; echo "${#a[@]}:${a[1]}:${a[2]}:${a[7]}"',
-         "typeset -a a=([1]=double [2]=single [7]=math)\n3:double:single:math\n"),
-        ('integer n=1+2; float f=1.2345678912345; nameref ref=n; '
-         'typeset -p n f ref; echo "$n:$f:$ref"; whence -v integer float nameref',
-         "typeset -l -i n=3\ntypeset -l -E f=1.234567891\ntypeset -n ref=n\n"
-         "3:1.234567891:3\ninteger is a shell builtin\nfloat is a shell builtin\n"
-         "nameref is a shell builtin\n"),
-        ('a=(one two); nameref r="a[1]"; echo "${!r}:$r"; r=changed; '
-         'echo "${a[1]}"; typeset -p r',
-         "a[1]:two\nchanged\ntypeset -n r='a[1]'\n"),
-        ("pat='[^]]'; s='ab^cd^'; echo ${s//$pat/z}", "zzzzzz\n"),
-        ('for p in "a*c" "a|b" "(a)" "[a]" "a{2}" "a?" \'a\\b\' "a.c"; do for s in "$p" aac a aa b abc ab; do '
-         '[[ $s =~ ^"$p"$ ]] && printf "<%s>" "$s"; done; done; echo',
-         '<a*c><a|b><(a)><[a]><a{2}><a?><a\\b><a.c><aac><abc>\n'),
-        ('[[ foo123 =~ ([a-z]+)([0-9]+) ]]; echo "${BASH_REMATCH[0]-unset}:${BASH_REMATCH[1]-unset}"',
-         "unset:unset\n"),
-        ('IFS=:; set -- x "y z"; at="$@"; bare=$@; star="$*"; bare_star=$*; '
-         'echo "$at|$bare|$star|$bare_star"', "x y z|x y z|x:y z|x:y z\n"),
-        ('typeset -E3 sci=1234; echo "$sci"; typeset -p sci',
-         "1.23e+03\ntypeset -E 3 sci=1.23e+03\n"),
-        ('x=foo; typeset -u x; typeset -p x; a=1+2; typeset -i a; typeset -p a; '
-         'typeset -u -i both=1+2; typeset -p both; echo "$x:$a:$both"',
-         "typeset -u x=FOO\ntypeset -i a=3\ntypeset -u -i both=3\nFOO:3:3\n"),
-        ("alias say='print hi'; whence -v if say; whence say", "if is a keyword\nsay is an alias for 'print hi'\n'print hi'\n"),
-        ('PATH=/bin; whence -v sh :; whence -vp sh', "sh is a tracked alias for /bin/sh\n: is a special shell builtin\n/bin/sh\n"),
-        (r'print "line\cend" next; print stuff', "line stuff\n"),
-        ('echo "$((3.5%2)) $((1.0/0)) $((0.0/0))"', "1 inf nan\n"),
-        ('n=2.5; a=(one two three); echo "${a[n]}"', "three\n"),
-        ('x=outer; function f { typeset x=inner; g; echo "$x"; }; function g { echo "$x"; }; f; echo "$x"',
-         "outer\ninner\nouter\n"),
-        ('x=outer; f() { typeset x=inner; }; f; echo "$x"', "inner\n"),
-        ('typeset -i n=2+3; set -A a -- first second; echo "$n:${a[0]}:${a[1]}"', "5:first:second\n"),
-        ('f() { return 4; }; f; echo "$?"', "4\n"),
-        ('((n=1.25)); ((n+=.75)); echo "$n:$((n * 2.5))"', "2:5\n"),
-    ],
-    "zsh": SHARED_CASES + [
+    "zsh": ZSH_CASES + [
         ('x=\'one/a two/b three/c\'; print -r -- "${x:wt}" "$x:wt" "${x:wh}" "$x:wh"',
          'a b c a b c one two three one two three\n'),
         ('x=\'  a/b    c/d  \'; print -r -- "[${x:wt}]" "[${x:wh}]" "[${x:wq}]"',
@@ -1263,7 +839,7 @@ f""",
         ('emulate zsh -oSH_WORD_SPLIT -c \'[[ -o shwordsplit ]] && echo yes\'',
          'yes\n'),
         ('emulate sh; set -f; [[ -o noglob ]] && echo glob; set +f; [[ -o glob ]] && echo on; '
-         'emulate dash; emulate; emulate rksh; emulate', 'glob\non\nzsh\nksh\n'),
+         'emulate unknown; emulate; emulate rksh; emulate', 'glob\non\nzsh\nksh\n'),
         ('x=old; x=new :; echo $x; setopt posixbuiltins; x=new :; echo $x; command print -r ok',
          'old\nnew\nok\n'),
         ('[[ foo == (foo|bar) ]] && echo group; setopt shglob; [[ foo == (foo|bar) ]] || echo literal; '
@@ -1719,7 +1295,7 @@ f""",
 def main():
     cjsh = str(Path(sys.argv[1]).resolve())
     dialects = {"cjsh": "cjsh", "posix": "posix", "sh": "posix", "bash": "bash",
-                "dash": "dash", "ksh93": "ksh93", "zsh": "zsh"}
+                "zsh": "zsh"}
     failures = total = 0
 
     def check(name, actual, expected):
@@ -1734,6 +1310,30 @@ def main():
         check(name, result[:2], (status, stdout))
 
     native("default dialect", "cjshopt dialect status", "cjsh\n")
+    usage = "Usage: cjshopt dialect <cjsh|posix|sh|bash|zsh|status>"
+    check("runtime dialects", run(cjsh, ["--no-config"], "cjshopt dialect --help")[1].splitlines()[0],
+          usage)
+    help_text = run(cjsh, ["--help"], "")[1]
+    check("startup dialects", [line.split("NAME")[-1].strip() for line in help_text.splitlines()
+                               if "--dialect NAME" in line], ["Select cjsh, posix (sh), bash, or zsh"])
+    for name in ("dash", "ksh93", "typo"):
+        for args in (["--dialect", name], ["--dialect=" + name]):
+            code, out, err = run(cjsh, ["--no-config", *args], "echo bad")
+            check(f"invalid selector {args}", (code, out, "invalid dialect: " + name in err),
+                  (2, "", True))
+        for operation in (name, f"eval {name} 'echo bad'", f"source {name} ./missing",
+                          f"run {name} -- echo bad"):
+            script = f'cjshopt dialect {operation}; echo "$?"; cjshopt dialect status'
+            code, out, err = run(cjsh, ["--no-config", "--dialect=zsh"], script)
+            check("invalid dialect " + operation, (code, out, "invalid dialect" in err),
+                  (0, "2\nzsh\n", True))
+        check("unknown invocation " + name,
+              run(cjsh, ["--no-config"], "cjshopt dialect status", argv0=name)[:2], (0, "cjsh\n"))
+    for source in ("command", "file", "stdin", "eval", "dot"):
+        for flags in (["--posix"], ["--dialect", "posix"]):
+            script = 'cjshopt dialect status; case x in x) echo x ;& y) echo y ;; esac'
+            check(f"{flags} {source} fallthrough", run(cjsh, ["--no-config", *flags], script, source)[:2],
+                  (0, "posix\nx\ny\n"))
     comments = 'print alpha # beta\nsetopt interactivecomments\nprint gamma # delta\nexit\n'
     interactive = '[[ -o interactive && -o zle && ! -o interactivecomments ]] && echo interactive'
     native("Zsh interactive options", interactive, "interactive\n", flags=("--dialect=zsh", "-i"))
@@ -1781,78 +1381,38 @@ def main():
     for assignment in ("a=(4 5 6)", "typeset -A a; a[first]=2; a[second]=4"):
         native("Zsh evaluates all array elements in arithmetic", assignment + "; echo $((a)); echo bad",
                "", 1, flags=("--dialect=zsh",))
-    native("ksh93 rejects an unset name inside an arithmetic variable",
-           "s=missing+1; echo $((s+3)); echo bad", "", 1, flags=("--dialect=ksh93",))
-    native("ksh93 rejects a multi-character constant", "echo $(( 'ab' )); echo bad",
-           "", 1, flags=("--dialect=ksh93",))
-    native("ksh93 rejects a dollar quote in arithmetic", "echo $(( $'1'+2 )); echo bad",
-           "", 1, flags=("--dialect=ksh93",))
     option_script = 'echo "$-"; set -aCeu; echo "$-"'
-    for dialect, normal, standard_input, script in (
-        ("zsh", "569Xf\n569CXaefu\n", "569Xfs\n569CXaefsu\n", "569Xf\n569CXaefu\n"),
-        ("ksh93", "chsB\ncaehsuBC\n", "hsB\naehsuBC\n", "hB\naehuBC\n"),
-    ):
-        prefix = ["--no-config", "--dialect", dialect]
-        for source in ("command", "file", "stdin", "eval", "dot"):
-            output = standard_input if source == "stdin" else script if source == "file" else normal
-            check(f"{dialect} option flags in {source}",
-                  run(cjsh, prefix, option_script, source)[:2], (0, output))
-            code = 2 if dialect == "ksh93" else 126 if source == "dot" else 1
-            check(f"{dialect} invalid named option in {source}",
-                  run(cjsh, prefix, "set -o errtrace; echo bad", source)[:2], (code, ""))
-    for dialect, whole_input in (("ksh93", ("eval", "dot")), ("zsh", ("command", "eval"))):
-        for source in ("command", "file", "stdin", "eval", "dot"):
-            for program, by_line, together in (
-                ("alias cj_probe='echo hello'; cj_probe same 2>/dev/null || echo old\n"
-                 "cj_probe next 2>/dev/null || echo no", "old\nhello next\n", "old\nno\n"),
-                ("alias cj_probe='echo first'\nalias cj_probe='echo second'; "
-                 "cj_probe first 2>/dev/null || echo no\ncj_probe second 2>/dev/null || echo no",
-                 "first first\nsecond second\n", "no\nno\n"),
-                ("alias cj_probe=echo\nf() { cj_probe yes 2>/dev/null || echo no; }\n"
-                 "unalias cj_probe\nf", "yes\n", "no\n"),
-            ):
-                expected = together if source in whole_input else by_line
-                check(f"{dialect} alias timing in {source} for {program!r}",
-                      run(cjsh, ["--no-config", "--dialect", dialect], program, source)[:2],
-                      (0, expected))
-    for script, standalone, nested in (
-        ('echo "first:${_-unset}"\n: first\nprintf \'previous=%s\\n\' "$_"\n: second; : third\necho "list:$_"\n: left | : right\necho "pipe:$_"',
-         'first:unset\nprevious=first\nlist:first\npipe:list:first\n',
-         'first:unset\nprevious=\nlist:\npipe:\n'),
-        (' : seed\nf() { : inner; echo "in:$_"; }\nf argument\necho "function:$_"\n{ : grouped; }\necho "group:$_"\nif true; then : test; fi\necho "if:$_"',
-         'in:seed\nfunction:argument\ngroup:grouped\nif:group:grouped\n',
-         'in:\nfunction:\ngroup:\nif:\n'),
-        (' : seed\nx=value\necho "assignment:$_"\nexport testvar=word\necho "declaration:$_"\n! false\necho "negated:$_"\ntrue\necho "simple:$_"',
-         'assignment:seed\ndeclaration:testvar\nnegated:declaration:testvar\nsimple:true\n',
-         'assignment:\ndeclaration:\nnegated:\nsimple:\n'),
-        (' : seed\n[ -n "$_" ]\necho "test:$_"\nword=\'one two\'\n: $word >out\necho "last:$_"\n: ""\necho "empty:${_-unset}"',
-         'test:]\nlast:two\nempty:\n',
-         'test:\nlast:\nempty:unset\n'),
-    ):
-        for source in ("command", "file", "stdin", "eval", "dot"):
-            expected = nested if source in ("eval", "dot") else standalone
-            check(f"ksh93 $_ in {source} for {script!r}",
-                  run(cjsh, ["--no-config", "--dialect=ksh93"], script, source)[:2], (0, expected))
-    native("ksh93 permits an unset underscore under nounset",
-           'echo "$_:${_}:${#_}:${_:0}"; echo "${_-unset}"', "::0:\nunset\n",
-           flags=("--dialect=ksh93", "-u"))
-    check("ksh93 command name removes stdin flag",
-          run(cjsh, ["--no-config", "--dialect=ksh93"], 'echo "$-"', arguments=("name",))[:2],
-          (0, "chB\n"))
+    prefix = ["--no-config", "--dialect", "zsh"]
+    normal = "569Xf\n569CXaefu\n"
+    for source in ("command", "file", "stdin", "eval", "dot"):
+        output = "569Xfs\n569CXaefsu\n" if source == "stdin" else normal
+        check(f"zsh option flags in {source}",
+              run(cjsh, prefix, option_script, source)[:2], (0, output))
+        code = 126 if source == "dot" else 1
+        check(f"zsh invalid named option in {source}",
+              run(cjsh, prefix, "set -o errtrace; echo bad", source)[:2], (code, ""))
+    for source in ("command", "file", "stdin", "eval", "dot"):
+        for program, by_line, together in (
+            ("alias cj_probe='echo hello'; cj_probe same 2>/dev/null || echo old\n"
+             "cj_probe next 2>/dev/null || echo no", "old\nhello next\n", "old\nno\n"),
+            ("alias cj_probe='echo first'\nalias cj_probe='echo second'; "
+             "cj_probe first 2>/dev/null || echo no\ncj_probe second 2>/dev/null || echo no",
+             "first first\nsecond second\n", "no\nno\n"),
+            ("alias cj_probe=echo\nf() { cj_probe yes 2>/dev/null || echo no; }\n"
+             "unalias cj_probe\nf", "yes\n", "no\n"),
+        ):
+            expected = together if source in ("command", "eval") else by_line
+            check(f"zsh alias timing in {source} for {program!r}",
+                  run(cjsh, prefix, program, source)[:2],
+                  (0, expected))
     native("Zsh startup glob options", 'echo "$-"; echo n*', "569FXf\nn*\n",
            flags=("--dialect=zsh", "-fF"))
     native("Zsh startup named option", 'echo "$-"; echo n*', "569FXf\nn*\n",
            flags=("--dialect=zsh", "-o", "NO_GLOB"))
-    native("ksh93 startup named option", 'echo "$-"; echo n*', "cfhsB\nn*\n",
-           flags=("--dialect=ksh93", "-o", "no_glob"))
-    for mode, status in (("zsh", 1), ("ksh93", 2)):
-        native(mode + " invalid startup option", "echo bad", "", status,
-               flags=("--dialect", mode, "-o", "errtrace"))
-        native(mode + " bad option before logical OR", "set -o invalid || echo bad", "", status,
-               flags=("--dialect", mode))
-    native("ksh93 rejects -T", "set -T; echo bad", "", 2, ("--dialect=ksh93",))
-    native("ksh93 lists exec in set -o", 'set -o | grep "^exec " | awk \'{print $2}\'',
-           "on\n", flags=("--dialect=ksh93",))
+    native("zsh invalid startup option", "echo bad", "", 1,
+           flags=("--dialect", "zsh", "-o", "errtrace"))
+    native("zsh bad option before logical OR", "set -o invalid || echo bad", "", 1,
+           flags=("--dialect", "zsh"))
     for source, code in (("command", 0), ("file", 1), ("stdin", 1), ("eval", 1), ("dot", 126)):
         result = run(cjsh, ["--no-config", "--dialect=zsh"],
                      "printf -v 'a[' %s foo; echo bad", source=source)
@@ -1860,64 +1420,37 @@ def main():
     for operand in ("-n -1", "-t -0.5", "bad-name", "-A bad-name"):
         native("Zsh read rejects " + operand, "read " + operand + " </dev/null\necho bad",
                "", 1, flags=("--dialect=zsh",))
-    for mode, result in (("dash", 2), ("ksh93", 3), ("zsh", 7)):
-        for command in ("exit", "return"):
-            native(f"{mode} {command} status operand", f"{command} 3+4; echo bad", "", result,
-                   flags=("--dialect", mode))
-        native(f"{mode} return at script scope", "return 42; echo bad", "", 42, flags=("--dialect", mode))
-    for mode in ("dash", "ksh93"):
-        native(f"{mode} exit uses the first operand", "exit 7 8; echo bad", "", 7, flags=("--dialect", mode))
-    for mode, code in (("dash", 2), ("ksh93", 1), ("zsh", 1)):
-        for command in ("break", "continue"):
-            native(f"{mode} checks the count for {command}",
-                   f"for x in a; do {command} 0; done; echo bad", "", code, ("--dialect", mode))
-            native(f"{mode} checks a nonnumeric {command} count",
-                   f"for x in a; do {command} invalid; done; echo bad", "", code, ("--dialect", mode))
-        if mode != "zsh":
-            native(f"{mode} cannot shift past the end", "set -- a; shift 2; echo bad", "",
-                   code, ("--dialect", mode))
-            native(f"{mode} rejects a negative shift", "shift -1; echo bad", "", 2,
-                   ("--dialect", mode))
+    for command in ("exit", "return"):
+        native(f"zsh {command} status operand", f"{command} 3+4; echo bad", "", 7,
+               flags=("--dialect", "zsh"))
+    native("zsh return at script scope", "return 42; echo bad", "", 42, flags=("--dialect", "zsh"))
+    for command in ("break", "continue"):
+        native(f"zsh checks the count for {command}",
+               f"for x in a; do {command} 0; done; echo bad", "", 1, ("--dialect", "zsh"))
+        native(f"zsh checks a nonnumeric {command} count",
+               f"for x in a; do {command} invalid; done; echo bad", "", 1, ("--dialect", "zsh"))
     native("Zsh rejects break outside a loop", "break; echo bad", "", 1, ("--dialect=zsh",))
     native("Zsh continues after a failed shift", 'set -- a; shift 2; echo "$?:$*"', "1:a\n",
            flags=("--dialect=zsh",))
-    native("dash rejects an unsupported named option", "set -o errtrace; echo bad", "", 2,
-           ("--dialect=dash",))
-    native("dash rejects negative exit statuses", "exit -7", "", 2, flags=("--dialect=dash",))
-    native("dash rejects an option terminator for return", "return -- 7", "", 2, flags=("--dialect=dash",))
-    native("ksh93 exits with zero for a word", "exit invalid", "", flags=("--dialect=ksh93",))
-    native("ksh93 rejects invalid status options", "exit -f", "", 2, flags=("--dialect=ksh93",))
-    native("ksh93 preserves an explicit return through the EXIT trap",
-           "f() { return 271; }; trap 'echo status:$?' EXIT; f", "status:271\n", 15, flags=("--dialect=ksh93",))
     native("Zsh exit uses arithmetic", "n=9; exit 'n * 3'", "", 27, flags=("--dialect=zsh",))
     native("Zsh exit trap receives the full value", "trap 'echo status:$?' EXIT; exit -7",
            "status:-7\n", 249, flags=("--dialect=zsh",))
-    for mode in ("dash", "ksh93", "zsh"):
-        native(f"{mode} stops after exec fails", "exec cjsh_no_such_dialect_tool; echo bad",
-               "", 127, flags=("--dialect", mode))
-    for mode, status in (("dash", 127), ("zsh", 1)):
-        native(f"{mode} exec with only --", "exec -- 3>&1; echo bad >&3", "",
-               status, flags=("--dialect", mode))
-    native("dash treats -- as an executable", "exec -- /bin/echo bad", "", 127, flags=("--dialect=dash",))
-    native("ksh93 rejects exec -l", "exec -l /bin/echo bad", "", 2, flags=("--dialect=ksh93",))
+    native("zsh stops after exec fails", "exec cjsh_no_such_dialect_tool; echo bad",
+           "", 127, flags=("--dialect", "zsh"))
+    native("zsh exec with only --", "exec -- 3>&1; echo bad >&3", "",
+           1, flags=("--dialect", "zsh"))
     native("Zsh exec accepts a login shell marker", "exec - /bin/echo ok", "ok\n", flags=("--dialect=zsh",))
-    for option in ("-p", "-l"):
-        native(f"dash rejects trap {option}", f"trap {option}; echo bad", "", 2, flags=("--dialect=dash",))
-    native("ksh trap needs a signal", "trap 'echo done' EXIT; trap EXIT; echo bad", "done\n", 1,
-           flags=("--dialect=ksh93",))
-    native("ksh trap rejects -l", "trap -l; echo bad", "", 2, flags=("--dialect=ksh93",))
-    native("Zsh and ksh93 keep separate variable attributes across dialect changes",
+    native("Zsh retains variable attributes across dialect changes",
            'cjshopt dialect zsh; typeset -aU paths; paths=(one two one); '
-           'cjshopt dialect ksh93; empty=(); typeset -p empty; '
-           'cjshopt dialect zsh; paths+=(two three); typeset -p paths; '
-           'cjshopt dialect ksh93; typeset -p empty',
-           'typeset -C empty=()\ntypeset -aU paths=( one two three )\ntypeset -C empty=()\n')
+           'cjshopt dialect bash; other=(one two); '
+           'cjshopt dialect zsh; paths+=(two three); typeset -p paths',
+           'typeset -aU paths=( one two three )\n')
     native("pipeline status follows the active dialect",
            'cjshopt dialect posix; false | true; echo "$PIPESTATUS"; '
-           'cjshopt dialect ksh93; echo "${PIPESTATUS-unset}"; PIPESTATUS=mine; '
-           'cjshopt dialect zsh; true | false; echo "$PIPESTATUS:$pipestatus"; '
-           'cjshopt dialect dash; echo "$PIPESTATUS"; cjshopt dialect bash; true | false; '
-           'echo "${PIPESTATUS[*]}"; cjshopt dialect dash; echo "${PIPESTATUS-unset}"; '
+           'cjshopt dialect zsh; echo "${PIPESTATUS-unset}"; PIPESTATUS=mine; '
+           'true | false; echo "$PIPESTATUS:$pipestatus"; '
+           'echo "$PIPESTATUS"; cjshopt dialect bash; true | false; '
+           'echo "${PIPESTATUS[*]}"; cjshopt dialect zsh; echo "${PIPESTATUS-unset}"; '
            'cjshopt dialect cjsh; false | true; echo "$PIPESTATUS"',
            "1 0\nunset\nmine:0 1\nmine\n0 1\nunset\n1 0\n")
     native("quoted native array elements remain separate", 'a=(a b); printf "<%s>\\n" "${a[@]}"', "<a>\n<b>\n")
@@ -1937,12 +1470,12 @@ def main():
     native("native autocd default", 'shopt -q autocd', "")
     native("autocd defaults follow dialect", 'shopt -q autocd; echo "$?"; cjshopt dialect posix; shopt -q autocd; echo "$?"; cjshopt dialect cjsh; shopt -q autocd', "0\n127\n")
     native("explicit autocd survives dialect changes", 'shopt -u autocd; cjshopt dialect posix; cjshopt dialect cjsh; shopt -q autocd', "", 1)
-    native("pattern defaults follow dialect", 'cjshopt dialect ksh93; x=abbb; echo "${x%%+(b)}"; '
+    native("pattern defaults follow dialect", 'cjshopt dialect bash; shopt -q extglob; echo "$?"; '
            'cjshopt dialect posix; cjshopt dialect zsh; mkdir nested/sub; : > nested/sub/x; '
            'echo **/x; cjshopt dialect cjsh; shopt -q extglob; echo "$?"; shopt -q globstar',
-           "a\nnested/sub/x\n1\n", 1)
+           "1\nnested/sub/x\n1\n", 1)
     native("explicit pattern options survive dialect changes", 'shopt -s extglob globstar; '
-           'cjshopt dialect ksh93; cjshopt dialect zsh; cjshopt dialect cjsh; shopt -q extglob globstar', "")
+           'cjshopt dialect posix; cjshopt dialect zsh; cjshopt dialect cjsh; shopt -q extglob globstar', "")
     native("posix suppresses explicit autocd", 'shopt -s autocd; cjshopt dialect posix; nested; printf "%s\\n" "$?"; cjshopt dialect cjsh; shopt -q autocd', "127\n")
     native("startup enables autocd", 'shopt -p autocd', "shopt -s autocd\n", flags=("-O", "autocd"))
     native("startup disables native autocd", 'shopt -p autocd', "shopt -u autocd\n", 1, flags=("+O", "autocd"))
@@ -2009,7 +1542,7 @@ def main():
         status, out, err = run(cjsh, [*flags, "-Z"], "", "stdin")
         check(f"{flags} native diagnostic", (status, out, "Usage: cjsh" in err), (1, "", True))
 
-    for name in ("sh", "bash", "dash", "ksh93", "zsh"):
+    for name in ("sh", "bash", "zsh"):
         result = run(cjsh, ["--no-config"], "cjshopt dialect status", argv0=name)
         check("invocation " + name, result[:2], (0, dialects[name] + "\n"))
         result = run(cjsh, ["--no-config", "--dialect=cjsh"], "cjshopt dialect status", argv0=name)
@@ -2019,7 +1552,7 @@ def main():
     check("only native startup, once", result[:2], (0, "native-startup\nbash\n"))
     native("Bash identity", 'echo "${BASH-unset} ${BASH_VERSION-unset} ${BASH_VERSINFO[0]-unset}"',
            "unset unset 5\n", flags=bash)
-    native("Ksh declaration builtins stay gated in Bash",
+    native("Zsh declaration builtins stay gated in Bash",
            'builtin integer x=1; echo "$?:${x-unset}"', "1:unset\n", flags=bash)
     native("native -v associative lookup", "typeset -A assoc=([k]=v); key=k; "
            "test -v 'assoc[$key]'; echo test=$?; [[ -v 'assoc[$key]' ]]; echo bracket=$?",
@@ -2029,142 +1562,6 @@ def main():
            "test -v 'assoc[$key]'; echo test=$?; [[ -v 'assoc[$key]' ]]; echo bracket=$?",
            "test=0\nbracket=0\n", flags=bash_assoc)
 
-    ksh = ("--dialect", "ksh93")
-    empty_nameref_array = 'typeset -n ref; echo hi; ref=(x y); echo ref=$ref'
-    reference = os.environ.get("CJSH_KSH93_REFERENCE")
-    reference_cases = (
-        ("unbound nameref read", 'typeset -n ref; echo before; echo "ref=$ref"; echo after',
-         (1, "before\n")),
-        ("array assignment clears unbound nameref", empty_nameref_array,
-         (0, "hi\nref=x\n")),
-        ("associative declaration rejects indexed values",
-         'typeset -A m=(one foo); echo after', (1, "")),
-        ("associative append rejects indexed values",
-         'typeset -A m=([old]=v); m+=(one foo); echo after', (1, "")),
-        ("redirect descriptors accept one digit only",
-         "echo hi 9>&1; echo hi 99>&1; echo hi 100>&1",
-         (0, "hi\nhi 99\nhi 100\n")),
-        ("reject nonnumeric descriptor duplication",
-         "target=not-a-file-unit; echo one 1>&$target; echo status=$?",
-         (0, "status=1\n")),
-        ("closed self-duplication fails",
-         ": 3>&3; echo after", (1, "")),
-        ("closed descriptor move fails",
-         ": 3>&3-; echo after", (1, "")),
-        ("special builtin redirection failure stops the script",
-         ": >/dev/null 2> /; echo after", (1, "")),
-        ("append to both streams is unsupported",
-         "echo hi &>> /dev/null", (3, "")),
-        ("named descriptor closes after each command",
-         "echo {myvar}>/dev/stdout; starting_fd=$myvar; "
-         "echo x= {myvar}>/dev/stdout; echo $((myvar-starting_fd))",
-         (0, "\nx=\n0\n")),
-        ("quoted indexed subscript uses arithmetic",
-         "a['foo']=bar; echo ${a['foo']}", (0, "bar\n")),
-        ("spaced compound assignment",
-         "a= (1 '2 3'); echo $a", (0, "1\n")),
-        ("out of range assignment stops the script",
-         "a[9]=x; a[-11]=E; echo after", (1, "")),
-        ("out of range read stops the script",
-         "a=(0 1 2 3 4); unset a[1]; unset a[4]; "
-         "echo before; echo ${a[-5]}; echo after",
-         (1, "before\n")),
-        ("negative array slice clamps to the first element",
-         'a=(v0 v1); echo "[${a[@]: -3}]"', (0, "[v0 v1]\n")),
-        ("negative positional slice includes zero",
-         'set -- a b; [[ ${@: -4} == "$0"* ]]; echo status=$?',
-         (0, "status=0\n")),
-        ("all empty array values use the null default",
-         'a=("" ""); echo "${a[@]:-empty}"', (0, "empty\n")),
-        ("nameref assignment to indexed target",
-         "a=(X Y Z); typeset -n ref='a[0]'; ref[0]=foo; "
-         "echo status=$?; echo ${a[@]}",
-         (0, "status=0\nfoo Y Z\n")),
-        ("nameref rejects whole-array subscript",
-         "typeset -n ref='a[@]'; echo after", (1, "")),
-        ("nameref rejects command substitution in subscript",
-         "typeset -n ref='a[$(echo 2) + 1]'; echo after", (1, "")),
-        ("Ksh rejects Bash indirect array defaults",
-         '(echo "${!a[@]-default}"); echo status=$?', (0, "status=1\n")),
-        ("unquoted positional splitting drops interior empties",
-         'IFS=x; set -- one "" two; for i in $@; do echo -$i-; done; '
-         'for i in $*; do echo -$i-; done',
-         (0, "-one-\n-two-\n-one-\n-two-\n")),
-        ("positional splitting keeps adjacent literal text",
-         'set -- one two; printf "<%s>\\n" =$@=',
-         (0, "<=one>\n<two=>\n")),
-        ("unquoted at keeps a trailing empty parameter",
-         'set -- one two ""; for i in $@; do printf "<%s>\\n" "$i"; done',
-         (0, "<one>\n<two>\n<>\n")),
-        ("unquoted star drops all empty positional parameters",
-         'set -- "" ""; for i in $*; do echo bad; done; echo after',
-         (0, "after\n")),
-        ("empty parameter subscript selects index zero",
-         "a=(one two); echo ${a[]}; echo status=$?", (0, "one\nstatus=0\n")),
-        ("empty assignment subscript is a syntax error",
-         "a=(one two); a[]=three; echo after", (3, "")),
-    )
-    for label, script, expected in reference_cases:
-        native("Ksh " + label, script, expected[1], expected[0], ksh)
-        if reference:
-            result = run(reference, [], script)
-            check("Ksh reference " + label, result[:2], expected)
-    native("Ksh accepts maximum indexed array subscript", "a[4194303]=x; echo ${a[4194303]}",
-           "x\n", flags=ksh)
-    native("Ksh validates the source after earlier redirections",
-           ": 8>f 8>&8; echo open=$?; : 8>&- 8>&8; echo after", "open=0\n", 1, ksh)
-    native("Ksh applies special builtin rules to the expanded name",
-           'name=:; "$name" 9>&9; echo after', "", 1, ksh)
-    native("Ksh command prefix suppresses fatal special builtin errors",
-           "command : 9>&9; echo status=$?", "status=1\n", flags=ksh)
-    native("Ksh regex keeps quoted ERE metacharacters active",
-           '[[ + =~ "+" ]]; echo plus=$?; [[ z =~ "." ]]; echo dot=$?',
-           "plus=1\ndot=0\n", flags=ksh)
-    native("Ksh malformed regex returns false", '[[ a =~ "*" ]]; echo status=$?',
-           "status=1\n", flags=ksh)
-    native("Ksh regex accepts bare operator characters",
-           "[[ ';' =~ ; ]]; echo semi=$?; [[ '&' =~ & ]]; echo amp=$?; "
-           "[[ '<>' =~ <> ]]; echo angle=$?",
-           "semi=0\namp=0\nangle=0\n", flags=ksh)
-    ksh_match_script = (
-        'x=abc; [[ $x =~ (a)(b) ]]; printf "whole=<%s> zero=<%s> one=<%s> two=<%s> all=<%s> len=%s bash=%s\\n" '
-        '"${.sh.match}" "${.sh.match[0]}" "${.sh.match[1]}" "${.sh.match[-1]}" '
-        '"${.sh.match[*]}" "${#.sh.match[@]}" "${BASH_REMATCH-unset}"; '
-        'printf "separate=<%s>\\n" "${.sh.match[@]}"; '
-        '[[ $x =~ z ]]; echo "after=<${.sh.match[0]}>"')
-    ksh_match_output = (
-        "whole=<ab> zero=<ab> one=<a> two=<b> all=<ab a b> len=3 bash=unset\n"
-        "separate=<ab>\nseparate=<a>\nseparate=<b>\n"
-        "after=<ab>\n")
-    native("Ksh regex captures live in .sh.match", ksh_match_script, ksh_match_output, flags=ksh)
-    if reference:
-        result = run(reference, [], ksh_match_script)
-        check("Ksh reference regex captures", result[:2], (0, ksh_match_output))
-    ksh_slash_script = r"""x=/_/
-echo ${x////c}
-echo ${x//'/'/c}
-HOST_PATH=/foo/bar/baz
-echo ${HOST_PATH////\\/}
-echo ${HOST_PATH//'/'/\\/}
-"""
-    ksh_slash_output = r"""/c//c_/c//c
-c_c
-/\///\/f/\/o/\/o/\///\/b/\/a/\/r/\///\/b/\/a/\/z/\/
-\/foo\/bar\/baz
-"""
-    native("Ksh parses slash delimiters in empty patterns", ksh_slash_script,
-           ksh_slash_output, flags=ksh)
-    if reference:
-        result = run(reference, [], ksh_slash_script)
-        check("Ksh reference slash delimiters", result[:2], (0, ksh_slash_output))
-    native("Ksh global empty pattern matches every boundary",
-           'x=-foo-; foo=; bar=; echo "${x//$foo$bar/bar}"; '
-           'echo "${x/$foo$bar/bar}"; x=; echo "${x//$foo$bar/bar}"',
-           "bar-barfbarobarobar-bar\nbar-foo-\nbar\n", flags=ksh)
-    native("Ksh rejects indexed array subscript above maximum", "a[4194304]=x", "", 1, ksh)
-    result = run(cjsh, ["--no-config", *ksh], "a=(one); a[-2]=bad; echo after")
-    check("Ksh negative array index reports range failure",
-          (result[0], "subscript out of range" in result[2]), (1, True))
     native("Bash defaults", "shopt -p autocd extglob expand_aliases huponexit inherit_errexit",
            "shopt -u autocd\nshopt -u extglob\nshopt -u expand_aliases\nshopt -u huponexit\nshopt -u inherit_errexit\n", 1, bash)
     native("Bash cd and dispatch", "cjshopt smart-cd status; cjshopt script-extension-interpreter status",
@@ -2214,7 +1611,7 @@ c_c
         native("next command accepts " + op, "cjshopt dialect cjsh\ntrue " + op, "", flags=bash)
         native("quoted " + op, "echo '" + op + "'", op + "\n", flags=bash)
 
-    # The recorded results also run on machines without the reference shells.
+    # The recorded cases also run without a local Zsh installation.
     for dialect, cases in SCRIPT_CASES.items():
         reference = os.environ.get(f"CJSH_{dialect.upper()}_REFERENCE")
         for script, output in cases:
@@ -2222,243 +1619,15 @@ c_c
                 name = f"{dialect}/{source} {script}"
                 expected = (0, output, "")
                 if reference:
-                    prefix = ["-f"] if dialect == "zsh" else []
-                    check("reference " + name, run(reference, prefix, script, source), expected)
+                    check("reference " + name, run(reference, ["-f"], script, source), expected)
                 check(name, run(cjsh, ["--no-config", "--dialect", dialect], script, source), expected)
 
-    ksh = ("--dialect", "ksh93")
-    sequential_failure = (
-        "typeset -A a=([k]=old); trap 'typeset -p a' EXIT; "
-        "a=([x]=hello [k]=${notfound:?missing}); echo next")
-    native("ksh keeps earlier keyed values after a later expansion error",
-           sequential_failure, "typeset -A a=([x]=hello)\n", 1, ksh)
-    reference = os.environ.get("CJSH_KSH93_REFERENCE")
-    if reference:
-        result = run(reference, [], sequential_failure)
-        check("ksh reference keyed assignment failure", result[:2],
-              (1, "typeset -A a=([x]=hello)\n"))
-    native("ksh rejects indexed values appended to an associative array",
-           'typeset -A m=([old]=v); m+=(one foo); echo after', "", 1, ksh)
-    native("ksh declaration rejects indexed values for an associative array",
-           'typeset -A m=(one foo); echo after', "", 1, ksh)
-    native("ksh stops after invalid nameref target", "ref='#'; typeset -n ref; echo after", "", 1, ksh)
-    native("ksh stops after circular nameref", "typeset -n a=b; typeset -n b=a; echo after", "", 1, ksh)
-    native("ksh stops after invalid declaration name", "typeset bad-name; echo after", "", 1, ksh)
-    native("ksh stops script after invalid declaration name", "typeset bad-name\necho after", "", 1, ksh)
-    native("ksh stops after array type conversion error",
-           "typeset -a a=(x); typeset -A a; echo after", "", 1, ksh)
-    native("ksh stops after invalid declaration option", "typeset -z a; echo after", "", 2, ksh)
-    native("ksh stops after invalid negative presence subscript",
-           "a=(one two); [[ -v a[-3] ]]; echo after", "", 1, ksh)
-    native("ksh stops after invalid negative array read",
-           'a=(one two); echo "${a[-3]}"; echo after', "", 1, ksh)
-
-    dash = ("--dialect", "dash")
-    dash_reference = os.environ.get("CJSH_DASH_REFERENCE")
-    if shutil.which("locale") and "en_us.utf-8" in subprocess.run(
-        ["locale", "-a"], capture_output=True, text=True, check=False
-    ).stdout.lower():
-        native("dash keeps startup locale after LC_ALL is unset",
-               'env LC_ALL=en_US.UTF-8 "$0" --no-config --dialect dash -c '
-               '"unset LC_ALL; touch hello hello.py hello_preamble.sh hello-test.sh; echo h*"',
-               "hello hello_preamble.sh hello-test.sh hello.py\n", flags=dash)
-    native("dash wildcard patterns include dot and dot-dot", "echo hi .*", "hi . ..\n", flags=dash)
     native("POSIX wildcard patterns keep dot and dot-dot hidden", "echo hi .*", "hi .*\n",
            flags=("--posix",))
-    native("POSIX does not expose dash chdir", "chdir /tmp; echo status:$?",
+    native("POSIX does not expose chdir", "chdir /tmp; echo status:$?",
            "status:127\n", flags=("--posix",))
-    native("dash leaves unset underscore unset", 'echo "${_-unset}"', "unset\n", flags=dash)
-    native("dash preserves inherited underscore", 'env _=inherited "$0" --no-config --dialect dash -c \'echo "[$_]"\'',
-           "[inherited]\n", flags=dash)
-    native("dash does not synthesize HOSTNAME",
-           'env -u HOSTNAME "$0" --no-config --dialect dash -c \'echo "${HOSTNAME-unset}"\'',
-           "unset\n", flags=dash)
-    native("dash cd ignores extra operands",
-           'mkdir foo; cd foo bar; echo status:$?; printf "%s\\n" "${PWD##*/}"',
-           "status:0\nfoo\n", flags=dash)
-    native("dash cd to a nonexistent directory returns status 2",
-           "cd no_such_directory; echo status:$?", "status:2\n", flags=dash)
-    native("dash cd cancels a nonexistent component before dot-dot",
-           "cd no_such_directory/..; echo status:$?", "status:0\n", flags=dash)
-    native("dash cd without OLDPWD succeeds", "cd - >/dev/null; echo status:$?",
-           "status:0\n", flags=dash)
-    native("dash readonly rejects subscript names with status 2", "readonly value[0]=x",
-           "", 2, dash)
-    native("dash export rejects subscript names with status 2", "export value[0]=x",
-           "", 2, dash)
-    native("dash readonly listings quote values and ignore operands",
-           "readonly dash_readonly=value; readonly -p missing | grep dash_readonly",
-           "readonly dash_readonly='value'\n", flags=dash)
-    native("dash export print ignores operands",
-           "export dash_export=value; export -p missing | grep dash_export",
-           "export dash_export='value'\n", flags=dash)
-    native("dash pwd keeps the logical path after its directory is removed",
-           'mkdir gone; cd gone; rmdir "$PWD"; test "$(pwd)" = "$PWD"; echo status:$?',
-           "status:0\n", flags=dash)
-    native("dash provides chdir as a cd synonym", "chdir /tmp; pwd", "/tmp\n", flags=dash)
-    native("dash parses arithmetic-looking commands as subshells",
-           "(( 1 )); echo status:$?", "status:127\n", flags=dash)
-    native("dash treats unset arithmetic variables as zero",
-           'set -u; x=$(( y + 5 )); echo "x=$x"', "x=5\n", flags=dash)
-    native("dash treats consecutive signs as separate operators",
-           'n=3; echo "$((++n)) $n $((--n)) $n $((n++4)) $((n--4))"',
-           "3 3 3 3 7 7\n", flags=dash)
-    native("dash requires an operand after consecutive signs", 'n=3; echo "$((n++))"',
-           "", 2, dash)
-    native("dash rejects quotes in arithmetic expansion",
-           'echo $(( "1 + 2" * 3 ))', "", 2, dash)
-    native("dash rejects expression-valued arithmetic variables",
-           'x=1+2; echo $(( x * 3 ))', "", 2, dash)
-    native("dash rejects array subscripts in arithmetic expansion",
-           'echo $(( unset_value[0] ))', "", 2, dash)
-    native("dash skips invalid substitutions in unselected branches",
-           'if test -f /; then echo ${%}; else echo ok; fi', "ok\n", flags=dash)
-    native("dash rejects invalid substitutions when reached", 'echo ${%}', "", 2, dash)
-    native("dash test resolves ambiguous parentheses before ==",
-           "test '(' == ')'; echo status:$?; test 0 -eq 0 -a '(' == ')'; echo status:$?",
-           "status:0\nstatus:0\n", flags=dash)
-    native("dash rejects arithmetic expansions with command lists",
-           'echo $(( echo 1\necho 2\n(( x ))\n: $(( x ))\necho 3\n) )', "", 2, dash)
-    native("dash syntax check rejects arithmetic expansions with command lists",
-           'echo $(( echo 1\necho 2\n(( x ))\n: $(( x ))\necho 3\n) )', "", 2,
-           flags=(*dash, "-n"))
-    for source in ("file", "eval", "dot", "source", "stdin"):
-        result = run(cjsh, ["--no-config", *dash], "echo ${%}\necho after", source=source)
-        check("dash invalid substitution in " + source, result[:2], (2, ""))
-    result = run(cjsh, ["--no-config", *dash], 'echo ${%}', extra=("-n",))
-    check("dash noexec skips invalid substitution", result[:2], (0, ""))
     native("POSIX keeps recursive arithmetic variable values",
            'x=1+2; echo $(( x * 3 ))', "9\n", flags=("--posix",))
-    native("dash empty aliases keep arithmetic-looking commands as subshells",
-           "alias a=\n\na (( var = 0 ))\necho done", "done\n", flags=dash)
-    native("dash treats [[ as a command", "[[ 1 == 1 ]]; echo \"$?\"", "127\n", flags=dash)
-    native("dash syntax check treats [[ as a command", "[[ 1 == 1 ]]", "", flags=(*dash, "-n"))
-    native("dash rejects extglob command syntax", "[[ x == @(x|y) ]]; echo after", "", 2, dash)
-    native("dash treats function as a command", "function; echo status:$?", "status:127\n", flags=dash)
-    native("dash alias -- reports an error and defines later names",
-           "alias -- foo=echo\necho status:$?\nfoo x", "status:1\nx\n", flags=dash)
-    native("dash named alias output quotes the full assignment",
-           "alias foo='echo hi'; alias foo", "'foo=echo hi'\n", flags=dash)
-    native("dash dot ignores positional arguments",
-           "printf '%s\\n' 'echo src:$1:$2' > src; set -- one two; . ./src args to src; "
-           "echo after:$1:$2:$#",
-           "src:one:two\nafter:one:two:2\n", flags=dash)
-    for label, script, status, output in (
-        ("dot searches only PATH", "echo wrong >cmd; . cmd; echo after", 2, ""),
-        ("dot accepts a directory", "mkdir dir; . ./dir; echo status:$?", 0, "status:0\n"),
-        ("dot parses lists in order",
-         "printf 'echo before\\neval() { :; }\\necho after\\n' >bad.sh; . ./bad.sh; echo outer",
-         2, "before\n"),
-        ("eval treats -- as command text", "eval --; echo status:$?", 0, "status:127\n"),
-        ("eval treats options as command text", "eval -z; echo status:$?", 0, "status:127\n"),
-        ("rejects special function names", "echo before; eval() { :; }; echo after", 2, ""),
-        ("checks nested functions", "if false; then eval() { :; }; fi; echo after", 2, ""),
-        ("runs earlier lines", "echo before\neval() { :; }\necho after", 2, "before\n"),
-        ("eval checks complete lists", "eval 'echo before; eval() { :; }'; echo outer", 2, ""),
-        ("eval runs earlier lines", "eval 'echo before\neval() { :; }'; echo outer", 2, "before\n"),
-        ("local inherits readonly names", "readonly y=3; f() { local y; echo $y; }; f", 0, "3\n"),
-        ("local stops on readonly assignments",
-         "f() { readonly y; local x=1 y=$((x)); echo y=$y; }; f; echo after", 2, ""),
-    ):
-        if dash_reference:
-            check("reference dash " + label, run(dash_reference, [], script)[:2], (status, output))
-        native("dash " + label, script, output, status, dash)
-    dash_empty_ifs_fields = (
-        'set -- "" "" "" "" ""; IFS=; printf "<%s>\\n" =$@=; printf "<%s>\\n" =$*='
-    )
-    expected_empty_ifs_fields = "<=>\n<>\n<>\n<>\n<=>\n<=>\n<>\n<>\n<>\n<=>\n"
-    if dash_reference:
-        check("reference dash preserves empty positional fields with empty IFS",
-              run(dash_reference, [], dash_empty_ifs_fields, source="command")[:2],
-              (0, expected_empty_ifs_fields))
-    native("dash preserves empty positional fields with empty IFS", dash_empty_ifs_fields,
-           expected_empty_ifs_fields, flags=dash)
-    dash_empty_ifs_test = (
-        'set -- "" ""; IFS=; printf "<%s>\\n" "${*:+plus}:${@:+plus}:${*+plus}:${@+plus}"'
-    )
-    if dash_reference:
-        check("reference dash tests joined positional parameters with empty IFS",
-              run(dash_reference, [], dash_empty_ifs_test, source="command")[:2],
-              (0, "<::plus:plus>\n"))
-    native("dash tests joined positional parameters with empty IFS", dash_empty_ifs_test,
-           "<::plus:plus>\n", flags=dash)
-    native("dash special builtin assignments keep export state",
-           "plain=bar :; printf 'shell:%s\\n' \"$plain\"; "
-           "env | grep '^plain=' || echo hidden; export kept=old; kept=new :; "
-           "env | grep '^kept='; set -a; all_export=bar :; env | grep '^all_export='",
-           "shell:bar\nhidden\nkept=new\nall_export=bar\n", flags=dash)
-    native("dash exec exports only its prefix assignments",
-           "pre1=pre1 readonly x=x; pre2=pre2 exec sh -c "
-           "'printf \"pre1=%s x=%s pre2=%s\\n\" \"$pre1\" \"$x\" \"$pre2\"'",
-           "pre1= x= pre2=pre2\n", flags=dash)
-    native("dash alias list output quotes the full assignment",
-           "alias foo='echo hi'; alias", "'foo=echo hi'\n", flags=dash)
-    native("dash unalias without operands succeeds", "unalias; echo status:$?", "status:0\n", flags=dash)
-    native("dash looks up unsupported builtin names",
-           "declare -f missing; echo declare:$?; typeset -p missing; echo typeset:$?; "
-           "source missing; echo source:$?",
-           "declare:127\ntypeset:127\nsource:127\n", flags=dash)
-    native("dash can find an external unsupported builtin",
-           "printf '#!/bin/sh\\necho external\\n' > declare; chmod +x declare; "
-           "PATH=.:$PATH; declare -f missing",
-           "external\n", flags=dash)
-    native("dash redirection errors return status 2",
-           "true < missing; echo builtin:$?; cat < missing; echo external:$?",
-           "builtin:2\nexternal:2\n", flags=dash)
-    native("dash limits redirection numbers to one digit",
-           "echo hi 9>&1; echo hi 99>&1; echo hi 100>&1; 20> /dev/null; echo status:$?",
-           "hi\nhi 99\nhi 100\nstatus:127\n", flags=dash)
-    native("dash rejects moved file descriptors", ": 3>&3-; echo bad", "", 2, dash)
-    native("dash treats subscript assignment as a command", "value[0]=x; echo status:$?",
-           "status:127\n", flags=dash)
-    native("dash echo maps invalid hex escapes to NUL", r"echo '\x' '\xg'", "\0 \0g\n", flags=dash)
-    native("dash dollar quotes map invalid unicode to NUL",
-           "w=$'\\uZ'; x=$'\\u{03bc'; y=$'\\z'; printf '<%s><%s><%s>\\n' \"$w\" \"$x\" \"$y\"",
-           "<><><\\z>\n", flags=dash)
-    native("dash dollar quote control escapes preserve non-letter values",
-           "printf '<%s>\\n' $'\\c0\\c9-'", "<py->\n", flags=dash)
-    native("dash removes positional prefix and suffix from edge values",
-           'set -- 1a 2a 3a; printf "<%s>\\n" ${@%a} ${*%a}; set -- a1 a2 a3; '
-           'printf "<%s>\\n" ${@#a}',
-           "<1a>\n<2a>\n<3>\n<1a>\n<2a>\n<3>\n<1>\n<a2>\n<a3>\n", flags=dash)
-    native("dash unset reveals outer locals",
-           "value=global; inner() { local value=inner; unset value; echo $value; }; "
-           "outer() { local value=outer; inner; echo $value; unset value; echo $value; }; outer",
-           "\nouter\n\n", flags=dash)
-    native("dash unset local masks global until function returns",
-           'value=global; f() { local value=local; unset value; echo "x=${value-unset}"; }; '
-           'f; echo "x=$value"', "x=unset\nx=global\n", flags=dash)
-    native("dash splits unquoted dynamic local declarations",
-           'f() { local "$1"; echo "x=$x|a=$a"; local $1; echo "x=$x|a=$a"; }; '
-           'f "x=y a=b"', "x=y a=b|a=\nx=y|a=b\n", flags=dash)
-    native("dash local without operands prints nothing",
-           'f() { local value=one; local; echo status:$?; }; f', "status:0\n", flags=dash)
-    native("dash defers invalid local names until function return",
-           'f() { local bad-name=x; echo inside:$?; }; f; echo caller', "inside:0\n", 2, dash)
-    native("dash completes local assignments before a bad name",
-           'f() { local value=one bad-name=x; echo inside:$? value=$value; }; f; echo caller',
-           "inside:0 value=one\n", 2, dash)
-    native("dash defers invalid local names through eval",
-           "f() { eval 'local bad-name=x'; echo inside:$?; }; f; echo caller", "inside:0\n", 2,
-           dash)
-    native("dash command local exits on an invalid name",
-           "f() { command local bad-name=x; echo inside:$?; }; f; echo caller", "", 2,
-           dash)
-    native("dash command local leaves valid assignments alone",
-           'f() { command local value=local; echo status:$? value=${value-unset}; }; f',
-           "status:0 value=unset\n", flags=dash)
-    native("dash command local returns option errors without exiting",
-           "f() { command local -a value; echo status:$?; }; f; echo caller",
-           "status:2\ncaller\n", flags=dash)
-    native("dash exits before a function continues after an invalid local option",
-           "f() { local -a value; echo inside; }; f; echo caller", "", 2, dash)
-    for source in ("file", "dot", "source", "stdin"):
-        result = run(cjsh, ["--no-config", *dash],
-                     'f() { local bad-name=x; echo inside:$?; }; f; echo caller', source=source)
-        check("dash invalid local in " + source, result[:2], (2, "inside:0\n"))
-    native("dash rejects invalid unset names", "unset %", "", 2, dash)
-    native("dash rejects subscript unset names", "unset 'value[0]'", "", 2, dash)
-    native("dash readonly unset returns status 2", "readonly value=x; unset value; echo bad", "", 2, dash)
     native("POSIX keeps rejecting [[ syntax", "[[ 1 == 1 ]]", "", 2, ("--posix", "-n"))
     native("POSIX keeps rejecting function syntax", "function f { :; }", "", 2, ("--posix",))
     native("POSIX keeps rejecting declare", "declare -f missing", "", 2, ("--posix",))
@@ -2471,94 +1640,37 @@ c_c
     native("POSIX redirection errors keep status 1",
            "true < missing; echo builtin:$?; cat < missing; echo external:$?",
            "builtin:1\nexternal:1\n", flags=("--posix",))
-    for script in ("set -h", "set -o hashall", 'echo "$((1,2))"', 'echo "$((2**3))"',
-                   'echo "$((n++))"', 'echo "$((2#101))"'):
-        native("dash rejects " + script, script + "; echo bad", "", 2, dash)
-    arithmetic_continuation = (
-        "echo \\\n$\\\n\\\n(\\\n\\\n(\\\n\\\n1\\\n\\\n \\\n + \\\n \\\n2\\\n\\\n)\\\n\\\n)\n"
-    )
-    expected_continuation = (0, "3\n")
-    if dash_reference:
-        check("reference dash stdin arithmetic continuation",
-              run(dash_reference, [], arithmetic_continuation, source="stdin")[:2],
-              expected_continuation)
-    check("dash stdin arithmetic continuation",
-          run(cjsh, ["--no-config", *dash], arithmetic_continuation, source="stdin")[:2],
-          expected_continuation)
-    native("dash local syntax", 'f() { local -; set -u; }', "", flags=(*dash, "-n"))
-    native("dash rejects arrays", "a=(one two)", "", 2, dash)
-    native("dash rejects POSIX case fallthrough", "case x in x) echo x ;& y) echo y ;; esac",
-           "", 2, dash)
-    native("dash local outside function", "local x; echo bad", "", 2, dash)
-    dash_ulimit_all = "ulimit --all >/dev/null; echo status:$?"
-    if dash_reference:
-        check("reference dash rejects ulimit long options",
-              run(dash_reference, [], dash_ulimit_all, source="command")[:2],
-              (0, "status:2\n"))
-    native("dash rejects ulimit long options", dash_ulimit_all, "status:2\n", flags=dash)
-    # Both shells need descriptor 10 or higher for a backup. Sanitizers need lower descriptors.
-    dash_ulimit_fd = (
-        'limit=$(ulimit -Sn); ulimit -Sn 10; echo hi </dev/null; '
-        'code=$?; ulimit -Sn "$limit"; echo status:$code'
-    )
-    if dash_reference:
-        check("reference dash ulimit redirection status",
-              run(dash_reference, [], dash_ulimit_fd, source="command")[:2],
-              (0, "status:2\n"))
-    native("dash ulimit redirection status", dash_ulimit_fd, "status:2\n", flags=dash)
-    dash_ulimit_wrap = (
-        "echo -n 'before '; ulimit -f; lim=$(( (1 << 62) + 1 )); "
-        "ulimit -f $lim; echo status:$?; ulimit -f"
-    )
-    if dash_reference:
-        check("reference dash ulimit file limit overflow",
-              run(dash_reference, [], dash_ulimit_wrap, source="command")[:2],
-              (0, "before unlimited\nstatus:0\n1\n"))
-    native("dash ulimit file limit overflow", dash_ulimit_wrap,
-           "before unlimited\nstatus:0\n1\n", flags=dash)
-    for option in ("-n", "-f", "-p result", "--help"):
-        script = f"wait {option}; echo status:$?"
-        if dash_reference:
-            check("reference dash rejects wait option " + option,
-                  run(dash_reference, [], script, source="command")[:2],
-                  (0, "status:2\n"))
-        native("dash rejects wait option " + option, script, "status:2\n", flags=dash)
     native("POSIX keeps case fallthrough", "case x in x) echo x ;& y) echo y ;; esac",
            "x\ny\n", flags=("--posix",))
-    native("dash and POSIX environment", 'export POSIXLY_CORRECT=old; cjshopt dialect posix\n'
-           'cjshopt dialect dash\necho "$POSIXLY_CORRECT"; cjshopt dialect posix\n'
+    native("Zsh and POSIX environment", 'export POSIXLY_CORRECT=old; cjshopt dialect posix\n'
+           'cjshopt dialect zsh\necho "$POSIXLY_CORRECT"; cjshopt dialect posix\n'
            'echo "$POSIXLY_CORRECT"; cjshopt dialect cjsh\necho "$POSIXLY_CORRECT"', "old\n1\nold\n")
-    for dialect in ("dash", "ksh93", "zsh"):
-        flags = ("--dialect", dialect)
-        native(dialect + " POSIX return", "set -o posix; set +o posix; cjshopt dialect status",
-               dialect + "\n", flags=flags)
-        native(dialect + " isolation", '(cjshopt dialect bash; cjshopt dialect status); '
-               'v=$(cjshopt dialect cjsh; cjshopt dialect status); echo "$v"; cjshopt dialect status',
-               "bash\ncjsh\n" + dialect + "\n", flags=flags)
-        native(dialect + " help as data", "echo --help", "--help\n", flags=flags)
-    for dialect in ("ksh93", "zsh"):
-        flags = ("--dialect", dialect)
-        native(dialect + " keeps Bash glob filters local to Bash modes",
-               ': > nested/.hid; : > nested/ok; : > nested/no; GLOBIGNORE="*/no"; echo nested/*\n'
-               f'cjshopt dialect {dialect}\necho nested/*\n'
-               'GLOBIGNORE="*/ok"; cjshopt dialect bash\necho nested/*',
-               "nested/.hid nested/ok\nnested/no nested/ok\nnested/.hid nested/no\n", flags=bash)
-        native(dialect + " readonly assignment", 'readonly x=ok; x=bad; echo bad\necho next', "", 1, flags)
-        native(dialect + " raw print", r'print -r -- "\n" "two words"', "\\n two words\n", flags=flags)
-        native(dialect + " command lookup", "whence print; whence -v print; whence missing_cjsh_tool", "print\nprint is a shell builtin\n", 1, flags)
-        native(dialect + " print flags", r'print -n "a\tb"; print -r -- -n', "a\tb-n\n", flags=flags)
-        native(dialect + " readonly array", 'readonly a=safe; set -A a lost 2>/dev/null; echo "$?:$a"', "1:safe\n", flags=flags)
-        native(dialect + " decimal arithmetic", 'echo "$((1.5 + 2))"', "3.5\n", flags=flags)
-    for dialect in ("cjsh", "bash", "posix", "dash"):
+    zsh = ("--dialect", "zsh")
+    native("zsh POSIX return", "set -o posix; set +o posix; cjshopt dialect status",
+           "zsh\n", flags=zsh)
+    native("zsh isolation", '(cjshopt dialect bash; cjshopt dialect status); '
+           'v=$(cjshopt dialect cjsh; cjshopt dialect status); echo "$v"; cjshopt dialect status',
+           "bash\ncjsh\nzsh\n", flags=zsh)
+    native("zsh help as data", "echo --help", "--help\n", flags=zsh)
+    native("zsh keeps Bash glob filters local to Bash modes",
+           ': > nested/.hid; : > nested/ok; : > nested/no; GLOBIGNORE="*/no"; echo nested/*\n'
+           'cjshopt dialect zsh\necho nested/*\n'
+           'GLOBIGNORE="*/ok"; cjshopt dialect bash\necho nested/*',
+           "nested/.hid nested/ok\nnested/no nested/ok\nnested/.hid nested/no\n", flags=bash)
+    native("zsh readonly assignment", 'readonly x=ok; x=bad; echo bad\necho next', "", 1, zsh)
+    native("zsh raw print", r'print -r -- "\n" "two words"', "\\n two words\n", flags=zsh)
+    native("zsh command lookup", "whence print; whence -v print; whence missing_cjsh_tool", "print\nprint is a shell builtin\n", 1, zsh)
+    native("zsh print flags", r'print -n "a\tb"; print -r -- -n', "a\tb-n\n", flags=zsh)
+    native("zsh readonly array", 'readonly a=safe; set -A a lost 2>/dev/null; echo "$?:$a"', "1:safe\n", flags=zsh)
+    native("zsh decimal arithmetic", 'echo "$((1.5 + 2))"', "3.5\n", flags=zsh)
+    for dialect in ("cjsh", "bash", "posix"):
         # Some systems install an external print command.
         native(dialect + " excludes other dialect builtins",
                'PATH="$PWD/nested"; for b in print whence setopt unsetopt; do command -v "$b"; done',
-               "", 127 if dialect == "dash" else 1, ("--dialect", dialect))
+               "", 1, ("--dialect", dialect))
         native(dialect + " can still find an external print",
                ': > print; chmod +x print; PATH="$PWD"; test "$(command -v print)" = "$PWD/print"',
                "", flags=("--dialect", dialect))
-    ksh = ("--dialect", "ksh93")
-    zsh = ("--dialect", "zsh")
     group = "(" * 64 + "a" + ")" * 64
     for label, word, pattern, status in (
         ("at the group limit", "a", group, 0),
@@ -2572,74 +1684,43 @@ c_c
     ):
         native("Zsh " + label, f"setopt extendedglob; [[ {word} == {pattern} ]]; print $?",
                f"{status}\n", flags=zsh)
-    for dialect, flags, syntax, sourced in (("ksh93", ksh, 3, 3), ("zsh", zsh, 1, 126)):
-        for invalid in ("if", "echo >", "echo '", "[[ x == ]]", 'echo "${v^^}"', 'echo "${a[0],}"'):
-            native(dialect + " invalid syntax " + invalid, invalid, "", syntax, flags)
-            native(dialect + " invalid syntax with -n " + invalid, invalid, "", syntax, (*flags, "-n"))
-        native(dialect + " eval syntax status", 'eval "if" 2>/dev/null; echo "$?"', f"{syntax}\n", flags=flags)
-        native(dialect + " sourced syntax status", 'echo if > bad; . ./bad 2>/dev/null; echo "$?"',
-               f"{sourced}\n", flags=flags)
-        for expr in ('${x@Q}', '${a[@]@a}'):
-            native(dialect + " rejects Bash conversion " + expr, 'echo before; echo "' + expr +
-                   '"; echo after\necho next', "before\n", 1, flags)
-            native(dialect + " skips unused conversion " + expr,
-                   'false && echo "' + expr + '"; echo ok', "ok\n", flags=flags)
-        for expr in ("++2", "--5", "2++3", "++(i+1)", "(i,j)++"):
-            native(dialect + " rejects non-variable increment " + expr,
-                   f'i=1; j=2; echo $(({expr})); echo after', "", 1, flags)
-        for expr in ('echo $((1/0))', '[[ 2 -gt 1/0 ]]'):
-            native(dialect + " fatal arithmetic " + expr, expr + '; echo after\necho next', "", 1, flags)
-            native(dialect + " arithmetic in eval " + expr, "eval '" + expr +
-                   "; echo after' 2>/dev/null; echo \"$?\"", "1\n", flags=flags)
-            native(dialect + " arithmetic in dot " + expr, "echo '" + expr +
-                   "; echo after' > bad; . ./bad 2>/dev/null; echo \"$?\"",
-                   "126\n" if dialect == "zsh" else "1\n", flags=flags)
-    for mixed in ("plain", "k=v", "[key]", "'words here'"):
-        script = f"echo bad; a=([x]=value {mixed}); echo bad"
-        native("ksh93 requires a subscript after a keyed element " + mixed, script, "", 3, ksh)
-        native("ksh93 checks keyed arrays with -n " + mixed, script, "", 3, (*ksh, "-n"))
-    native("ksh93 rejects a grouped increment target", 'i=1; echo $((++(i)))', "", 1, ksh)
+    for invalid in ("if", "echo >", "echo '", "[[ x == ]]", 'echo "${v^^}"', 'echo "${a[0],}"'):
+        native("zsh invalid syntax " + invalid, invalid, "", 1, zsh)
+        native("zsh invalid syntax with -n " + invalid, invalid, "", 1, (*zsh, "-n"))
+    native("zsh eval syntax status", 'eval "if" 2>/dev/null; echo "$?"', "1\n", flags=zsh)
+    native("zsh sourced syntax status", 'echo if > bad; . ./bad 2>/dev/null; echo "$?"',
+           "126\n", flags=zsh)
+    for expr in ('${x@Q}', '${a[@]@a}'):
+        native("zsh rejects Bash conversion " + expr, 'echo before; echo "' + expr +
+               '"; echo after\necho next', "before\n", 1, zsh)
+        native("zsh skips unused conversion " + expr,
+               'false && echo "' + expr + '"; echo ok', "ok\n", flags=zsh)
+    for expr in ("++2", "--5", "2++3", "++(i+1)", "(i,j)++"):
+        native("zsh rejects non-variable increment " + expr,
+               f'i=1; j=2; echo $(({expr})); echo after', "", 1, zsh)
+    for expr in ('echo $((1/0))', '[[ 2 -gt 1/0 ]]'):
+        native("zsh fatal arithmetic " + expr, expr + '; echo after\necho next', "", 1, zsh)
+        native("zsh arithmetic in eval " + expr, "eval '" + expr +
+               "; echo after' 2>/dev/null; echo \"$?\"", "1\n", flags=zsh)
+        native("zsh arithmetic in dot " + expr, "echo '" + expr +
+               "; echo after' > bad; . ./bad 2>/dev/null; echo \"$?\"",
+               "126\n", flags=zsh)
     native("Zsh checks brackets under KSH_GLOB", 'setopt KSH_GLOB; echo bad[x', "", 1, zsh)
-    native("ksh93 arithmetic failure in a test", '((1/0)) || echo no; echo after', "", 1, ksh)
-    native("ksh93 declaration alias on the next line",
-           'alias def=typeset\ndef -a arr=(a b); echo "${arr[1]}"', "b\n", flags=ksh)
-    for bad_name in ("foo-bar", "eval", "typeset", "2abc", "pkg/f"):
-        for declaration in (bad_name + "()", "function " + bad_name):
-            script = "echo before; " + declaration + " { :; }; echo after"
-            native("ksh93 rejects the definition of " + declaration, script, "before\n", 1, ksh)
-            native("ksh93 skips function name checks with -n " + declaration, script, "", flags=(*ksh, "-n"))
-    for prefix in ("declare -a", "local", "echo", "command echo", "let", "eval"):
-        script = "echo before; " + prefix + " a=(one two); echo after"
-        native("ksh93 array operand of " + prefix, script, "", 3, ksh)
-        native("ksh93 skips array operand checks with -n " + prefix, script, "", flags=(*ksh, "-n"))
-    for script in ("function f () { :; }", "function f if :; then :; fi"):
-        native("ksh93 requires a brace group " + script, script, "", 3, ksh)
-    native("ksh93 invalid definition in eval",
-           "eval 'a-b() { :; }; echo no' 2>/dev/null; echo \"$?\"", "1\n", flags=ksh)
-    native("ksh93 invalid definition in dot",
-           "echo 'a-b() { :; }; echo no' > bad; . ./bad 2>/dev/null; echo \"$?\"", "1\n", flags=ksh)
-    native("ksh93 arithmetic failure in a function", 'f() { ((1/0)); echo no; }; f; echo after', "", 1, ksh)
-    native("ksh93 error in eval", "eval '((1/0))\necho no' 2>/dev/null; echo \"$?\"", "1\n", flags=ksh)
-    for dialect, flags, file_status in (("ksh93", ksh, 1), ("zsh", zsh, 126)):
-        for command in ("x=2", "typeset x=2", "export x=2", "readonly x=2"):
-            script = f"eval 'readonly x=1; {command}\necho no'; echo status=$?"
-            native(dialect + " stops eval on " + command, script, "status=1\n", flags=flags)
-            script = f"printf 'readonly x=1; {command}\\necho no\\n' >f; . ./f; echo status=$?"
-            native(dialect + " stops a sourced file on " + command, script,
-                   f"status={file_status}\n", flags=flags)
-        native(dialect + " stops only the inner eval on assignment errors",
-               "eval 'eval \"x=\\$((1/0));echo no\";echo inner=$?';echo outer=$?",
-               "inner=1\nouter=0\n", flags=flags)
-        for suffix in ("", " >out"):
-            native(dialect + " skips external commands with readonly prefixes" + suffix,
-                   "readonly x=1; x=2 /bin/echo no" + suffix + ";echo status=$?",
-                   "status=1\n", flags=flags)
-        native(dialect + " rejects a readonly prefix on a function",
-               "f() { echo bad; }; readonly x=1; x=2 f; echo no", "", 1, flags)
-    native("ksh93 rejects a readonly prefix on typeset",
-           "readonly x=1; x=2 typeset z; echo no", "", 1, ksh)
-    native("ksh93 skips ordinary builtins with readonly prefixes",
-           "readonly x=1; x=2 echo no; echo status=$?", "status=1\n", flags=ksh)
+    for command in ("x=2", "typeset x=2", "export x=2", "readonly x=2"):
+        script = f"eval 'readonly x=1; {command}\necho no'; echo status=$?"
+        native("zsh stops eval on " + command, script, "status=1\n", flags=zsh)
+        script = f"printf 'readonly x=1; {command}\\necho no\\n' >f; . ./f; echo status=$?"
+        native("zsh stops a sourced file on " + command, script,
+               "status=126\n", flags=zsh)
+    native("zsh stops only the inner eval on assignment errors",
+           "eval 'eval \"x=\\$((1/0));echo no\";echo inner=$?';echo outer=$?",
+           "inner=1\nouter=0\n", flags=zsh)
+    for suffix in ("", " >out"):
+        native("zsh skips external commands with readonly prefixes" + suffix,
+               "readonly x=1; x=2 /bin/echo no" + suffix + ";echo status=$?",
+               "status=1\n", flags=zsh)
+    native("zsh rejects a readonly prefix on a function",
+           "f() { echo bad; }; readonly x=1; x=2 f; echo no", "", 1, zsh)
     native("zsh rejects a readonly prefix on a builtin",
            "readonly x=1; x=2 echo no; echo no", "", 1, zsh)
     native("Zsh command uses an external program even for echo",
@@ -2650,13 +1731,6 @@ c_c
            "readonly x=1; x=2 command --; echo status=$?", "status=0\n", flags=zsh)
     native("Zsh builtin with an unknown name fails without exiting",
            "readonly x=1; x=2 builtin unknown_program; echo status=$?", "status=1\n", flags=zsh)
-    native("ksh93 stops eval on out of range writes",
-           "eval 'a[9]=x; a[-11]=bad; echo no'; echo status=$?", "status=1\n", flags=ksh)
-    native("ksh93 stops eval before the next line on expansion errors",
-           "eval 'q=${none?failed}\necho no'; echo status=$?", "status=1\n", flags=ksh)
-    native("ksh93 treats dollar brackets as ordinary text",
-           'x=2; echo "$[1+2]" "$[$x + 3]"; echo $[1+2]', "$[1+2] $[2 + 3]\n$[1+2]\n", flags=ksh)
-    native("ksh93 checks case operators before execution", 'false && echo "${x^^}"; echo after', "", 3, ksh)
     native("zsh checks case operators at expansion", 'false && echo "${x^^}"; echo after', "after\n", flags=zsh)
     native("zsh arithmetic command returns to the caller", '((1/0)) || echo yes', "yes\n", flags=zsh)
     native("Bash indirect expansion remains value based",
@@ -2796,10 +1870,9 @@ c_c
            'setopt NOMATCH NULL_GLOB; print -r -- /cjsh_no_match_*; '
            'setopt NO_NULL_GLOB NO_NOMATCH; print -r -- /cjsh_no_match_*',
            '/cjsh_no_match_*\n\n/cjsh_no_match_*\n', flags=zsh)
-    for dialect, flags in (("bash", bash), ("ksh93", ksh)):
-        native(dialect + " sparse array joins skip holes",
-               'a=(one); a[4]=four; printf "<%s>\\n" "${a[*]}"',
-               '<one four>\n', flags=flags)
+    native("bash sparse array joins skip holes",
+           'a=(one); a[4]=four; printf "<%s>\\n" "${a[*]}"',
+           '<one four>\n', flags=bash)
     native("Zsh quotes do not literalize regex patterns",
            '[[ "a b" =~ "^(a b)$" ]] && echo yes; pat="^(a b)$"; '
            '[[ "a b" =~ "$pat" ]] && echo yes', "yes\nyes\n", flags=zsh)
@@ -2814,7 +1887,7 @@ c_c
            '[[ --verbose == --@(help|verbose) ]]; echo "status=$?"', "status=1\n", flags=zsh)
     native("Zsh accepts kshglob at startup", '[[ foo == @(foo|bar) ]]', "",
            flags=(*zsh, "-O", "kshglob"))
-    for dialect in ("cjsh", "bash", "posix", "dash", "ksh93"):
+    for dialect in ("cjsh", "bash", "posix"):
         result = run(cjsh, ["--no-config", "--dialect", dialect], "set -o kshglob")
         check(dialect + " rejects the Zsh option kshglob", result[0] != 0, True)
     native("Zsh setopt kshglob enables Ksh patterns in [[ ]]",
@@ -2938,11 +2011,8 @@ c_c
            "x\ny\nz\n", flags=zsh)
     native("Zsh array order flags", 'a=(z a b); print -l -- ${(o)a}; print -l -- ${(O)a}',
            "a\nb\nz\nz\nb\na\n", flags=zsh)
-    for expr in ("x++", "++x", "x--", "--x"):
-        native("KornShell floating increment " + expr, 'x=1.25; echo "$((' + expr + '))"', "", 1, ksh)
-    for dialect in ("ksh93", "zsh"):
-        native(dialect + " nounset status", 'set -u; echo "$missing"; echo bad\necho next',
-               "", 1, ("--dialect", dialect))
+    native("zsh nounset status", 'set -u; echo "$missing"; echo bad\necho next',
+           "", 1, ("--dialect", "zsh"))
     for script in ("print nested(.)", "print missing*.cjsh_no_match", 'v=abc; print "${v:s/abc}"',
                    'v=abc; print "${v:Z}"', 'v=abc; print "${v:t:Z}"', 'v=abc; print "${v:t/}"'):
         native("Zsh fatal expansion " + script, script + "; echo bad\necho next", "", 1, zsh)
@@ -2964,33 +2034,29 @@ c_c
            "<one two three>:<one two>:<one two>\n", flags=zsh)
     native("Zsh function description", "f() { :; }; whence -v f", "f is a shell function from zsh\n", flags=zsh)
     native("Zsh missing name", "whence", "", 1, zsh)
-    native("KornShell missing name", "whence", "", 2, ksh)
     native("Zsh qualifier syntax", 'print -l -- *(.) *(/) *(@)', "", flags=(*zsh, "-n"))
     native("Zsh qualifier filters", ': > a; : > .b; ln -s a sym; print -l -- *(.D) *(@) absent*(N)', ".b\na\nsym\n", flags=zsh)
     native("Zsh option isolation", 'setopt shwordsplit; (unsetopt shwordsplit); [[ -o shwordsplit ]] && echo yes', "yes\n", flags=zsh)
     native("Zsh bad option", 'setopt invalid_cjsh_option', "", 1, zsh)
-    native("KornShell nested function scope", 'x=g; f() { echo "$x"; }; function h { typeset x=l; f; }; h; f', "l\ng\n", flags=ksh)
-    for dialect in ("ksh93", "zsh"):
-        flags = ("--dialect", dialect)
-        native(dialect + " arithmetic precedence", 'x=$((2*1.5 + 3.25/2 - .5)); echo "$x"; '
-               'echo "$((.5 ? 1.5 : 2.5)) $((0 && 1.0/0)) $((1 || 0.0))"', "4.125\n1.5 0 1\n", flags=flags)
-        native(dialect + " arithmetic comparisons", 'echo "$((.5 < 1)) $((1.1 <= 1.1)) $((1.2 > 1)) '
-               '$((2 >= 2.0)) $((3.5 != 3)) $((2.0 == 2)) $((!.5))"', "1 1 1 1 1 1 0\n", flags=flags)
-        native(dialect + " invalid number", 'echo "$((1.3e+))"', "", 1, flags)
-        native(dialect + " invalid print option", "print -Q", "", 1 if dialect == "zsh" else 2, flags)
-        native(dialect + " invalid array name", "set -A 2bad value", "", 2, flags)
+    native("zsh arithmetic precedence", 'x=$((2*1.5 + 3.25/2 - .5)); echo "$x"; '
+           'echo "$((.5 ? 1.5 : 2.5)) $((0 && 1.0/0)) $((1 || 0.0))"', "4.125\n1.5 0 1\n", flags=zsh)
+    native("zsh arithmetic comparisons", 'echo "$((.5 < 1)) $((1.1 <= 1.1)) $((1.2 > 1)) '
+           '$((2 >= 2.0)) $((3.5 != 3)) $((2.0 == 2)) $((!.5))"', "1 1 1 1 1 1 0\n", flags=zsh)
+    native("zsh invalid number", 'echo "$((1.3e+))"', "", 1, zsh)
+    native("zsh invalid print option", "print -Q", "", 1, zsh)
+    native("zsh invalid array name", "set -A 2bad value", "", 2, zsh)
     native("Zsh literal variable glob", 's="*"; printf "<%s>" $s', "<*>", flags=zsh)
     native("Zsh glob qualifiers", ': > a; : > b; chmod +x b; print -l -- *(.) *(/) *(*)', "a\nb\nnested\nb\n", flags=zsh)
     for target, canonical in dialects.items():
         probe = 'cjshopt dialect status; echo "${POSIXLY_CORRECT-unset}"'
-        if canonical not in ("posix", "dash"):
+        if canonical != "posix":
             probe += "; cjshopt smart-cd status"
-            if canonical in ("ksh93", "zsh"):
+            if canonical == "zsh":
                 probe += '; whence print; command -v shopt; echo "$?"'
             else:
                 probe += "; shopt -p autocd extglob expand_aliases huponexit; :"
         direct = run(cjsh, ["--no-config", "--dialect", target], probe)
-        if canonical in ("ksh93", "zsh"):
+        if canonical == "zsh":
             check(target + " builtin set", direct[1].splitlines()[-2:], ["print", "1"])
         check(target + " direct status", direct[1].splitlines()[:2],
               [canonical, "1" if canonical == "posix" else "unset"])
@@ -3154,7 +2220,7 @@ c_c
     native("posix mode allows cjshopt dialect eval without changing session",
            r'cjshopt dialect eval bash "a=(x y); echo \${a[1]}"; cjshopt dialect status',
            "y\nposix\n", flags=("--posix",))
-    native("sticky functions across bash posix zsh ksh93 dash in one native cjsh session",
+    native("sticky functions across Bash, POSIX and Zsh in one native cjsh session",
            r'''
 eval --dialect bash '
 bash_fn() {
@@ -3179,28 +2245,14 @@ posix_fn() {
     printf "posix:%s:%s\n" "$(cjshopt dialect status)" "${POSIXLY_CORRECT-unset}"
 }
 '
-eval --dialect ksh93 '
-ksh_fn() {
-    print -r -- "ksh:$(cjshopt dialect status):$((1.5 + 0.25))"
-}
-'
-eval --dialect dash '
-dash_fn() {
-    local -
-    set -f
-    printf "dash:%s\n" "$(cjshopt dialect status)"
-}
-'
 true | false
 bash_fn
 true | false
 zsh_fn
 posix_fn
-ksh_fn
-dash_fn
 printf "session:%s:%s:%s:%s\n" "$(cjshopt dialect status)" "${RANDOM-unset}" "${POSIXLY_CORRECT-unset}" "${COMP_WORDBREAKS-unset}"
 ''',
-           "bash:bash:0 1:5:set\nzsh:zsh:1:alpha:0 1:gid\nposix:posix:1\nksh:ksh93:1.75\ndash:dash\nsession:cjsh:unset:unset:unset\n")
+           "bash:bash:0 1:5:set\nzsh:zsh:1:alpha:0 1:gid\nposix:posix:1\nsession:cjsh:unset:unset:unset\n")
     native("nested cross-dialect sticky call stack restores each frame",
            r'''
 cjshopt dialect eval posix 'p_fn() { echo "p:$(cjshopt dialect status)"; }'

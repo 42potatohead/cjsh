@@ -291,7 +291,7 @@ echo "$GLOBAL"
 EOF
 chmod +x "$TEST_TMPDIR/test_local10.sh"
 
-# bash and dash refuse to shadow a readonly variable with local.
+# Bash refuses to shadow a readonly variable with local.
 OUT=$("$CJSH_PATH" "$TEST_TMPDIR/test_local10.sh" 2>/dev/null)
 EXPECTED="readonly_val
 readonly_val"
@@ -377,7 +377,7 @@ else
     fail_test "local invalid array element assignment (got '$ERR')"
 fi
 
-# A local that shadows an exported variable is exported, as in bash and dash.
+# A local that shadows an exported variable is exported.
 OUT=$("$CJSH_PATH" --no-config -c 'export Y=1; f() { local Y=2; printenv Y; }; f; printenv Y
 g() { local Y; printenv Y; Y=3; printenv Y; }; g; printenv Y' 2>&1)
 if [ "$OUT" = "$(printf '2\n1\n1\n3\n1')" ]; then

@@ -181,6 +181,7 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
 namespace {
 constexpr ZshOption zsh_options[] = {
     {"aliases", ShellOption::ExpandAliases, 0, true},
+    {"aliasfuncdef", ShellOption::AliasFuncDef},
     {"allexport", ShellOption::Allexport, 'a'},
     {"appendcreate", ShellOption::AppendCreate},
     {"autocd", ShellOption::Autocd, 'J'},
@@ -198,6 +199,7 @@ constexpr ZshOption zsh_options[] = {
     {"extendedglob", ShellOption::Extglob},
     {"functionargzero", ShellOption::FunctionArgZero, 0, true},
     {"glob", ShellOption::Noglob, 'F', true, true},
+    {"globalexport", ShellOption::GlobalExport, 0, true},
     {"globdots", ShellOption::Dotglob, '4'},
     {"globsubst", ShellOption::GlobSubst},
     {"hashcmds", ShellOption::Hashall, 0, true},
@@ -207,6 +209,7 @@ constexpr ZshOption zsh_options[] = {
     {"interactivecomments", ShellOption::InteractiveComments},
     {"ksharrays", ShellOption::KshArrays},
     {"kshglob", ShellOption::KshGlob},
+    {"kshzerosubscript", ShellOption::KshZeroSubscript},
     {"listtypes", ShellOption::ListTypes, 'X', true},
     {"localoptions", ShellOption::LocalOptions},
     {"localpatterns", ShellOption::LocalPatterns},
@@ -217,6 +220,7 @@ constexpr ZshOption zsh_options[] = {
     {"notify", ShellOption::Notify, '5', true},
     {"nullglob", ShellOption::Nullglob, 'G'},
     {"pipefail", ShellOption::Pipefail},
+    {"posixaliases", ShellOption::PosixAliases},
     {"posixbuiltins", ShellOption::PosixBuiltins},
     {"promptbang", ShellOption::PromptBang},
     {"promptpercent", ShellOption::PromptPercent, 0, true},
@@ -236,9 +240,11 @@ constexpr ZshOption zsh_options[] = {
 bool emulation_default(const ZshOption& entry, std::string_view mode) {
     const bool sh = mode == "sh" || mode == "ksh";
     switch (entry.option) {
+        case ShellOption::AliasFuncDef:
         case ShellOption::AppendCreate:
         case ShellOption::InteractiveComments:
         case ShellOption::KshArrays:
+        case ShellOption::PosixAliases:
         case ShellOption::PosixBuiltins:
         case ShellOption::PromptSubst:
         case ShellOption::ShGlob:
@@ -251,6 +257,8 @@ bool emulation_default(const ZshOption& entry, std::string_view mode) {
         case ShellOption::FunctionArgZero:
         case ShellOption::PromptPercent:
             return !sh;
+        case ShellOption::GlobalExport:
+            return mode == "zsh";
         case ShellOption::BraceExpand:
             return mode == "sh";
         case ShellOption::GlobSubst:

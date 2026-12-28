@@ -857,7 +857,7 @@ void JobManager::notify_job_stopped(const std::shared_ptr<JobControlJob>& job) c
     }
 
     std::ostringstream message;
-    if (config::is_posix_mode() || config::is_bash_mode()) {
+    if (config::dialect_policy().posix_job_notices) {
         message << job_line(*job, false);
     } else {
         message << '[' << job->job_id << "]" << status_char << "  Stopped\t"
@@ -901,7 +901,7 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
         return;
     }
 
-    if (config::is_posix_mode() || config::is_bash_mode()) {
+    if (config::dialect_policy().posix_job_notices) {
         print_job_notification(job_line(*job, false));
         job->notified = true;
         return;

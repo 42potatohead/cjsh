@@ -28,7 +28,7 @@
 
 # Contributing to CJ's Shell
 
-Thanks for contributing to `cjsh`. The most useful pull requests are focused, tested locally, and accompanied by the documentation updates needed to explain behavior changes.
+Thanks for contributing to `cjsh`. The most useful pull requests are focused, tested locally, and accompanied by the documentation updates needed to explain behavior changes. If you find `cjsh` useful, consider starring the repository on GitHub.
 
 ## Before You Start
 

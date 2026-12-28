@@ -175,11 +175,25 @@ def assert_smart_mouse_drag_cases(binary: str) -> None:
             press + drag + b"\x1b[M#'!" + mouse_left_click(6, 1) + b"X\r",
             "Xabc",
         ),
+        (
+            "drag_paste_renders_without_extra_key",
+            press + drag + b"\x1b[200~PASTED\x1b[201~\x03",
+            "<CTRL+C>",
+        ),
+        (
+            "drag_release_paste_renders_without_extra_key",
+            press + drag + release + b"\x1b[200~PASTED\x1b[201~\x03",
+            "<CTRL+C>",
+        ),
     ]:
         result, output = run_case(binary, "smart_mouse_input_click", keys, capture_output=True)
         if result != expected:
             raise AssertionError(f"{label} expected {expected!r}, got {result!r}")
         assert_smart_mouse_capture_handoff(output, label)
+        if "paste_renders" in label and "PASTED" not in normalize_terminal_output(output):
+            raise AssertionError(
+                f"{label} must repaint pasted text immediately after selection: output={output!r}"
+            )
 
     # A click or a report within the original cell should still position the cursor.
     # Other buttons and passive motion must not be interpreted as left dragging.

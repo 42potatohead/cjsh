@@ -245,6 +245,22 @@ def check_operands_and_errors(check):
           "rc=2\ncjsh\n", error="POSIX001")
 
 
+def check_process_exports(check):
+    observe = 'echo "shell=<${probe-absent}>"; printenv probe || echo absent'
+    for session, target in product(PROBES, repeat=2):
+        function = "function scoped { typeset" if target == "ksh93" else "scoped() { local"
+        body = (f'{function} probe="in scope"; export probe; {STATUS}; {observe}; '
+                'probe=prefix printenv probe; return 7; }')
+        for value in (None, "", "two words"):
+            setup = "unset probe" if value is None else f"export probe={quote(value)}"
+            result = "absent" if value is None else value
+            check(f"restore the export {value!r} after a sticky {target} function returns",
+                  f"{setup}; cjshopt dialect eval {target} {quote(body)}; "
+                  f'scoped; echo "rc=$?"; {STATUS}; {observe}',
+                  f"{target}\nshell=<in scope>\nin scope\nprefix\nrc=7\n"
+                  f"{session}\nshell=<{result}>\n{result}\n", session)
+
+
 def check_posixly_correct(check):
     for session in ("cjsh", "bash", "dash", "ksh93", "zsh"):
         check("a non-POSIX scope shares an ordinary assignment",
@@ -494,6 +510,7 @@ def main(binary):
     check_operand_order(check)
     check_pipeline_output(check)
     check_operands_and_errors(check)
+    check_process_exports(check)
     check_posixly_correct(check)
     check_pipestatus(check)
     check_options(check)

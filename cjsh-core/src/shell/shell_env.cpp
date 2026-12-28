@@ -473,13 +473,11 @@ void setup_environment_variables(const char* argv0) {
         getenv("USER") == nullptr || getenv("LOGNAME") == nullptr || synthesize_home;
     const struct passwd* pw = needs_account ? getpwuid(getuid()) : nullptr;
 
-    if (!needs_account || pw != nullptr) {
-        auto env_vars = setup_user_system_vars(
-            pw, shell ? shell->get_builtins()->get_current_directory() : std::string{});
-
-        for (const auto& [name, value] : env_vars) {
-            (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
-        }
+    // Only account defaults require a passwd entry. A container UID can lack one.
+    const auto defaults = setup_user_system_vars(
+        pw, shell ? shell->get_builtins()->get_current_directory() : std::string{});
+    for (const auto& [name, value] : defaults) {
+        (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
     }
 }
 

@@ -57,6 +57,12 @@ def frame(dialect):
 
 
 def check_transitions(check):
+    # The harness omits USER and LOGNAME. A container UID can lack a passwd entry.
+    for session in PROBES:
+        check("initialize shell defaults without inherited user names",
+              f"{FRAME}; " + 'echo "${PWD:+cwd}:${SHLVL-unset}:${IFS+ifs}:${PS1+ps1}:${CJSH_VERSION+version}"',
+              frame(session) + "cwd:1:ifs:ps1:version\n", session)
+
     for session, target in product(PROBES, repeat=2):
         probe, result = PROBES[target]
         body = f"{STATUS}; {probe}"
@@ -116,6 +122,13 @@ def check_transitions(check):
                   f"cjshopt dialect eval {target} {quote(nested)}; {FRAME}",
                   frame(target) + frame(inner) + "inner=1\n" + frame(target) + frame(session),
                   session)
+            trap = f"trap {quote('calls=$((calls+1)); ' + FRAME)} USR1"
+            fire = f"kill -s USR1 $$; {FRAME}"
+            check(f"run a sticky {target} signal trap twice in {inner}",
+                  f"calls=0; cjshopt dialect eval {target} {quote(trap)}; "
+                  f"cjshopt dialect eval {inner} {quote(fire + '; ' + fire)}; "
+                  f'trap - USR1; {FRAME}; echo "$calls"',
+                  (frame(target) + frame(inner)) * 2 + frame(session) + "2\n", session)
 
 
 def check_builtin_forms(check):

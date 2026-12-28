@@ -547,6 +547,9 @@ Use `cjshopt dialect status` to print the active dialect name.
 Use `cjshopt dialect NAME` to change the session dialect for subsequent commands. The switch preserves explicit options and reads no startup files.
 Subshells and command substitutions inherit the mode. Their changes stay local.
 
+All dialects initialize shell defaults such as `PWD`, `SHLVL`, and `IFS` even when the user ID has no account entry.
+In POSIX mode, cjsh also sets `POSIXLY_CORRECT` to `1`.
+
 ### Scoped and sticky dialects
 
 You can evaluate or source a script in another dialect without changing the session dialect.

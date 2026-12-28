@@ -150,11 +150,14 @@ a configured build; `--tidy-only` runs just static analysis. `--timeout 300` set
 per-file timeout in seconds. Exit codes are 0 for success, 1 for failed checks, and 2
 for setup errors. Other file types currently have no configured lint rules.
 
-The script stores each passed check in `lint-cache/` under the build directory. A
-later run skips a file if no input to its check changed. The inputs are the file, each
-project header that it can include, the compile command, the tool configuration, the
-tool version, and the script itself. The cache never stores a failure. Use `--no-cache`
-or set `CJSH_LINT_NO_CACHE=1` to check every file again.
+In a Git repository, the script shares passed checks across worktrees in
+`build/lint-cache/` under the common repository root. Outside Git, it stores
+passed checks in `lint-cache/` under the build directory. A later run skips a
+file if no input to its check changed. The inputs are the file, each project
+header that it can include, the compile command, the tool configuration, the
+tool version, and the script itself. The cache never stores a failure. Use
+`--cache-dir` or `CJSH_LINT_CACHE_DIR` to select another cache directory. Use
+`--no-cache` or set `CJSH_LINT_NO_CACHE=1` to check every file again.
 
 Tooling and release-notice regressions can also be run without building the shell:
 

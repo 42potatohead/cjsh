@@ -113,6 +113,36 @@ GrammarRules with_runtime_extensions(GrammarRules rules) {
     return rules;
 }
 
+std::string_view zsh_parameter_flags(std::string_view& expr) {
+    if (expr.size() < 3 || expr.front() != '(') {
+        return {};
+    }
+    size_t end = 1;
+    while (end < expr.size() && expr[end] != ')') {
+        const char ch = expr[end++];
+        if (ch == 'j' || ch == 's' || ch == 'Z') {
+            if (end == expr.size()) {
+                return {};
+            }
+            const auto close = expr.find(expr[end], end + 1);
+            if (close == std::string_view::npos) {
+                return {};
+            }
+            end = close + 1;
+        } else if (ch == 'q' && end < expr.size() && (expr[end] == '-' || expr[end] == '+')) {
+            ++end;
+        } else if (std::string_view("@kvPuULCoOqfzQpMbnia").find(ch) == std::string_view::npos) {
+            return {};
+        }
+    }
+    if (end == expr.size() || end == 1) {
+        return {};
+    }
+    const auto flag = expr.substr(1, end - 1);
+    expr.remove_prefix(end + 1);
+    return flag;
+}
+
 bool is_zsh_glob_qualifier(std::string_view suffix) {
     return suffix.size() > 2 && suffix.front() == '(' && suffix.back() == ')' &&
            suffix.substr(1, suffix.size() - 2).find_first_not_of("./@*xDN") ==

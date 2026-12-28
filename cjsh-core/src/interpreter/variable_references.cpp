@@ -59,13 +59,13 @@
 #include "string_utils.h"
 
 bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const {
-    if (config::is_posix_mode()) {
+    const auto policy = config::dialect_policy();
+    if (!policy.extended_dynamic_vars) {
         return false;
     }
-    return (name == "SECONDS" || (name == "SRANDOM" && config::uses_bash_variables()) ||
-            ((name == "BASH_SUBSHELL" || name == "BASH_COMMAND") &&
-             config::uses_bash_variables()) ||
-            (name == "RANDOM" && config::shell_dialect() != config::ShellDialect::Cjsh)) &&
+    return (name == "SECONDS" || (name == "SRANDOM" && policy.bash_dynamic_vars) ||
+            ((name == "BASH_SUBSHELL" || name == "BASH_COMMAND") && policy.bash_dynamic_vars) ||
+            (name == "RANDOM" && policy.dynamic_random)) &&
            unset_dynamic_scalars_.count(name) == 0;
 }
 
@@ -105,7 +105,8 @@ const std::vector<std::string_view>& VariableManager::dynamic_names() {
 }
 
 bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
-    if (config::is_posix_mode()) {
+    const auto policy = config::dialect_policy();
+    if (!policy.extended_dynamic_vars) {
         return false;
     }
     if (is_assignable_dynamic_scalar(name)) {
@@ -113,28 +114,26 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
         return find_local_frame(std::string(name)) >= local_variable_stack.size();
     }
     if (name == "COMP_WORDBREAKS") {
-        return config::is_bash_mode() && unset_dynamic_scalars_.count(name) == 0 &&
+        return policy.dynamic_comp_wordbreaks && unset_dynamic_scalars_.count(name) == 0 &&
                find_local_frame("COMP_WORDBREAKS") >= local_variable_stack.size() &&
                !has_global_scalar_binding("COMP_WORDBREAKS");
     }
     if (name == "UID" || name == "EUID" ||
-        ((name == "GID" || name == "EGID") && config::is_zsh_mode())) {
+        ((name == "GID" || name == "EGID") && policy.zsh_dynamic_vars)) {
         return !zsh_hides_special(name) && !has_global_scalar_binding(std::string(name));
     }
-    if ((name == "ZSH_SUBSHELL" && config::is_zsh_mode()) || name == "HISTCMD") {
-        return !zsh_hides_special(name);
-    }
-    if (config::is_zsh_mode() &&
-        (name == "ARGC" || name == "status" || name == "ZSH_EVAL_CONTEXT")) {
+    if (name == "HISTCMD" ||
+        (policy.zsh_dynamic_vars && (name == "ZSH_SUBSHELL" || name == "ARGC" || name == "status" ||
+                                     name == "ZSH_EVAL_CONTEXT"))) {
         return !zsh_hides_special(name);
     }
     return ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
              name == "SHELLOPTS" || name == "BASHOPTS") &&
-            config::uses_bash_variables());
+            policy.bash_dynamic_vars);
 }
 
 bool VariableManager::is_dynamic_array(std::string_view name) const {
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().zsh_dynamic_vars) {
         if (name == "argv") {
             return is_local_variable("argv") ? !is_declared_unset("argv")
                                              : unset_dynamic_scalars_.count("argv") == 0;
@@ -471,7 +470,7 @@ bool VariableManager::clear_nameref_attribute(const std::string& name, bool forc
 }
 
 bool VariableManager::has_any_nameref() const {
-    if (config::is_posix_mode()) {
+    if (!config::dialect_policy().namerefs) {
         return false;
     }
     return !global_nameref_variables.empty() ||
@@ -529,7 +528,7 @@ std::string VariableManager::get_indirect_value(const std::string& var_name) con
 
 std::string VariableManager::resolve_nameref_reference(const std::string& reference,
                                                        bool* circular) const {
-    if (config::is_posix_mode()) {
+    if (!config::dialect_policy().namerefs) {
         return reference;
     }
     const bool no_namerefs = global_nameref_variables.empty() &&

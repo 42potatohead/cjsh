@@ -447,7 +447,8 @@ void setup_environment_variables(const char* argv0) {
         if (config::is_zsh_mode() || getenv("MACHTYPE") == nullptr) {
             env_vars().insert_or_assign("MACHTYPE", config::is_zsh_mode() ? hosttype : machtype);
         }
-        if (config::is_bash_mode() && getenv("COMP_WORDBREAKS") == nullptr) {
+        if (config::dialect_policy().dynamic_comp_wordbreaks &&
+            getenv("COMP_WORDBREAKS") == nullptr) {
             env_vars().insert_or_assign("COMP_WORDBREAKS", " \t\n\"'><=;|&(:");
         }
     }
@@ -466,10 +467,9 @@ void setup_environment_variables(const char* argv0) {
         env_vars().insert_or_assign("OPTIND", "1");
     }
 
-    // Account lookup supplies missing USER/LOGNAME fields and, in native cjsh
-    // mode, a missing or empty HOME. POSIX and Bash modes leave HOME untouched.
+    // A shell can inherit an empty HOME. Check the dialect before requesting account defaults.
     const char* inherited_home = getenv("HOME");
-    const bool synthesize_home = !config::is_posix_mode() && !config::is_bash_mode() &&
+    const bool synthesize_home = config::dialect_policy().home_from_passwd &&
                                  (inherited_home == nullptr || inherited_home[0] == '\0');
     const bool needs_account =
         getenv("USER") == nullptr || getenv("LOGNAME") == nullptr || synthesize_home;
@@ -1100,13 +1100,12 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         (void)env_vars.emplace_back("LOGNAME", std::string(pw->pw_name));
     }
 
-    // raw getenv here: HOME bootstrap before shell vars exist.
-    // Native cjsh fills missing/empty HOME from passwd; POSIX and Bash preserve it.
+    // Read the process environment before the shell creates its variables.
+    const bool home_from_passwd = config::dialect_policy().home_from_passwd;
     if (const char* current_home = getenv("HOME");
-        current_home != nullptr &&
-        (current_home[0] != '\0' || config::is_posix_mode() || config::is_bash_mode())) {
+        current_home != nullptr && (current_home[0] != '\0' || !home_from_passwd)) {
         (void)env_vars.emplace_back("HOME", std::string(current_home));
-    } else if (!config::is_posix_mode() && !config::is_bash_mode() && pw != nullptr) {
+    } else if (home_from_passwd && pw != nullptr) {
         const std::string home_value(pw->pw_dir);
         (void)cjsh_env::set_process_env("HOME", home_value.c_str(), 1);
         (void)env_vars.emplace_back("HOME", home_value);

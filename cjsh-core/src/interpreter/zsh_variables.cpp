@@ -469,7 +469,7 @@ void VariableManager::finish_indexed_assignment(const std::string& name, size_t 
                                                 IndexedArray& array) {
     normalize_unique_indexed_array(name, frame, array);
     const bool numeric = config::is_zsh_positional(name);
-    if (numeric || (config::is_zsh_mode() && name == "argv")) {
+    if (numeric || (config::dialect_policy().zsh_dynamic_vars && name == "argv")) {
         std::vector<std::string> arguments;
         for (const auto& [index, value] : array) {
             if (index < 0 || static_cast<size_t>(index) >= ExpansionEngine::MAX_EXPANSION_SIZE ||

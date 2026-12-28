@@ -183,7 +183,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
         record_array_write(name, frame);
         return true;
     }
-    if (config::is_zsh_mode() && name == "argv") {
+    if (config::dialect_policy().zsh_dynamic_vars && name == "argv") {
         auto arguments = append ? zsh_arguments() : IndexedArray{};
         assign_indexed_elements(name, frame, arguments, elements);
         finish_indexed_assignment(name, frame, arguments);
@@ -430,7 +430,8 @@ bool VariableManager::is_indexed_array(const std::string& name) const {
         return true;
     }
     if (is_dynamic_array(name)) {
-        if (config::is_zsh_mode() || name == "BASH_VERSINFO" || name == "DIRSTACK") {
+        if (config::dialect_policy().zsh_dynamic_vars || name == "BASH_VERSINFO" ||
+            name == "DIRSTACK") {
             return true;
         }
         return !read_dynamic_array(name).empty();
@@ -785,7 +786,8 @@ bool VariableManager::parse_array_reference_view(std::string_view target, std::s
     }
 
     const std::string_view candidate_name = trimmed.substr(0, left_bracket);
-    if (!is_valid_identifier(candidate_name) && !(candidate_name == "0" && config::is_zsh_mode())) {
+    if (!is_valid_identifier(candidate_name) &&
+        !(candidate_name == "0" && config::dialect_policy().zsh_dynamic_vars)) {
         return false;
     }
 
@@ -837,7 +839,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
     std::string_view expr, const IndexedArray* array, bool* out_of_bounds) const {
     std::string_view trimmed = trim_ascii_view(expr);
     const auto positive_index = [](long long value) -> std::optional<long long> {
-        if (config::is_zsh_mode() && !shell->get_shell_option(ShellOption::KshArrays)) {
+        if (config::uses_one_based_arrays()) {
             if (value == 0) {
                 return shell->get_shell_option(ShellOption::KshZeroSubscript)
                            ? std::optional<long long>{0}
@@ -914,8 +916,7 @@ std::string VariableManager::join_array_values(const IndexedArray& array) const 
         return "";
     }
 
-    const bool zsh_sparse =
-        config::is_zsh_mode() && (!shell || !shell->get_shell_option(ShellOption::KshArrays));
+    const bool zsh_sparse = config::uses_one_based_arrays();
     std::string ifs_storage;
     const std::string_view separator =
         config::is_zsh_mode()
@@ -1142,7 +1143,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     }
 
     IndexedArray* array = local_scope ? get_local_array(name) : get_global_array(name);
-    if (config::is_zsh_mode() && name == "argv") {
+    if (config::dialect_policy().zsh_dynamic_vars && name == "argv") {
         return assign_zsh_range(name, index_expr, {{value, std::nullopt, append}}, false,
                                 local_scope);
     }

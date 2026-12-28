@@ -140,8 +140,7 @@ size_t parameter_end(std::string_view expr, size_t subscript_end) {
 }
 
 std::optional<ArrayFields> array_fields(std::string_view text) {
-    if (parameter_open_brace(text) == std::string_view::npos &&
-        (!config::is_zsh_mode() || shell->get_shell_option(ShellOption::KshArrays))) {
+    if (parameter_open_brace(text) == std::string_view::npos && !config::uses_one_based_arrays()) {
         return std::nullopt;
     }
     std::string_view expr = parameter_name(text);
@@ -453,7 +452,7 @@ bool posix_parameter_supported(std::string_view expression) {
 
 std::optional<ArrayFields> nameref_array_fields(const VariableManager& variables,
                                                 std::string_view name) {
-    if (config::is_posix_mode() || !variables.has_any_nameref() || !is_valid_identifier(name)) {
+    if (!variables.has_any_nameref() || !is_valid_identifier(name)) {
         return std::nullopt;
     }
     const std::string name_str(name);
@@ -610,7 +609,7 @@ std::optional<long long> ShellScriptInterpreter::zsh_write_index(std::string_vie
     if (flags.front() == 'I') {
         return 0;
     }
-    return size + (shell->get_shell_option(ShellOption::KshArrays) ? 0 : 1);
+    return size + (config::uses_one_based_arrays() ? 1 : 0);
 }
 
 std::string ShellScriptInterpreter::expand_tree_parameter(
@@ -689,7 +688,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             }
             const auto index = evaluate_subscript(key);
             const bool zero_based =
-                shell->get_shell_option(ShellOption::KshArrays) ||
+                !config::uses_one_based_arrays() ||
                 (index == 0 && shell->get_shell_option(ShellOption::KshZeroSubscript));
             if (!array) {
                 return index != 0 || zero_based ? "1" : "0";

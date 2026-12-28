@@ -1851,7 +1851,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     if (job->background) {
         put_job_in_background(job_id);
         if (!job->suppress_notifications && prints_job_notices()) {
-            if (config::is_posix_mode() || config::is_bash_mode()) {
+            if (config::dialect_policy().posix_job_notices) {
                 // POSIX: the format is "[%d] %d\n". Like Bash, the process ID is the value of $!.
                 std::cerr << "[" << new_job_id << "] " << (pids.empty() ? pgid : pids.back())
                           << '\n';

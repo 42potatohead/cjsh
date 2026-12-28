@@ -697,7 +697,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                     if (!announce_head()) {
                         continue;
                     }
-                    if (!config::is_posix_mode() && variable_manager.is_nameref(command.name) &&
+                    if (variable_manager.is_nameref(command.name) &&
                         readonly_manager_can_assign(command.name, "assignment")) {
                         if (!variable_manager.retarget_nameref(command.name, items[i])) {
                             print_error({ErrorType::INVALID_ARGUMENT,

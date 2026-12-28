@@ -73,6 +73,10 @@ bool is_array_join_index(std::string_view index) {
     return index == "@" || index == "*";
 }
 
+bool is_zsh_try_flag(std::string_view name) {
+    return (name == "TRY_BLOCK_ERROR" || name == "TRY_BLOCK_INTERRUPT") && config::is_zsh_mode();
+}
+
 bool is_ascii_space_char(char ch) {
     return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' || ch == '\v';
 }
@@ -874,10 +878,12 @@ void VariableManager::restore_hiding_bindings(const std::string& name,
     }
 }
 
-VariableManager::TempScalarSnapshot VariableManager::bind_temporary_scalar(
-    const std::string& name, const std::string& value) {
+VariableManager::TempScalarSnapshot VariableManager::bind_temporary_scalar(const std::string& name,
+                                                                           const std::string& value,
+                                                                           bool mirror_export) {
     TempScalarSnapshot snapshot;
     snapshot.name = name;
+    snapshot.mirror_export = mirror_export;
     const size_t frame =
         local_variable_stack.empty() ? static_cast<size_t>(-1) : find_local_frame(name);
     if (frame < local_variable_stack.size()) {
@@ -890,7 +896,7 @@ VariableManager::TempScalarSnapshot VariableManager::bind_temporary_scalar(
         }
         scalars[name] = value;
         const auto& exported = exported_locals_stack[frame];
-        if (!exported.empty() &&
+        if (mirror_export && !exported.empty() &&
             std::find(exported.begin(), exported.end(), name) != exported.end()) {
             const char* old_env = getenv(name.c_str());
             if (old_env != nullptr) {
@@ -908,7 +914,7 @@ VariableManager::TempScalarSnapshot VariableManager::bind_temporary_scalar(
             snapshot.had_value = true;
             snapshot.old_value = it->second;
         }
-        const char* old_env = getenv(name.c_str());
+        const char* old_env = mirror_export ? getenv(name.c_str()) : nullptr;
         if (old_env != nullptr) {
             snapshot.had_process_env = true;
             snapshot.old_process_env = old_env;
@@ -930,7 +936,7 @@ void VariableManager::restore_temporary_scalar(const TempScalarSnapshot& snapsho
             scalars[snapshot.name] = std::nullopt;
         }
         const auto& exported = exported_locals_stack[snapshot.local_frame];
-        if (!exported.empty() &&
+        if (snapshot.mirror_export && !exported.empty() &&
             std::find(exported.begin(), exported.end(), snapshot.name) != exported.end()) {
             if (snapshot.had_process_env) {
                 (void)cjsh_env::set_process_env(snapshot.name.c_str(),
@@ -2165,7 +2171,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
 
     bool removed = false;
     if (is_assignable_dynamic_scalar(parsed.name) || is_line_number(parsed.name) ||
-        parsed.name == "COMP_WORDBREAKS") {
+        parsed.name == "COMP_WORDBREAKS" || is_zsh_try_flag(parsed.name)) {
         (void)unset_dynamic_scalars_.insert(parsed.name);
         removed = true;
     }
@@ -2311,7 +2317,7 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
             return {value, value != nullptr};
         }
     }
-    if (!cjsh_env::process_env_may_have(name)) {
+    if (!cjsh_env::process_env_may_have(name) && !is_zsh_try_flag(name)) {
         return {nullptr, true};
     }
     return {};
@@ -2822,6 +2828,13 @@ std::vector<std::string> VariableManager::get_variable_names() const {
     }
     for (const auto& entry : global_declared_unset) {
         (void)name_set.insert(entry);
+    }
+    if (config::is_zsh_mode()) {
+        for (const auto* flag : {"TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT"}) {
+            if (unset_dynamic_scalars_.count(flag) == 0) {
+                (void)name_set.insert(flag);
+            }
+        }
     }
 
     if (shell) {
@@ -3399,6 +3412,10 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
     }
     // Raw getenv here: variable manager mirrors process env.
     const char* value = cjsh_env::process_env_may_have(name) ? getenv(name.c_str()) : nullptr;
+    // A scoped Zsh script can start after the session initialized its variables.
+    if (value == nullptr && is_zsh_try_flag(name) && unset_dynamic_scalars_.count(name) == 0) {
+        value = "-1";
+    }
     return {include_value && value != nullptr ? value : "", value != nullptr};
 }
 

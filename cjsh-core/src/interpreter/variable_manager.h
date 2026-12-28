@@ -124,6 +124,7 @@ class VariableManager {
         size_t local_frame = static_cast<size_t>(-1);
         bool had_value = false;
         std::string old_value;
+        bool mirror_export = true;
         bool had_process_env = false;
         std::string old_process_env;
     };
@@ -137,7 +138,8 @@ class VariableManager {
     // Take the hiding bindings out, so that a command can see its prefix assignment.
     std::vector<HidingBinding> take_hiding_bindings(const std::string& name);
     void restore_hiding_bindings(const std::string& name, std::vector<HidingBinding> bindings);
-    TempScalarSnapshot bind_temporary_scalar(const std::string& name, const std::string& value);
+    TempScalarSnapshot bind_temporary_scalar(const std::string& name, const std::string& value,
+                                             bool mirror_export = true);
     void restore_temporary_scalar(const TempScalarSnapshot& snapshot);
     void set_environment_variable(const std::string& name, const std::string& value);
     void set_pipeline_status_array(const std::vector<int>& statuses);

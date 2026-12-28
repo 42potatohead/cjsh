@@ -445,8 +445,9 @@ int change_directory(const std::string& dir, std::string& current_directory,
 
         previous_directory = old_directory;
 
-        if (!quiet && shell != nullptr && !config::is_session_posix_mode() &&
-            (config::is_zsh_mode() || old_directory != current_directory)) {
+        if (!quiet && shell != nullptr &&
+            (config::is_zsh_mode() ||
+             (!config::is_session_posix_mode() && old_directory != current_directory))) {
             shell->execute_hooks(HookType::Chpwd);
         }
 

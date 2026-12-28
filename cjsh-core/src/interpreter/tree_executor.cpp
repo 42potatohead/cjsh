@@ -3055,10 +3055,10 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             const auto pending = std::exchange(control_flow, {});
             const auto save_flag = [&](const std::string& name, bool value) {
-                std::optional<std::string> saved;
+                std::optional<VariableManager::TempScalarSnapshot> saved;
                 if (variable_manager.variable_is_set(name)) {
-                    saved = variable_manager.get_variable_value(name);
-                    variable_manager.assign_variable(name, value ? "1" : "0");
+                    // Zsh sets the flag internally, even for readonly or exported parameters.
+                    saved = variable_manager.bind_temporary_scalar(name, value ? "1" : "0", false);
                 }
                 return saved;
             };
@@ -3069,11 +3069,11 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             const bool unhandled =
                 error &&
                 (!saved_error || variable_manager.get_variable_value("TRY_BLOCK_ERROR") != "0");
-            if (saved_error) {
-                variable_manager.assign_variable("TRY_BLOCK_ERROR", *saved_error);
+            if (saved_error && variable_manager.variable_is_set(saved_error->name)) {
+                variable_manager.restore_temporary_scalar(*saved_error);
             }
-            if (saved_interrupt) {
-                variable_manager.assign_variable("TRY_BLOCK_INTERRUPT", *saved_interrupt);
+            if (saved_interrupt && variable_manager.variable_is_set(saved_interrupt->name)) {
+                variable_manager.restore_temporary_scalar(*saved_interrupt);
             }
             if (pending.pending()) {
                 control_flow = pending;
@@ -3145,7 +3145,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             const auto count = evaluate_arithmetic_expression(expression);
             LoopScope loop_scope(*this);
-            const auto run_body = prepare_loop_list(command.lists.front());
+            auto run_body = prepare_loop_list(command.lists.front());
             int status = 0;
             for (long long i = 0; i < count; ++i) {
                 if (auto signal =

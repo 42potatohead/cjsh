@@ -473,6 +473,100 @@ def check_zsh_emulation(check):
               f"zsh\nrc=9\n{session}\n{inner}\n", session)
 
 
+def check_zsh_blocks(check):
+    flags = 'echo "flags=${TRY_BLOCK_ERROR-unset}:${TRY_BLOCK_INTERRUPT-unset}"'
+    normal = "flags=-1:-1\n"
+    cleanup = "flags=0:0\n"
+    check("repeat validates its body again after a dialect switch",
+          "repeat 2 do echo pass; if false; then [[ x ]]; fi; cjshopt dialect posix; done",
+          "pass\n", "zsh", status=2, error="POSIX001")
+    for session in PROBES:
+        outer = normal if session == "zsh" else "flags=unset:unset\n"
+        definition = (f"leave() {{ {{ {flags}; return 17; }} always {{ "
+                      f'echo "rc=$?"; {flags}; {STATUS}; }}; echo unreachable; }}')
+        check("a sticky Zsh cleanup keeps the return status and both flags",
+              f"cjshopt dialect eval zsh {quote(definition)}; leave; {RESULT}; {flags}",
+              normal + "rc=17\n" + cleanup + f"zsh\nrc=17\n{session}\n" + outer, session)
+
+        recovery = ('{ { echo $((1/0)); echo unreachable; } always { '
+                    f'{flags}; TRY_BLOCK_ERROR=0; }}; echo "handled=$?"; {flags}; }} 2>/dev/null')
+        check("a Zsh cleanup handles a failed arithmetic expansion",
+              f"cjshopt dialect eval zsh {quote(recovery)}; {RESULT}; {flags}",
+              "flags=1:0\nhandled=1\n" + normal + f"rc=0\n{session}\n" + outer, session)
+
+        group = f"{{ false; }} always {{ {flags}; }}; {flags}"
+        check("a Zsh cleanup restores readonly flags",
+              "TRY_BLOCK_ERROR=4; TRY_BLOCK_INTERRUPT=9; readonly TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT; "
+              f"cjshopt dialect eval zsh {quote(group)}; {flags}; {STATUS}",
+              cleanup + "flags=4:9\nflags=4:9\n" + session + "\n", session)
+        local = f"local_flags() {{ local TRY_BLOCK_ERROR=4 TRY_BLOCK_INTERRUPT=9; {group}; }}"
+        check("a Zsh cleanup restores local flags",
+              f"cjshopt dialect eval zsh {quote(local)}; local_flags; {flags}; {STATUS}",
+              cleanup + "flags=4:9\n" + outer + session + "\n", session)
+        unset = f"unset TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT; {group}"
+        check("a Zsh cleanup respects an explicit unset",
+              f"cjshopt dialect eval zsh {quote(unset)}; {STATUS}",
+              "flags=unset:unset\n" * 2 + session + "\n", session)
+        remove = f"{{ :; }} always {{ unset TRY_BLOCK_ERROR; }}; {flags}; {group}"
+        check("an unset in a Zsh cleanup affects only the selected flag",
+              f"cjshopt dialect eval zsh {quote(remove)}; {STATUS}",
+              "flags=unset:-1\nflags=unset:0\nflags=unset:-1\n" + session + "\n", session)
+        child = f"/bin/sh -c {quote(flags)}"
+        exported = f"{{ :; }} always {{ {flags}; {child}; }}; {flags}"
+        check("temporary Zsh cleanup flags preserve the exported values",
+              "export TRY_BLOCK_ERROR=4 TRY_BLOCK_INTERRUPT=9; "
+              f"cjshopt dialect eval zsh {quote(exported)}; {child}; {STATUS}",
+              cleanup + "flags=4:9\n" * 3 + session + "\n", session)
+        local = ("exported_flags() { local -x TRY_BLOCK_ERROR=4 TRY_BLOCK_INTERRUPT=9; "
+                 f"{exported}; }}")
+        check("temporary Zsh cleanup flags preserve local exports",
+              f"cjshopt dialect eval zsh {quote(local)}; exported_flags; {flags}; {child}; {STATUS}",
+              cleanup + "flags=4:9\n" * 2 + outer + "flags=unset:unset\n" + session + "\n", session)
+        listing = "set | grep '^TRY_BLOCK_'"
+        visible = f"{listing}; unset TRY_BLOCK_ERROR; {listing}"
+        check("set lists Zsh cleanup flags until unset",
+              f"cjshopt dialect eval zsh {quote(visible)}; {STATUS}",
+              "TRY_BLOCK_ERROR=-1\nTRY_BLOCK_INTERRUPT=-1\nTRY_BLOCK_INTERRUPT=-1\n"
+              + session + "\n", session)
+        direct = ('echo "$TRY_BLOCK_ERROR:$TRY_BLOCK_INTERRUPT:${+TRY_BLOCK_ERROR}:'
+                  '${+TRY_BLOCK_INTERRUPT}:$TRY_BLOCK_ERROR[2]"; '
+                  'echo "$((TRY_BLOCK_ERROR + TRY_BLOCK_INTERRUPT))"')
+        check("a Zsh scope supplies both flags for scalar, subscript, and arithmetic reads",
+              f"cjshopt dialect eval zsh {quote(direct)}; {flags}; {STATUS}",
+              "-1:-1:1:1:1\n-2\n" + outer + session + "\n", session)
+        nested = f"{{ true; }} always {{ {flags}; {recovery}; {flags}; }}; {flags}"
+        check("a nested Zsh arithmetic error restores the outer cleanup flags",
+              f"cjshopt dialect eval zsh {quote(nested)}; {STATUS}",
+              cleanup + "flags=1:0\nhandled=1\n" + cleanup * 2 + normal + session + "\n", session)
+
+        loops = ('pairs() { for k v (a 1 b 2 c) print -r -- "<$k:$v>"; }; '
+                 'twice() { repeat 2 pairs; }')
+        check("sticky short loops use Zsh pairs and pad the last tuple",
+              f"cjshopt dialect eval zsh {quote(loops)}; twice; {STATUS}",
+              "<a:1>\n<b:2>\n<c:>\n" * 2 + session + "\n", session)
+
+        hooks = (f'chpwd() {{ {STATUS}; return 5; }}; '
+                 'visit() { cd -L nested; echo "$?"; cd -q ..; cd -qP nested; cd .; echo "$?"; }')
+        check("a sticky Zsh cd runs chpwd only for changes without -q",
+              f"cjshopt dialect eval zsh {quote(hooks)}; visit; {STATUS}",
+              "zsh\n0\nzsh\n0\n" + session + "\n", session)
+
+        for inner in PROBES:
+            anon = ('value=outer; () { local value=inner; echo "$0:$#:<$1>:<$2>:$value"; '
+                    f'cjshopt dialect eval {inner} {quote(FRAME)}; {STATUS}; return 9; '
+                    '} "a b" ""; echo "$?:$value:$1"')
+            check(f"a Zsh anonymous function restores its locals after {inner} eval",
+                  f"set -- caller; cjshopt dialect eval zsh {quote(anon)}; {FRAME}",
+                  "(anon):2:<a b>:<>:inner\n" + frame(inner) + "zsh\n9:outer:caller\n"
+                  + frame(session), session)
+
+            body = (f'for n (1 2) {{ {{ continue; }} always {{ {flags}; '
+                    f'cjshopt dialect eval {inner} {quote(FRAME)}; {flags}; }}; echo unreachable; }}')
+            check(f"a Zsh cleanup restores its flags after {inner} eval before continue",
+                  f"cjshopt dialect eval zsh {quote(body)}; {FRAME}; {flags}",
+                  (cleanup + frame(inner) + cleanup) * 2 + frame(session) + outer, session)
+
+
 def check_definitions(check):
     # Grow the stack, unwind it, and call the same definitions again.
     modes = list(PROBES) * 4
@@ -535,6 +629,7 @@ def main(binary):
     check_pipestatus(check)
     check_options(check)
     check_zsh_emulation(check)
+    check_zsh_blocks(check)
     check_definitions(check)
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)

@@ -583,6 +583,7 @@ When the outer session invokes one later, cjsh enters its sticky dialect and res
 - In `dash`, `ksh93`, and `zsh`, a script can use `PIPESTATUS` as an ordinary variable. A scoped call that uses it for pipeline results restores the caller's variable.
 - When cjsh restores either variable, it preserves array keys, name references, numeric attributes, export settings, and readonly declarations.
 - Unstamped native hooks such as `chpwd` run in the session dialect even when a sticky `posix` or `bash` function calls `cd`.
+- A sticky Zsh function calls `chpwd` after a successful `cd` in any session. Use `cd -q` to skip it.
 - Assign a prompt variable outside a scoped dialect (for example, `PS1='\S \p \g'`) to clear its sticky dialect tag.
 - Use `cjshopt dialect functions` to list functions that carry a sticky dialect.
 
@@ -662,6 +663,8 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `local -a` to declare a local array. Use `typeset -ga` to declare a global array from a function.
 - Use `{ ... } always { ... }` to run cleanup after a group, including after `return` or `break`.
   The first group sets the status. In the cleanup group, assign zero to `TRY_BLOCK_ERROR` to handle an expansion error.
+  In Zsh mode, `TRY_BLOCK_ERROR` and `TRY_BLOCK_INTERRUPT` default to `-1` outside cleanup, including in scoped scripts.
+  Each cleanup group temporarily sets its own flags. An explicit `unset` removes the selected flag.
 - A successful `cd` calls the `chpwd` function if it exists. Use `cd -q` to skip directory hooks.
 - Array indexes start at one. Use `$a[1]` for the first element, `$a[-1]` for the last, and `$#a` for the element count.
 - Use `$a[2,4]` to select elements two through four. For a scalar, an index selects a character.

@@ -144,6 +144,7 @@ class ArithmeticEvaluator {
 
     FloatingPoint* floating_ = nullptr;
     bool dash_ = false;
+    bool active_ = false;
     Value combine(Op op, const Value& a, const Value& b);
     void store(std::string_view name, const Value& value);
 

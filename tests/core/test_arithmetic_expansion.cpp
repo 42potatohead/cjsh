@@ -257,6 +257,7 @@ void test_resolved_targets(test_support::Counts& counts) {
     struct State {
         int resolutions = 0;
         std::map<std::string, long long> variables;
+        ArithmeticEvaluator* nested = nullptr;
     } state;
     ArithmeticEvaluator evaluator(
         &state,
@@ -267,7 +268,11 @@ void test_resolved_targets(test_support::Counts& counts) {
             static_cast<State*>(context)->variables[std::string(name)] = value;
         },
         [](void* context, std::string_view name) {
-            const int index = static_cast<State*>(context)->resolutions++;
+            auto& current = *static_cast<State*>(context);
+            const int index = current.resolutions++;
+            if (current.nested && name == "a[computed]") {
+                return "a[" + std::to_string(current.nested->evaluate("1 + 1")) + "]";
+            }
             return name == "a[next]" ? "a[" + std::to_string(index) + "]" : std::string(name);
         });
     for (int round = 0; round < 3; ++round) {
@@ -296,6 +301,62 @@ void test_resolved_targets(test_support::Counts& counts) {
             rejected && state.resolutions == 1 && state.variables.at("a[0]") == 4,
             "division by zero preserves the target"));
     }
+    state = {0, {{"a[0]", 2}, {"a[2]", 5}}, &evaluator};
+    std::optional<long long> result;
+    try {
+        result = evaluator.evaluate("a[next] += a[computed] * 3");
+    } catch (const ArithmeticError& error) {
+        (void)std::fprintf(stderr, "%s\n", error.what());
+    }
+    counts.check(test_support::expect(
+        result == 17 && state.variables.at("a[0]") == 17 && state.resolutions == 2,
+        "a nested subscript preserves the outer expression and target"));
+}
+
+void test_nested_arithmetic(test_support::Counts& counts) {
+    long long saved = 0;
+    ArithmeticEvaluator evaluator(
+        [&, sequence = 0LL](const std::string& name) mutable -> long long {
+            if (name == "nested") {
+                return evaluator.evaluate("(1+2)*3", nullptr, true);
+            }
+            if (name == "recover") {
+                try {
+                    (void)evaluator.evaluate("0 && (1 + )");
+                } catch (const ArithmeticError&) {
+                    return 4;
+                }
+                return -1;
+            }
+            if (name == "pair") {
+                return evaluator.evaluate("step + step");
+            }
+            return name == "step" ? ++sequence : 4;
+        },
+        [&](const std::string&, long long value) {
+            saved = value;
+            (void)evaluator.evaluate("4-2");
+        });
+    const auto check = [&](const char* expression, long long expected) {
+        std::optional<long long> result;
+        try {
+            result = evaluator.evaluate(expression);
+        } catch (const ArithmeticError& error) {
+            (void)std::fprintf(stderr, "%s\n", error.what());
+        }
+        counts.check(test_support::expect(result == expected, expression));
+    };
+    check("nested + a[i] * 2", 17);
+    check("a[i] + nested * 2", 22);
+    check("recover + a[i] * 3", 16);
+    check("recover + x", 8);
+    check("(a[i]=nested) + 1", 10);
+    counts.check(test_support::expect(saved == 9, "a nested read supplies the assignment value"));
+    check("(a[i]=7) + 1", 8);
+    counts.check(test_support::expect(saved == 7, "a nested write preserves the assignment value"));
+    check("pair + step", 6);
+    check("nested + a[i] * 2", 17);
+    check("nested * 2 + 1", 19);
 }
 
 void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {
@@ -397,6 +458,7 @@ int main() {
     test_arithmetic_cases(counts);
     test_dash_integer_operations(counts);
     test_resolved_targets(counts);
+    test_nested_arithmetic(counts);
     test_arithmetic_errors_and_recovery(counts);
     counts.report();
     return counts.failed == 0 ? 0 : 1;

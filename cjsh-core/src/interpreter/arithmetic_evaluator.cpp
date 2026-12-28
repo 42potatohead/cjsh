@@ -34,7 +34,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cwchar>
-#include <forward_list>
+#include <functional>
 #include <limits>
 #include <locale>
 #include <optional>
@@ -163,6 +163,22 @@ ArithmeticEvaluator::ArithmeticEvaluator(void* context, FastVariableReader var_r
 }
 
 long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* floating, bool dash) {
+    if (active_) {
+        // A callback can evaluate another expression. Share the callbacks and isolate the parser.
+        ArithmeticEvaluator nested(fast_context_, fast_reader_, fast_writer_,
+                                   fast_target_resolver_);
+        nested.read_variable = std::ref(read_variable);
+        nested.write_variable = std::ref(write_variable);
+        return nested.evaluate(expr, floating, dash);
+    }
+    active_ = true;
+    struct EvaluationScope {
+        ArithmeticEvaluator& evaluator;
+        ~EvaluationScope() {
+            evaluator.resolved_names_.clear();
+            evaluator.active_ = false;
+        }
+    } scope{*this};
     floating_ = floating;
     dash_ = dash;
     text_ = expr;
@@ -186,14 +202,6 @@ long long ArithmeticEvaluator::evaluate(std::string_view expr, FloatingPoint* fl
             return cached;
         }
     }
-    // Release this expression's names on success or error. A nested call can have a live caller.
-    struct ResolvedNameScope {
-        std::forward_list<std::string>& names;
-        std::forward_list<std::string>::iterator first;
-        ~ResolvedNameScope() {
-            names.erase_after(names.before_begin(), first);
-        }
-    } scope{resolved_names_, resolved_names_.begin()};
     const Value result = comma();
     skip_spaces();
     if (pos_ < text_.size()) {

@@ -195,6 +195,29 @@ class VariableManager {
         bool exported = false;
         std::optional<std::string> process_value;
     };
+    // A builtin can change the type, scope or export of a temporary Zsh parameter.
+    class ZshCommandScope {
+       public:
+        explicit ZshCommandScope(VariableManager& owner) : variables(owner) {
+        }
+        ~ZshCommandScope();
+        ZshCommandScope(const ZshCommandScope&) = delete;
+        ZshCommandScope& operator=(const ZshCommandScope&) = delete;
+        void save(const std::string& name);
+        std::string trace;
+
+       private:
+        struct Binding {
+            std::string name;
+            size_t frame;
+            DialectBinding value;
+            bool had_scalar = false;
+            bool saved_environment = false;
+        };
+        VariableManager& variables;
+        std::vector<Binding> bindings;
+        std::vector<TiedPrefix> ties;
+    };
     static void swap_dialect_binding(const std::string& name, DialectBinding& binding,
                                      bool restore_caller = false);
     bool pipestatus_from_executor() const {
@@ -217,7 +240,7 @@ class VariableManager {
                                 bool append = false);
     // Assign the elements of name=( ... ). An associative array keeps its type.
     bool assign_array_literal(const std::string& name, const std::vector<ArrayElement>& elements,
-                              bool append, bool force_global = false);
+                              bool append, bool force_global = false, bool initializing = false);
     bool clear_for_array_assignment(const std::string& name, bool force_global = false);
     // Assign elements 0..N-1 as an indexed array.
     bool set_indexed_array_elements(const std::string& name,
@@ -231,6 +254,8 @@ class VariableManager {
     bool clear_nameref_attribute(const std::string& name, bool force_global = false);
     // Mark a variable readonly. A local variable stays readonly until its function scope ends.
     void mark_readonly(const std::string& name);
+    void shadow_readonly(const std::string& name);
+    void declare_zsh_numeric(const std::string& name);
     // the variable that a write to target changes, after nameref resolution.
     std::string write_target_name(const std::string& target) const;
     bool writable(const std::string& name, const char* command_name = "assignment") const;
@@ -321,6 +346,8 @@ class VariableManager {
     IndexedArray* zsh_special_array(const std::string& name, bool writing = false) const;
     bool unset_binding(const std::string& name, size_t frame);
     bool unset_global_binding(const std::string& name);
+    void save_tied_prefix(const ZshTie& tie, const std::string& name,
+                          std::vector<TiedPrefix>& backups);
     void remove_zsh_tie(const ZshTie& tie);
     void export_shadowed_tie(const ZshTie& tie, size_t frame, const IndexedArray& array) const;
     std::optional<std::string>* hidden_export(const std::string& name, size_t frame);
@@ -371,6 +398,7 @@ class VariableManager {
     DisplayMap global_display;
     std::unordered_set<std::string> global_declared_unset;
     std::vector<std::vector<std::string>> local_readonly_stack;
+    std::vector<std::pair<size_t, std::string>> hidden_readonly_;
     mutable size_t lookup_depth_ = 0;
     // The namerefs whose subscript the shell expands now.
     mutable std::unordered_set<std::string> expanding_namerefs_;
@@ -414,6 +442,8 @@ class VariableManager {
                                          const std::string& current, const std::string& value,
                                          bool append, std::optional<double>* scalar = nullptr,
                                          int* literal_base = nullptr) const;
+    bool remove_zsh_array(const std::string& name, size_t frame);
+    void reset_zsh_attributes(const std::string& name, size_t frame, bool keep_unique = false);
     std::string format_zsh_value(const std::string& name, size_t frame, std::string value,
                                  bool padding) const;
     void store_global_scalar(const std::string& name, const std::string& stored);

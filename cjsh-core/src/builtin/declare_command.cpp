@@ -553,6 +553,10 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     const bool is_indexed = !is_nameref && variables.is_indexed_array(name);
 
     const bool exported = variables.is_exported(name);
+    const bool local = zsh && variables.zsh_parameter_local(name);
+    const bool current = local && variables.is_current_local_variable(name);
+    const bool export_command = zsh && exported && !is_associative && !is_indexed && !current;
+    const bool export_flag = exported && (!export_command || local);
 
     if (is_associative) {
         attrs.push_back('A');
@@ -604,8 +608,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
         }
         if ((var_attrs & (VariableManager::AttrLowercase | VariableManager::AttrUppercase |
                           VariableManager::AttrCapitalize | VariableManager::AttrUnique)) ||
-            readonly_manager_is(name) || variables.zsh_tie(name) ||
-            (exported && variables.zsh_parameter_local(name))) {
+            readonly_manager_is(name) || variables.zsh_tie(name) || export_flag) {
             separate();
         }
         append_case_attributes();
@@ -616,7 +619,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     if (readonly_manager_is(name)) {
         attrs.push_back('r');
     }
-    if (!zsh && exported) {
+    if (export_flag) {
         attrs.push_back('x');
     }
     if (!zsh) {
@@ -627,16 +630,12 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     }
 
     if (zsh) {
-        const bool local_export = exported && variables.zsh_parameter_local(name);
-        std::cout << (exported && !local_export ? "export" : "typeset");
-        if (local_export) {
-            attrs.push_back('x');
-        }
+        std::cout << (export_command ? "export" : "typeset");
         const auto tie = variables.zsh_tie(name);
         if (tie) {
             attrs.push_back('T');
         }
-        if (!exported && variables.in_function_scope() && !variables.zsh_parameter_local(name)) {
+        if (!export_command && variables.in_function_scope() && !current) {
             std::cout << " -g";
         }
         if (!attrs.empty()) {
@@ -812,7 +811,7 @@ void apply_export_attribute(const std::string& name, AttributeAction action, boo
 
 int declare_tied_parameters(const std::vector<std::string>& args, size_t start,
                             const DeclareOptions& opts, const std::string& command,
-                            ShellScriptInterpreter* interpreter) {
+                            ShellScriptInterpreter* interpreter, const DeclarationArrays& arrays) {
     auto& variables = interpreter->get_variable_manager();
     const auto fail = [&](const std::string& message) {
         print_error({ErrorType::INVALID_ARGUMENT, command, message, {}});
@@ -827,17 +826,28 @@ int declare_tied_parameters(const std::vector<std::string>& args, size_t start,
         scalar.name == array.name) {
         return fail("invalid tied parameter names");
     }
-    if (array.has_assignment && (array.value != "()" || !variables.is_indexed_array(array.name))) {
+    const auto initializer = arrays.find(start + 1);
+    if (array.has_assignment && initializer == arrays.end()) {
         return fail(array.name + ": expected an array");
     }
     if (scalar.has_assignment && array.has_assignment) {
-        return fail("only one tied parameter can have a value");
+        throw InterpreterError(command + ": only one tied parameter can have a value",
+                               InterpreterError::Kind::InputAbort);
     }
     if (!variables.writable(scalar.name) || !variables.writable(array.name)) {
         return 1;
     }
     const bool local = interpreter->in_function_scope() && !opts.global_scope;
     const char separator = args.size() - start == 3 ? args.back()[0] : ':';
+    if (initializer != arrays.end()) {
+        if (local && !variables.is_current_local_variable(array.name)) {
+            variables.declare_local(array.name, false);
+        }
+        if (!variables.declare_array_attribute(array.name, false, local, !local) ||
+            !variables.assign_array_literal(array.name, initializer->second, false, !local)) {
+            return fail(array.name + ": array declaration failed");
+        }
+    }
     const auto initial =
         scalar.has_assignment ? std::optional<std::string>{scalar.value} : std::nullopt;
     if (!variables.tie_zsh_parameters(scalar.name, array.name, separator, local, initial,
@@ -870,7 +880,8 @@ bool assign_value_for_scope(VariableManager& variable_manager, bool force_global
 
 }  // namespace
 
-int declare_command(const std::vector<std::string>& args, Shell* shell) {
+int declare_command(const std::vector<std::string>& args, Shell* shell,
+                    const DeclarationArrays& arrays) {
     const std::string command_name =
         args.empty() ? std::string("declare") : preferred_command_name(args[0]);
 
@@ -906,6 +917,12 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     auto* interpreter = shell->get_interpreter();
 
     DeclareOptions opts;
+    if (!arrays.empty() && args[0] == "export") {
+        opts.global_scope = true;
+        opts.export_action = AttributeAction::Set;
+    } else if (!arrays.empty() && args[0] == "readonly") {
+        opts.readonly_action = AttributeAction::Set;
+    }
     if (command_name == "integer" || command_name == "float") {
         (command_name == "integer" ? opts.integer_action : opts.exponent_action) =
             AttributeAction::Set;
@@ -920,7 +937,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (opts.tie && !opts.print_mode && operand_start < args.size()) {
-        return declare_tied_parameters(args, operand_start, opts, command_name, interpreter);
+        return declare_tied_parameters(args, operand_start, opts, command_name, interpreter,
+                                       arrays);
     }
 
     if (opts.print_mode) {
@@ -967,21 +985,35 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
-        const bool associative = opts.associative_action == AttributeAction::Set;
+        const auto literal = arrays.find(i);
+        const bool has_array = literal != arrays.end();
+        const bool keeps_type = !local_scope || reuse_local || was_current_local;
+        const bool associative = opts.associative_action == AttributeAction::Set ||
+                                 (has_array && opts.array_action != AttributeAction::Set &&
+                                  keeps_type && variable_manager.is_associative_array(base_name));
         // Like Bash, name[index] declares the array. An assignment keeps a global value and
         // an associative array.
         const bool indexed = opts.array_action == AttributeAction::Set ||
+                             (has_array && !associative) ||
                              (target_has_index(normalized_target) &&
                               (!operand.has_assignment ||
                                (local_scope && !variable_manager.is_associative_array(base_name))));
 
-        if (config::is_zsh_mode() && operand.has_assignment &&
-            (associative || opts.array_action == AttributeAction::Set)) {
-            throw InterpreterError(operand.name + ": inconsistent type for assignment",
+        const bool sets_numeric = opts.integer_action == AttributeAction::Set ||
+                                  opts.float_action == AttributeAction::Set ||
+                                  opts.exponent_action == AttributeAction::Set;
+
+        if (has_array && sets_numeric) {
+            throw InterpreterError(base_name + ": inconsistent type for assignment",
                                    InterpreterError::Kind::InputAbort);
         }
-        if (config::is_zsh_mode() && opts.readonly_action == AttributeAction::Clear) {
-            readonly_manager_clear(base_name);
+        if (config::is_zsh_mode() && operand.has_assignment && !has_array &&
+            (associative || opts.array_action == AttributeAction::Set ||
+             (keeps_type && !sets_numeric && !target_has_index(normalized_target) &&
+              (variable_manager.is_indexed_array(base_name) ||
+               variable_manager.is_associative_array(base_name))))) {
+            throw InterpreterError(operand.name + ": inconsistent type for assignment",
+                                   InterpreterError::Kind::InputAbort);
         }
         if (config::is_zsh_dimension(base_name) &&
             (associative || indexed || opts.integer_action == AttributeAction::Clear ||
@@ -991,21 +1023,46 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                    InterpreterError::Kind::Parameter);
         }
 
-        // a readonly name keeps its value and type, and a function cannot shadow it.
-        if (readonly_manager_is_declared(base_name) &&
-            (operand.has_assignment || local_scope || associative || indexed ||
-             opts.readonly_action == AttributeAction::Clear ||
-             opts.nameref_action == AttributeAction::Set)) {
-            if (config::is_zsh_mode()) {
+        const bool creates_local = local_scope && !reuse_local && !was_current_local;
+        struct RestoreReadonly {
+            const std::string* name = nullptr;
+            ~RestoreReadonly() {
+                if (name) {
+                    readonly_manager_set(*name);
+                }
+            }
+        } restore;
+        if (config::is_zsh_mode() && readonly_manager_is_declared(base_name)) {
+            // A new local hides the readonly attribute. A type conversion keeps it.
+            const auto previous = variable_manager.get_variable_attributes(base_name);
+            const bool new_type =
+                (associative && !variable_manager.is_associative_array(base_name)) ||
+                (indexed && !variable_manager.is_indexed_array(base_name)) ||
+                (opts.integer_action == AttributeAction::Set &&
+                 !(previous & VariableManager::AttrInteger)) ||
+                (opts.float_action == AttributeAction::Set &&
+                 !(previous & VariableManager::AttrFloat)) ||
+                (opts.exponent_action == AttributeAction::Set &&
+                 !(previous & VariableManager::AttrExponent));
+            if (creates_local) {
+                variable_manager.shadow_readonly(base_name);
+            } else if (opts.readonly_action == AttributeAction::Clear) {
+                readonly_manager_clear(base_name);
+            } else if (new_type) {
+                restore.name = &base_name;
+                readonly_manager_clear(base_name);
+            } else if (operand.has_assignment) {
                 throw InterpreterError(base_name + ": readonly variable",
                                        InterpreterError::Kind::InputAbort);
             }
+        } else if (readonly_manager_is_declared(base_name) &&
+                   (operand.has_assignment || local_scope || associative || indexed ||
+                    opts.readonly_action == AttributeAction::Clear ||
+                    opts.nameref_action == AttributeAction::Set)) {
             fail(base_name + ": readonly variable");
-
             continue;
         }
 
-        const bool creates_local = local_scope && !reuse_local && !was_current_local;
         const bool implicit_partner = config::is_zsh_mode() && was_current_local &&
                                       !variable_manager.zsh_parameter_local(base_name);
         if (creates_local && opts.nameref_action != AttributeAction::Set) {
@@ -1021,10 +1078,6 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
                                       : variable_manager.is_indexed_array(base_name) ||
                                             variable_manager.is_associative_array(base_name);
         };
-        const bool sets_numeric = opts.integer_action == AttributeAction::Set ||
-                                  opts.float_action == AttributeAction::Set ||
-                                  opts.exponent_action == AttributeAction::Set;
-
         if ((opts.array_action == AttributeAction::Clear ||
              opts.associative_action == AttributeAction::Clear) &&
             is_array()) {
@@ -1037,6 +1090,8 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             fail("invalid assignment target: " + operand.name);
             continue;
         }
+        const bool new_association =
+            has_array && associative && !variable_manager.is_associative_array(base_name);
         // Zsh discards the old attributes when a declaration changes the array type.
         if (opts.nameref_action != AttributeAction::Set && (associative || indexed) &&
             !variable_manager.declare_array_attribute(base_name, associative, local_scope,
@@ -1046,6 +1101,9 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
+        if (config::is_zsh_mode() && sets_numeric && is_array()) {
+            variable_manager.declare_zsh_numeric(base_name);
+        }
         const auto previous_attrs = variable_manager.get_variable_attributes(base_name);
         const bool integer = opts.integer_action == AttributeAction::Set ||
                              (opts.integer_action == AttributeAction::NoChange &&
@@ -1120,8 +1178,12 @@ int declare_command(const std::vector<std::string>& args, Shell* shell) {
             assignment_ok =
                 variable_manager.set_nameref(base_name, nameref_target, force_global_scope);
         } else {
-            if (!operand.has_assignment) {
-                if (config::is_zsh_mode() && sets_numeric && !is_array()) {
+            if (has_array) {
+                assignment_ok = variable_manager.assign_array_literal(
+                    base_name, literal->second, false, force_global_scope, new_association);
+            } else if (!operand.has_assignment) {
+                if (config::is_zsh_mode() && sets_numeric && !is_array() &&
+                    !readonly_manager_is(base_name)) {
                     const auto previous_float = variable_manager.get_float_value(base_name);
                     assignment_ok = assign_value_for_scope(
                         variable_manager, force_global_scope, normalized_target,

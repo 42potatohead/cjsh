@@ -657,6 +657,12 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   For `typeset x=3`, the trace shows `x=3`. For `typeset "x=3"`, it shows `'x=3'`.
 - Use `${(t)name}` to read the parameter type and attributes. For example, a local indexed array gives `array-local`.
 - A scalar assignment replaces an array. An arithmetic assignment creates an integer if the parameter has no previous scalar value.
+- Zsh expands all operands before it applies a declaration. It then applies them in order.
+  For `x=old; typeset x=(a b) y=$x`, the array contains `a` and `b`. The value of `y` is `old`.
+- If you replace an exported scalar with `x=(a b)`, the new array loses the export attribute.
+  Use `typeset -a x=(a b)` to keep that attribute. External commands receive no array value.
+- A local declaration can hide a read-only parameter until the function returns.
+  Use `typeset -g` to change a visible parameter in an enclosing scope.
 - Use `typeset -T joined items` to tie a scalar to an indexed array.
   Assigning `joined=a:b` sets `items=(a b)`. Assigning `items=(x y)` sets `joined=x:y`.
   Supply a third argument to change the separator. Unset either name to remove the tie.

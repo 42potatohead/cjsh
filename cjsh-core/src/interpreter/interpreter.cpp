@@ -228,7 +228,7 @@ void ShellScriptInterpreter::check_expansion_signals() {
     }
 }
 
-int ShellScriptInterpreter::stop_failed_expansion() {
+int ShellScriptInterpreter::stop_failed_expansion(int status) {
     if (zsh_try_error_.has_value()) {
         zsh_try_error_ = true;
         list_abort_ = true;
@@ -238,14 +238,14 @@ int ShellScriptInterpreter::stop_failed_expansion() {
         // An assignment alone can bypass with_tree_command. Use the input's own depth.
         list_abort_ = true;
         input_stop_depth = active_input_depth_;
-        // A nested eval reports its own error even when a sourced file invoked it.
-        return config::is_zsh_mode() && sourced_file_depth &&
-                       eval_execution_depth == eval_depth_at_source_
-                   ? 126
-                   : 1;
+        // In Zsh, eval and source report their own status only in the process that read the input.
+        if (config::is_zsh_mode() && input_pid_ == getpid()) {
+            return input_from_file_ ? 126 : 1;
+        }
+        return status;
     }
     abandon_line();
-    return cjsh_env::script_error_exit(1);
+    return cjsh_env::script_error_exit(status);
 }
 
 // Translate expansion and evaluation failures into shell diagnostics and statuses.
@@ -256,9 +256,9 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
     bool is_arithmetic = false;
     switch (kind) {
         case InterpreterError::Kind::SignalExit:
-            return failure->signal_status;
+            return failure->exit_status;
         case InterpreterError::Kind::InputAbort:
-            status = stop_failed_expansion();
+            status = stop_failed_expansion(failure->exit_status);
             break;
         case InterpreterError::Kind::Nounset:
         case InterpreterError::Kind::Parameter:
@@ -465,9 +465,11 @@ int ShellScriptInterpreter::execute_function_call(
     if (function_definition->sticky_dialect) {
         sticky_dialect_scope.emplace(function_definition->sticky_dialect, true);
     }
+    std::optional<ZshState::TraceScope> trace;
     std::optional<Shell::ZshOptionScope> zsh_options;
     std::optional<ZshTrapScope> zsh_traps;
     if (config::is_zsh_mode()) {
+        trace.emplace(shell->zsh.trace, ZshState::Trace{});
         zsh_options.emplace(*shell, function_definition->emulation);
         zsh_traps.emplace();
     }

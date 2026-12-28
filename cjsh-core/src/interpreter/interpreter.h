@@ -29,6 +29,7 @@
 #ifndef CJSH_CORE_SRC_INTERPRETER_INTERPRETER_H
 #define CJSH_CORE_SRC_INTERPRETER_INTERPRETER_H
 
+#include <sys/types.h>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -243,7 +244,7 @@ class ShellScriptInterpreter {
     void clear_input_stop() {
         input_stop_depth = 0;
     }
-    int stop_failed_expansion();
+    int stop_failed_expansion(int status = 1);
     // True after an error stopped the commands of the line.
     bool line_stopped() const {
         return list_abort_ || parameter_expansion_failed();
@@ -340,7 +341,8 @@ class ShellScriptInterpreter {
         Assignments
     };
     void expand_arguments(const syntax::Command& command, std::string_view source,
-                          Command& prepared, ArgumentPhase phase = ArgumentPhase::All);
+                          Command& prepared, ArgumentPhase phase = ArgumentPhase::All,
+                          std::string_view prefix_trace = {});
     ProcessSubstitution prepare_process_substitution(const syntax::WordPart& part,
                                                      std::string_view source);
 
@@ -441,9 +443,9 @@ class ShellScriptInterpreter {
                                   std::string* decimal = nullptr);
     bool expand_value_part(const syntax::WordPart& part, std::string_view source, bool quoted,
                            std::string& out, bool escape_slash = false);
-    std::optional<int> try_tree_assignments(const syntax::Command& command, std::string_view source,
-                                            bool redirections_applied = false,
-                                            int default_status = 0);
+    std::optional<int> try_tree_assignments(
+        const syntax::Command& command, std::string_view source, bool redirections_applied = false,
+        int default_status = 0, VariableManager::ZshCommandScope* prefix_scope = nullptr);
     // Expand an argument of a command or a word of a for loop.
     void expand_command_word(const syntax::Word& word, std::string_view source,
                              std::vector<std::string>& out,
@@ -467,7 +469,9 @@ class ShellScriptInterpreter {
                              std::vector<std::string>& out,
                              std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
     std::vector<VariableManager::ArrayElement> expand_array_assignment(
-        const syntax::WordPart& array, std::string_view source, const std::string& name);
+        const syntax::WordPart& array, std::string_view source, bool associative);
+    static void append_zsh_trace_array(std::string& line,
+                                       const std::vector<VariableManager::ArrayElement>& elements);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
                                 std::string_view source,
                                 const std::vector<VariableManager::ArrayElement>& elements,
@@ -476,8 +480,7 @@ class ShellScriptInterpreter {
     static void trace_arithmetic_command(std::string_view expression);
     void assign_declaration_array(const std::string& utility,
                                   const std::vector<std::string>& options, std::string target,
-                                  const syntax::WordPart& array, std::string_view source,
-                                  std::string* declaration_trace);
+                                  const syntax::WordPart& array, std::string_view source);
     int run_tree_node(const TreeNode& node);
     int stop_input(int status);
 
@@ -490,7 +493,8 @@ class ShellScriptInterpreter {
     const char* expanded_alias_source = nullptr;
     size_t eval_execution_depth = 0;
     size_t sourced_file_depth = 0;
-    size_t eval_depth_at_source_ = 0;
+    pid_t input_pid_ = 0;
+    bool input_from_file_ = false;
     size_t substitution_depth = 0;
     size_t alias_text_depth_ = 0;  // the levels of bodies that run from a text with an alias
     std::string error_source;

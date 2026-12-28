@@ -92,6 +92,7 @@ struct Command {
     std::function<int()> tree_action;
     // Expand a downstream stage after its child connects the pipeline input.
     std::function<int(Command&)> prepare_in_child;
+    bool zsh_simple_command = false;
     bool subshell_job = false;
     // The stage is a ( ... ) subshell: a forked stage child can run it without another fork.
     bool subshell_stage = false;

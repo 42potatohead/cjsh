@@ -176,27 +176,144 @@ void VariableManager::remove_zsh_tie(const ZshTie& tie) {
     }
 }
 
-void VariableManager::assign_tied_prefix(const ZshTie& tie, const std::string& name,
-                                         const std::string& value,
-                                         std::vector<TiedPrefix>& backups) {
+void VariableManager::ZshCommandScope::save(const std::string& name) {
+    if (std::any_of(bindings.begin(), bindings.end(),
+                    [&](const auto& item) { return item.name == name; })) {
+        return;
+    }
+    auto& vm = variables;
+    const size_t frame = vm.find_local_frame(name);
+    const bool local = frame < vm.local_variable_stack.size();
+    if (const auto tie = vm.zsh_tie(name); tie && !tie->global_special()) {
+        vm.save_tied_prefix(*tie, name, ties);
+        return;
+    }
+    auto& item = bindings.emplace_back(Binding{name, frame, {}});
+    auto& value = item.value;
+    const auto copy = [&](const auto& map, auto& slot) {
+        if (const auto it = map.find(name); it != map.end()) {
+            slot = it->second;
+        }
+    };
+    if (local) {
+        item.had_scalar = vm.local_variable_stack[frame].count(name) != 0;
+        copy(vm.local_variable_stack[frame], value.scalar);
+        const auto& env = vm.saved_env_stack[frame];
+        item.saved_environment = std::any_of(
+            env.begin(), env.end(), [&](const auto& entry) { return entry.first == name; });
+    } else {
+        copy(cjsh_env::env_vars(), value.scalar);
+        value.declared_unset = vm.global_declared_unset.count(name) != 0;
+    }
+    copy(local ? vm.local_array_stack[frame] : vm.global_array_variables, value.indexed);
+    copy(local ? vm.local_associative_array_stack[frame] : vm.global_associative_array_variables,
+         value.associative);
+    copy(local ? vm.local_nameref_stack[frame] : vm.global_nameref_variables, value.nameref);
+    copy(local ? vm.local_attribute_stack[frame] : vm.global_variable_attributes, value.attributes);
+    copy(local ? vm.local_display_stack[frame] : vm.global_display, value.display);
+    value.declared_readonly = readonly_manager_is_declared(name);
+    value.exported = local ? vm.is_exported_local(name, frame) : cjsh_env::is_marked_exported(name);
+    if (const auto* env = std::getenv(name.c_str())) {
+        value.process_value = env;
+    }
+}
+
+VariableManager::ZshCommandScope::~ZshCommandScope() {
+    auto& vm = variables;
+    const size_t depth = vm.local_variable_stack.size();
+    for (auto& tie : ties) {
+        vm.restore_tied_prefix(tie);
+    }
+    // A new tie can include two prefix names. Remove it before restoring either name.
+    for (const auto& item : bindings) {
+        if (const auto tie = vm.zsh_tie(item.name); tie && !tie->special) {
+            vm.remove_zsh_tie(*tie);
+            (void)vm.unset_binding(tie->scalar == item.name ? tie->array : tie->scalar,
+                                   tie->depth == 0 ? depth : tie->depth - 1);
+        }
+    }
+    for (auto& item : bindings) {
+        const auto& name = item.name;
+        auto& value = item.value;
+        const size_t frame = item.frame;
+        const auto clear_local = [&](size_t index, bool saved) {
+            (void)vm.unset_binding(name, index);
+            vm.local_variable_stack[index].erase(name);
+            auto& readonly = vm.local_readonly_stack[index];
+            readonly.erase(std::remove(readonly.begin(), readonly.end(), name), readonly.end());
+            if (!saved) {
+                auto& env = vm.saved_env_stack[index];
+                env.erase(std::remove_if(env.begin(), env.end(),
+                                         [&](const auto& entry) { return entry.first == name; }),
+                          env.end());
+            }
+        };
+        if (depth > 0 && frame != depth - 1 && vm.is_current_local_variable(name)) {
+            clear_local(depth - 1, false);
+        }
+        if (frame >= depth) {
+            swap_dialect_binding(name, value, true);
+        } else {
+            clear_local(frame, item.saved_environment);
+            if (item.had_scalar) {
+                vm.local_variable_stack[frame][name] = std::move(value.scalar);
+            }
+            const auto restore = [&](auto& map, auto& slot) {
+                if (slot) {
+                    map.emplace(name, std::move(*slot));
+                }
+            };
+            restore(vm.local_array_stack[frame], value.indexed);
+            restore(vm.local_associative_array_stack[frame], value.associative);
+            restore(vm.local_nameref_stack[frame], value.nameref);
+            restore(vm.local_attribute_stack[frame], value.attributes);
+            restore(vm.local_display_stack[frame], value.display);
+            if (value.exported) {
+                vm.exported_locals_stack[frame].push_back(name);
+            }
+            if (value.declared_readonly) {
+                vm.local_readonly_stack[frame].push_back(name);
+            } else if (readonly_manager_is_declared(name)) {
+                readonly_manager_clear(name);
+            }
+            if (value.process_value) {
+                (void)cjsh_env::set_process_env(name.c_str(), value.process_value->c_str(), 1);
+            } else {
+                (void)cjsh_env::unset_process_env(name);
+            }
+        }
+        cjsh_env::variable_changed(name);
+    }
+}
+
+void VariableManager::save_tied_prefix(const ZshTie& tie, const std::string& name,
+                                       std::vector<TiedPrefix>& backups) {
     const size_t frame = find_local_frame(name);
     auto it = std::find_if(backups.begin(), backups.end(), [&](const auto& backup) {
         return backup.tie.depth == tie.depth && backup.tie.scalar == tie.scalar;
     });
     if (it == backups.end()) {
-        auto& arrays = tie.depth == 0 ? global_array_variables : local_array_stack[frame];
+        const auto& arrays = tie.depth == 0 ? global_array_variables : local_array_stack[frame];
         const bool exported =
             tie.depth == 0 ? is_exported(tie.scalar) : is_exported_local(tie.scalar, frame);
-        backups.push_back({tie, std::move(arrays[tie.array]), exported});
+        const auto array = arrays.find(tie.array);
+        backups.push_back({tie, array != arrays.end() ? array->second : IndexedArray{}, exported});
         it = backups.end() - 1;
-        if (tie.depth == 0) {
-            cjsh_env::mark_exported(tie.scalar);
-        } else {
-            mark_local_as_exported(tie.scalar, frame);
-        }
     }
     it->scalar |= name == tie.scalar;
     it->array |= name == tie.array;
+}
+
+void VariableManager::assign_tied_prefix(const ZshTie& tie, const std::string& name,
+                                         const std::string& value,
+                                         std::vector<TiedPrefix>& backups) {
+    const size_t frame = find_local_frame(name);
+    save_tied_prefix(tie, name, backups);
+    if (tie.depth == 0) {
+        cjsh_env::mark_exported(tie.scalar);
+    } else {
+        mark_local_as_exported(tie.scalar, frame);
+    }
     assign_zsh_tie(tie, frame, name, value, false);
 }
 

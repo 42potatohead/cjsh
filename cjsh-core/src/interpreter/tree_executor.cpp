@@ -63,6 +63,7 @@
 #include "cjsh_filesystem.h"
 #include "control_flow.h"
 #include "coproc_command.h"
+#include "declare_command.h"
 #include "double_bracket_command.h"
 #include "error_out.h"
 #include "exec.h"
@@ -1506,6 +1507,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         }
         pending_assignment_exit_status.reset();
         try {
+            prepared.zsh_simple_command =
+                config::is_zsh_mode() && stage.kind == syntax::CommandKind::Simple;
             std::optional<TreeNode> deferred_node;
             bool redirections_first = false;
             if (stage.kind == syntax::CommandKind::Subshell) {
@@ -1534,6 +1537,27 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         source.substr(stage.span.begin, stage.span.end - stage.span.begin);
                 }
                 deferred_node = node;
+            } else if (config::is_zsh_mode() && !stage.assignments.empty() &&
+                       declaration_utility(source.substr(
+                           stage.words.front().span.begin,
+                           stage.words.front().span.end - stage.words.front().span.begin))) {
+                // Zsh expands declaration operands inside the temporary assignment scope.
+                prepared.original_text =
+                    source.substr(stage.span.begin, stage.span.end - stage.span.begin);
+                prepared.tree_action = [this, &stage, source] {
+                    VariableManager::ZshCommandScope bindings(variable_manager);
+                    const auto result = try_tree_assignments(stage, source, true, 0, &bindings);
+                    if (!result || *result != 0) {
+                        return result.value_or(1);
+                    }
+                    Command declaration;
+                    expand_arguments(stage, source, declaration, ArgumentPhase::Words,
+                                     bindings.trace);
+                    if (declaration.tree_action) {
+                        return declaration.tree_action();
+                    }
+                    return dispatch_arguments(std::move(declaration));
+                };
             } else {
                 // XCU 2.9.1 does the redirections of a command before it expands the prefix
                 // assignments. yash and Zsh do the same. Only an expansion and the
@@ -1971,19 +1995,24 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         ShellScriptInterpreter& self;
         bool file;
         int previous_depth;
-        size_t previous_eval_depth;
+        pid_t previous_pid;
+        bool previous_file;
         ~InputScope() {
             self.active_input_depth_ = previous_depth;
+            self.input_pid_ = previous_pid;
+            self.input_from_file_ = previous_file;
             if (file) {
                 --self.sourced_file_depth;
-                self.eval_depth_at_source_ = previous_eval_depth;
             }
         }
     } input_scope{*this, sourced_file, std::exchange(active_input_depth_, block_depth() + 1),
-                  eval_depth_at_source_};
+                  input_pid_, input_from_file_};
     if (sourced_file) {
         ++sourced_file_depth;
-        eval_depth_at_source_ = eval_execution_depth;
+    }
+    if (sourced_file || eval_execution_depth) {
+        input_pid_ = getpid();
+        input_from_file_ = sourced_file;
     }
     const auto input_rules = [input_text, sourced_file] {
         auto rules = syntax::current_grammar_rules();
@@ -7669,7 +7698,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
 
 void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                                               std::string_view source, Command& prepared,
-                                              ArgumentPhase phase) {
+                                              ArgumentPhase phase, std::string_view prefix_trace) {
     const auto emit_assignment = [&](const syntax::Word& word, size_t prefix) {
         const size_t value_begin = word.span.begin + prefix;
         std::string value = syntax::join_word_prefix(word, source, value_begin);
@@ -7787,11 +7816,11 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         prepend_assignments();
         return;
     }
-    if (!words_first) {
+    if (!words_first && phase != ArgumentPhase::Words) {
         expand_assignments();
     }
     size_t first = prepared.args.size();
-    std::optional<size_t> consumed_declaration;
+    DeclarationArrays declaration_arrays;
     // Preserve literal assignment syntax for Zsh. A quoted "x=3" is an ordinary argument.
     std::string declaration_trace;
     size_t traced_words = 0;
@@ -7831,29 +7860,33 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                     };
                     const auto last = std::find_if(utility + 1, prepared.args.end(), is_operand);
                     std::string target(source.substr(word.span.begin, prefix));
-                    const bool trace = config::is_zsh_mode() && traces();
-                    if (trace) {
-                        trace_words();
+                    if (config::is_zsh_mode()) {
+                        const auto index = prepared.args.size() - first;
+                        const std::string name = target.substr(0, target.size() - 1);
+                        if (!is_valid_identifier(name)) {
+                            throw InterpreterError(name + ": not valid in this context",
+                                                   InterpreterError::Kind::ListAbort);
+                        }
+                        const bool associative =
+                            variable_manager.is_associative_array(name) ||
+                            std::any_of(utility + 1, last, [](const auto& option) {
+                                return option.find('A') != std::string::npos;
+                            });
+                        auto elements = expand_array_assignment(*array, source, associative);
+                        if (traces()) {
+                            trace_words();
+                            declaration_trace += " " + target;
+                            append_zsh_trace_array(declaration_trace, elements);
+                        }
+                        declaration_arrays.emplace(index, std::move(elements));
+                        prepared.args.push_back(std::move(target));
+                    } else {
+                        assign_declaration_array(*utility, {utility + 1, last}, target, *array,
+                                                 source);
+                        target.pop_back();
+                        bool append = false;
+                        prepared.args.push_back(normalize_assignment_target(target, append));
                     }
-                    assign_declaration_array(*utility, {utility + 1, last}, target, *array, source,
-                                             trace ? &declaration_trace : nullptr);
-                    if (config::is_zsh_mode() && last == utility + 1 &&
-                        (*utility == "typeset" || *utility == "local" || *utility == "declare")) {
-                        // A bare name would print the value that the assignment just set.
-                        consumed_declaration = static_cast<size_t>(utility - prepared.args.begin());
-                        continue;
-                    }
-                    target.pop_back();
-                    bool append = false;
-                    auto operand = normalize_assignment_target(target, append);
-                    // An initialized array supplies the value of a tie. A bare name does not.
-                    if (config::is_zsh_mode() &&
-                        std::any_of(utility + 1, last, [](const auto& option) {
-                            return option.find('T') != std::string::npos;
-                        })) {
-                        operand += "=()";
-                    }
-                    prepared.args.push_back(std::move(operand));
                     traced_words = prepared.args.size();
                     continue;
                 }
@@ -7969,12 +8002,23 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
 
     if (!declaration_trace.empty()) {
         trace_words();
+        if (!prefix_trace.empty()) {
+            declaration_trace.insert(0, prompt::render_trace_prompt());
+            declaration_trace.insert(0, prefix_trace);
+        }
         prompt::write_trace_line(declaration_trace);
         prepared.traced = true;
     }
-    if (consumed_declaration && prepared.args.size() == *consumed_declaration + 1) {
-        prepared.args.pop_back();
-        pending_assignment_exit_status = 0;
+    if (!declaration_arrays.empty()) {
+        // Only literal Zsh declarations carry array operands. Apply them in source order
+        // after expansion and after the executor installs the redirections.
+        std::vector<std::string> args(prepared.args.begin() + static_cast<std::ptrdiff_t>(first),
+                                      prepared.args.end());
+        prepared.original_text =
+            source.substr(command.span.begin, command.span.end - command.span.begin);
+        prepared.tree_action = [args = std::move(args), arrays = std::move(declaration_arrays)] {
+            return declare_command(args, shell.get(), arrays);
+        };
     }
     // The environment of a command has no array elements.
     if (!config::is_posix_mode() && prepared.args.size() > first) {

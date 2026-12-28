@@ -1755,7 +1755,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         return status;
                     };
                 }
-            } else if (!prepared.tree_action && prepared.process_substitutions.empty() &&
+            } else if (!prepared.traced && !prepared.tree_action &&
+                       prepared.process_substitutions.empty() &&
                        (stage_count != 1 || pipeline.negated || !terminator.empty() ||
                         !prepared.redirection_order.empty())) {
                 // The direct dispatch traces its own command. A command with a
@@ -7648,11 +7649,9 @@ void ShellScriptInterpreter::trace_array_assignment(
 
 // Assign the array of a declaration operand such as declare -a name=( ... ). The variable
 // gets its attributes first. The utility then receives only the name.
-void ShellScriptInterpreter::assign_declaration_array(const std::string& utility,
-                                                      const std::vector<std::string>& options,
-                                                      std::string target,
-                                                      const syntax::WordPart& array,
-                                                      std::string_view source) {
+void ShellScriptInterpreter::assign_declaration_array(
+    const std::string& utility, const std::vector<std::string>& options, std::string target,
+    const syntax::WordPart& array, std::string_view source, std::string* declaration_trace) {
     const std::string text = target;
     target.pop_back();
     bool append = false;
@@ -7711,7 +7710,19 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
             }
         }
         auto expansion = expand_array_assignment(array, source, name);
-        trace_array_assignment(text, array, source, expansion, true);
+        if (declaration_trace) {
+            *declaration_trace += " " + text + "( ";
+            for (const auto& element : expansion) {
+                if (element.key) {
+                    *declaration_trace += "[" + cjsh_env::quote_trace_value(*element.key) +
+                                          (element.append ? "]+=" : "]=");
+                }
+                *declaration_trace += cjsh_env::quote_trace_value(element.value) + " ";
+            }
+            *declaration_trace += ")";
+        } else {
+            trace_array_assignment(text, array, source, expansion, true);
+        }
         const bool ok =
             variable_manager.assign_array_literal(name, expansion, append, makes_local && global);
         if (!ok) {
@@ -8593,6 +8604,17 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
     }
     size_t first = prepared.args.size();
     std::optional<size_t> consumed_declaration;
+    // Preserve literal assignment syntax for Zsh. A quoted "x=3" is an ordinary argument.
+    std::string declaration_trace;
+    size_t traced_words = 0;
+    const auto trace_words = [&] {
+        while (traced_words < prepared.args.size()) {
+            if (!declaration_trace.empty()) {
+                declaration_trace.push_back(' ');
+            }
+            declaration_trace += cjsh_env::quote_trace_value(prepared.args[traced_words++]);
+        }
+    };
     bool scalar_operands = false;
     // True for alias. Its NAME=value operands expand as assignments, as in Bash.
     bool alias_operands = false;
@@ -8621,7 +8643,12 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                     };
                     const auto last = std::find_if(utility + 1, prepared.args.end(), is_operand);
                     std::string target(source.substr(word.span.begin, prefix));
-                    assign_declaration_array(*utility, {utility + 1, last}, target, *array, source);
+                    const bool trace = config::is_zsh_mode() && traces();
+                    if (trace) {
+                        trace_words();
+                    }
+                    assign_declaration_array(*utility, {utility + 1, last}, target, *array, source,
+                                             trace ? &declaration_trace : nullptr);
                     if (config::is_zsh_mode() && last == utility + 1 &&
                         (*utility == "typeset" || *utility == "local" || *utility == "declare")) {
                         // A bare name would print the value that the assignment just set.
@@ -8639,11 +8666,24 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                         operand += "=()";
                     }
                     prepared.args.push_back(std::move(operand));
+                    traced_words = prepared.args.size();
                     continue;
                 }
             }
             if (prefix && literal_utility && array == nullptr) {
+                const bool trace = !alias_operands && config::is_zsh_mode() && traces();
+                if (trace) {
+                    trace_words();
+                }
                 emit_assignment(word, prefix);
+                if (trace) {
+                    const std::string_view value = prepared.args.back();
+                    const size_t start = value.find('=') + 1;
+                    declaration_trace.push_back(' ');
+                    declaration_trace.append(value.substr(0, start));
+                    declaration_trace += cjsh_env::quote_trace_value(value.substr(start));
+                    traced_words = prepared.args.size();
+                }
                 continue;
             }
             if (!alias_operands && special_parameter_operand(word, source)) {
@@ -8739,6 +8779,11 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         }
     }
 
+    if (!declaration_trace.empty()) {
+        trace_words();
+        prompt::write_trace_line(declaration_trace);
+        prepared.traced = true;
+    }
     if (consumed_declaration && prepared.args.size() == *consumed_declaration + 1) {
         prepared.args.pop_back();
         pending_assignment_exit_status = 0;

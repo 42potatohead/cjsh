@@ -656,7 +656,9 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
             return set_last_status(shell->execute_command(std::move(args)));
         }
         if (const auto function = resolve_function(program); function != functions.end()) {
-            shell->trace_command(args, first);
+            if (!command.traced) {
+                shell->trace_command(args, first);
+            }
             if (first != 0) {
                 return run_pipeline({std::move(command)});
             }
@@ -666,6 +668,7 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
     }
 
     prepared.set_args(std::move(args), first);
+    prepared.traced = command.traced;
     prepared.tail_exec = command.tail_exec;
     prepared.job_text = std::move(command.job_text);
     return set_last_status(shell->execute_prepared_command(std::move(prepared)));

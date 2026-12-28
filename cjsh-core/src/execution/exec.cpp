@@ -1061,7 +1061,7 @@ ProcessSubstitutionResources setup_process_substitutions(
             field.replace(slot.byte_offset, slot.spelling.size(), paths[i]);
         }
         // The trace shows the path that the command gets, as in Bash.
-        if (!cmd.args.empty() && !cmd.tree_action) {
+        if (!cmd.args.empty() && !cmd.tree_action && !cmd.traced) {
             shell->trace_command(cmd.args, cmd.assignment_word_count);
         }
     } catch (...) {

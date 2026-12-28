@@ -476,7 +476,8 @@ class ShellScriptInterpreter {
     static void trace_arithmetic_command(std::string_view expression);
     void assign_declaration_array(const std::string& utility,
                                   const std::vector<std::string>& options, std::string target,
-                                  const syntax::WordPart& array, std::string_view source);
+                                  const syntax::WordPart& array, std::string_view source,
+                                  std::string* declaration_trace);
     int run_tree_node(const TreeNode& node);
     int stop_input(int status);
 

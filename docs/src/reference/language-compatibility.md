@@ -653,6 +653,8 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   Use `${=text-one two}` to split the default value too. Use `${==text}` to suppress shell word splitting.
 - Use `${(s.:.)text}` to split on colons. Use `${(s::)text}` to split into characters.
 - Use `${(P)name}` to expand the parameter that `name` identifies.
+- With `set -x`, Zsh traces a declaration and its assignments on one line.
+  For `typeset x=3`, the trace shows `x=3`. For `typeset "x=3"`, it shows `'x=3'`.
 - Use `${(t)name}` to read the parameter type and attributes. For example, a local indexed array gives `array-local`.
 - A scalar assignment replaces an array. An arithmetic assignment creates an integer if the parameter has no previous scalar value.
 - Use `typeset -T joined items` to tie a scalar to an indexed array.

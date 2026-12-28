@@ -75,6 +75,7 @@
 #include "parser_utils.h"
 #include "pipeline_status_utils.h"
 #include "pipeline_timer.h"
+#include "prompt.h"
 #include "quote_info.h"
 #include "readonly_command.h"
 #include "shell.h"

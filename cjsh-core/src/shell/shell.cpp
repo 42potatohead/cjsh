@@ -1259,8 +1259,9 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::ListTypes:
             case ShellOption::Notify:
             case ShellOption::Globstar:
-            case ShellOption::Failglob:
                 return config::is_zsh_mode();
+            case ShellOption::Failglob:
+                return config::dialect_policy().nomatch_errors;
             case ShellOption::Emacs:
             case ShellOption::History:
                 return config::interactive_mode;
@@ -1287,7 +1288,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::Huponexit:
                 return !config::is_bash_mode() && config::interactive_mode;
             case ShellOption::BraceExpand:
-                return !config::is_posix_mode();
+                return config::dialect_policy().brace_expansion;
             default:
                 break;
         }

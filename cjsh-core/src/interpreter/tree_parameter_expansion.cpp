@@ -140,8 +140,7 @@ size_t parameter_end(std::string_view expr, size_t subscript_end) {
 }
 
 std::optional<ArrayFields> array_fields(std::string_view text) {
-    if (parameter_open_brace(text) == std::string_view::npos &&
-        (!config::is_zsh_mode() || shell->get_shell_option(ShellOption::KshArrays))) {
+    if (parameter_open_brace(text) == std::string_view::npos && !config::uses_one_based_arrays()) {
         return std::nullopt;
     }
     std::string_view expr = parameter_name(text);
@@ -453,7 +452,7 @@ bool posix_parameter_supported(std::string_view expression) {
 
 std::optional<ArrayFields> nameref_array_fields(const VariableManager& variables,
                                                 std::string_view name) {
-    if (config::is_posix_mode() || !variables.has_any_nameref() || !is_valid_identifier(name)) {
+    if (!variables.has_any_nameref() || !is_valid_identifier(name)) {
         return std::nullopt;
     }
     const std::string name_str(name);

@@ -1179,7 +1179,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         }
         bool out_of_bounds = false;
         const auto index = evaluate_array_index_expression(parsed.index, array, &out_of_bounds);
-        if (out_of_bounds && !config::is_posix_mode() && !config::is_zsh_mode()) {
+        if (out_of_bounds && config::dialect_policy().reports_bad_subscripts) {
             const std::string message = "[" + parsed.index + "]: bad array subscript";
             print_error({ErrorType::INVALID_ARGUMENT, "unset", message, {}});
             if (invalid_subscript != nullptr) {
@@ -1525,8 +1525,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     if (lookup_depth_ > 64) {
         return {};
     }
-    const bool zsh_scalar_arrays =
-        config::is_zsh_mode() && (!shell || !shell->get_shell_option(ShellOption::KshArrays));
+    const bool zsh_scalar_arrays = config::uses_one_based_arrays();
     // LINENO is the line of the command that runs now, as POSIX requires.
     if (is_line_number(name)) {
         auto line = ActiveLineScope::current_line();
@@ -1636,8 +1635,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             indexed ? evaluate_array_index_expression(parsed_index, &array, &out_of_bounds)
                     : std::optional<long long>{0};
         if (!index) {
-            if (out_of_bounds && include_value && !config::is_posix_mode() &&
-                !config::is_zsh_mode()) {
+            if (out_of_bounds && include_value && config::dialect_policy().reports_bad_subscripts) {
                 print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
             }
             return {};

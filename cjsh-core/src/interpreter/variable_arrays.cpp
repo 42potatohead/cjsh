@@ -793,7 +793,7 @@ std::optional<long long> VariableManager::evaluate_array_index_expression(
     std::string_view expr, const IndexedArray* array, bool* out_of_bounds) const {
     std::string_view trimmed = trim_ascii_view(expr);
     const auto positive_index = [](long long value) -> std::optional<long long> {
-        if (config::is_zsh_mode() && !shell->get_shell_option(ShellOption::KshArrays)) {
+        if (config::uses_one_based_arrays()) {
             return value == 0 ? std::nullopt : std::optional<long long>{value - 1};
         }
         return value;
@@ -865,8 +865,7 @@ std::string VariableManager::join_array_values(const IndexedArray& array) const 
         return "";
     }
 
-    const bool zsh_sparse =
-        config::is_zsh_mode() && (!shell || !shell->get_shell_option(ShellOption::KshArrays));
+    const bool zsh_sparse = config::uses_one_based_arrays();
     std::string ifs_storage;
     const std::string_view separator =
         config::is_zsh_mode()

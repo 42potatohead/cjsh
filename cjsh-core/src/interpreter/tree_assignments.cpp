@@ -139,7 +139,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     const bool xtrace_enabled = shell && shell->get_shell_option(ShellOption::Xtrace);
     for (const auto& word : command.assignments) {
         const auto& parts = word.parts;
-        if (!config::is_posix_mode() && parts.size() == 2 &&
+        if (config::dialect_policy().extended_assignments && parts.size() == 2 &&
             parts.front().kind == syntax::WordPartKind::Literal &&
             parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
             const auto prefix = parts.front().span;
@@ -245,13 +245,13 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
                                     readonly_manager_is(variable_manager.write_target_name(name)));
                 if (is_ro) {
                     const int status = handle_env_assignment({name + "=" + value});
-                    if (config::is_bash_mode() && status != 0) {
+                    if (config::dialect_policy().assignment_failure_aborts_list && status != 0) {
                         list_abort_ = true;
                     }
                     return set_last_status(status);
                 }
                 if (!variable_manager.assign_variable(name, value, false)) {
-                    if (config::is_bash_mode()) {
+                    if (config::dialect_policy().assignment_failure_aborts_list) {
                         list_abort_ = true;
                     }
                     return set_last_status(1);
@@ -316,7 +316,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     };
     for (const auto& word : command.assignments) {
         const auto literal = source.substr(word.span.begin, word.span.end - word.span.begin);
-        const size_t equals = find_assignment_equals(literal, !config::is_posix_mode());
+        const size_t equals =
+            find_assignment_equals(literal, config::dialect_policy().extended_assignments);
         if (equals == std::string_view::npos || !equals) {
             return std::nullopt;
         }
@@ -456,7 +457,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         std::string normalized_target = variable_manager.quote_associative_subscript(
             normalize_assignment_target(expanded_target, append));
         const std::string name = assignment_target_base_name(normalized_target);
-        if (normalized_target.size() == name.size() + 2 && !config::is_posix_mode()) {
+        if (normalized_target.size() == name.size() + 2 &&
+            config::dialect_policy().extended_assignments) {
             // An expansion can give an empty subscript, which is element 0.
             if (!dynamic_targets[i] || variable_manager.is_associative_array(name)) {
                 throw InterpreterError(normalized_target + ": bad array subscript",
@@ -503,7 +505,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         if (pending_assignment_exit_status) {
             substitution_status = pending_assignment_exit_status;
         }
-        if (config::is_posix_mode() &&
+        if (!config::dialect_policy().extended_assignments &&
             (append || normalized_target.find('[') != std::string::npos)) {
             print_error({ErrorType::SYNTAX_ERROR,
                          "assignment",
@@ -523,14 +525,14 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         if (readonly_manager_is(name) ||
             readonly_manager_is(variable_manager.write_target_name(normalized_target))) {
             const int status = handle_env_assignment({assignments[i]});
-            if (config::is_bash_mode() && status != 0) {
+            if (config::dialect_policy().assignment_failure_aborts_list && status != 0) {
                 list_abort_ = true;
             }
             return set_last_status(status);
         }
         if (!variable_manager.assign_variable(normalized_target, rhs_value, append,
                                               !config::is_zsh_mode())) {
-            if (config::is_bash_mode()) {
+            if (config::dialect_policy().assignment_failure_aborts_list) {
                 list_abort_ = true;
             }
             return set_last_status(1);

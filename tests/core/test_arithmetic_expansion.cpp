@@ -474,7 +474,7 @@ void test_nested_arithmetic(test_support::Counts& counts) {
             "nested dialects share text and isolate their operators"));
     }
 
-    // The last callback evaluates the same text in dash while 256 native calls use it.
+    // The final callback compiles the same text in dash while 256 native calls use it.
     const std::string repeated = "next + ++x * 2";
     int remaining = 0;
     int writes = 0;
@@ -495,7 +495,7 @@ void test_nested_arithmetic(test_support::Counts& counts) {
     remaining = 256;
     writes = 0;
     counts.check(test_support::expect(deep.evaluate(repeated) == 1026 && writes == 256,
-                                      "a nested dash call preserves the native program"));
+                                      "an active native program survives a nested dash compile"));
 }
 
 void test_arithmetic_errors_and_recovery(test_support::Counts& counts) {

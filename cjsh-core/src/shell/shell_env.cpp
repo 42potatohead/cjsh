@@ -1835,7 +1835,7 @@ int handle_non_interactive_mode(const std::string& script_file) {
             // status with the success result of executing an empty block.
             // An alias can leave a command open, or close it. The expanded text decides
             // where the command ends.
-            if (!shell->get_aliases().empty() &&
+            if (shell->get_parser()->has_aliases() &&
                 (config::is_posix_mode() || shell->get_shell_option(ShellOption::ExpandAliases))) {
                 completeness.reset();
                 if (!completeness.complete(shell->get_parser()->expand_aliases(script_content),

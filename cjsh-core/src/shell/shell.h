@@ -127,6 +127,7 @@ enum class ShellOption : std::uint8_t {
     ClobberEmpty,
     KshArrays,
     KshZeroSubscript,
+    AliasFuncDef,
     FunctionArgZero,
     Rcs,
     Beep,
@@ -140,6 +141,7 @@ enum class ShellOption : std::uint8_t {
     LocalOptions,
     LocalPatterns,
     LocalTraps,
+    PosixAliases,
     PosixBuiltins,
     GlobalExport,
     ShGlob,
@@ -181,6 +183,10 @@ struct ZshState {
         Trace& current;
         Trace saved;
     };
+    using AliasMap = std::unordered_map<std::string, std::string>;
+    AliasMap global_aliases;
+    AliasMap suffix_aliases;
+    const AliasMap::value_type* suffix_alias(const std::string& name) const;
     std::string substitution_pattern;
     std::string substitution_replacement;
     struct Location {

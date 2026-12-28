@@ -142,7 +142,9 @@ class Parser {
     HistoryExpansionResult perform_history_expansion(const std::string& command) const;
 
     // With REQUIRE_OPTION, expand aliases only when the expand_aliases option is on.
-    std::string expand_aliases(const std::string& source, bool require_option = true) const;
+    std::string expand_aliases(const std::string& source, bool require_option = true,
+                               std::string* error = nullptr) const;
+    bool has_aliases() const;
     std::unordered_map<std::string, std::string>& get_aliases();
     void expand_env_vars(std::string& arg, const PromptLiterals* literals = nullptr);
 

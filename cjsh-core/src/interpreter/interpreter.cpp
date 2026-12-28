@@ -1515,7 +1515,9 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
         return std::nullopt;
     }
     const auto& body = it->second->tree_list->items.front().and_or.pipelines.front().commands;
-    return syntax::print_function(name, body.front(), *it->second->tree_source, it->second->traced);
+    return syntax::print_function(
+        config::is_zsh_mode() ? cjsh_env::quote_reusable_value(name) : name, body.front(),
+        *it->second->tree_source, it->second->traced);
 }
 
 bool ShellScriptInterpreter::is_local_variable(const std::string& name) const {

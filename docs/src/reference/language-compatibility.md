@@ -488,7 +488,21 @@ An alias does not apply in its own value. In the native dialect, this rule inclu
 In POSIX mode and the `bash` dialect, an alias can run again in a command substitution of its own value. Bash and yash start processes without end there.
 cjsh stops after 128 levels and reports `alias: maximum nesting depth exceeded`.
 
-`alias` rejects a name that has a blank, a quote character, `$`, a backquote, a backslash, or an operator character.
+In Zsh mode, the shell checks the original spelling of a word before it expands parameters.
+A quoted word can match an alias whose name includes the same quotes.
+Use `setopt POSIX_ALIASES` to limit expansion to plain words and exclude reserved words.
+
+Zsh mode supports these alias forms.
+
+- `alias -g G='| grep'` defines a global alias. The shell can expand `G` after a command name. Global aliases can also replace operators.
+- `alias -s txt=less` lets you use `notes.txt` as a command. The shell inserts `less` before the file name.
+- `alias -r` lists regular aliases. `alias -L` prints reusable definitions. Use `+g` or `+s` to list only names.
+- `alias -m 'prefix*'` lists matching names. The shell checks each pattern in order. Use `unalias -m 'prefix*'` to remove matches.
+- `unalias -a` clears regular and global aliases. Use `unalias -as` to clear suffix aliases.
+- Zsh rejects `name () { ... }` if an alias supplies the name. Use `setopt ALIAS_FUNC_DEF` to permit this form.
+  The `function` keyword prevents regular aliases from replacing the names. Global aliases still apply.
+
+Outside Zsh mode, `alias` rejects a name that has a blank, a quote character, `$`, a backquote, a backslash, or an operator character.
 The `bash` dialect also rejects `/`, as Bash does.
 In POSIX mode and the `bash` dialect, `unalias -a` ignores its operands. The native dialect reports them.
 
@@ -574,7 +588,8 @@ eval --dialect bash "$(starship init bash)"
 source --dialect posix ./helpers.sh
 ```
 
-Other dialects reject `--dialect` on `eval` and `source` to preserve strict option parsing.
+Only native mode uses `--dialect` to change the dialect of `eval` or `source`.
+In Zsh mode, `eval` skips one leading `--`. It evaluates other operands that start with `-`, including alias names.
 
 Functions, traps, `bind -x` commands, `complete` specifications, and string hooks created inside a scoped dialect keep that sticky dialect.
 Prompt variables (`PS0`, `PS1`, `PS2`, `RPROMPT`, `RPS1`, `PROMPT`, `PROMPT2`, and `PROMPT_COMMAND`) assigned there also keep that sticky dialect.
@@ -625,6 +640,9 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `noglob` before a command to suppress filename expansion for that command.
 - Use `() { print -r -- "$1"; } text` to call an anonymous function with one argument.
   Zsh mode also accepts `function { ... }` and `function () { ... }`.
+- Use `function first second { print -r -- "$0"; }` to give two functions the same body.
+  You can also write `first second () { print -r -- "$0"; }`. Each function retains its own name.
+  You can quote names or supply them with an array expansion. Redirections on the body apply to all the names.
 - Use `local -a` to declare a local array. Use `typeset -ga` to declare a global array from a function.
 - Use `{ ... } always { ... }` to run cleanup after a group, including after `return` or `break`.
   The first group sets the status. In the cleanup group, assign zero to `TRY_BLOCK_ERROR` to handle an expansion error.

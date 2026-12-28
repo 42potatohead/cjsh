@@ -41,6 +41,7 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ### Changed
 
+- The dialect selectors now accept only `cjsh`, `posix`, `bash`, and `zsh`. The name `sh` still selects POSIX mode.
 - Agent executors now read the request from standard input. Update executors that expect a final command argument.
 
 ### Fixed

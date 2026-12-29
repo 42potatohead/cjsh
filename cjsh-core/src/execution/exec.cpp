@@ -43,6 +43,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -338,7 +339,7 @@ CommandExecutionPlan resolve_command_exec_plan(
     if (cjsh_env::exit_requested()) {
         status = read_exit_code_or(status);
     }
-    if (shell && trap_manager_has_active_exit_trap_for_current_pid()) {
+    if (shell) {
         status = shell->run_exit_trap(status);
     }
     (void)fflush(stdout);
@@ -504,7 +505,7 @@ void prepare_single_command_child(bool monitor_mode, const std::array<int, 2>& l
 
 bool strip_temporary_env_assignments(
     Command& cmd, size_t cmd_start_idx, size_t original_arg_count,
-    const std::vector<std::pair<std::string, std::string>>& assignments) {
+    std::vector<std::pair<std::string, std::string>>& assignments) {
     const bool has_temporary_env = cmd_start_idx > 0 && cmd_start_idx < original_arg_count;
     if (has_temporary_env) {
         auto erase_end = cmd.args.begin() +
@@ -516,6 +517,33 @@ bool strip_temporary_env_assignments(
                 location.index >= cmd_start_idx) {
                 location.index -= cmd_start_idx;
             }
+        }
+    }
+    if (cmd.login_name && !cmd.args.empty() &&
+        !shell->get_interpreter()->resolves_to_function(cmd.args.front())) {
+        const size_t name = cmd.args.front() == "builtin" ? 1 : 0;
+        const bool wrapper =
+            name < cmd.args.size() && (cmd.args[name] == "command" || cmd.args[name] == "exec");
+        const size_t target = name + (wrapper ? 1 : 0);
+        if (target >= cmd.args.size() || (!wrapper && is_builtin_or_special_command(cmd.args))) {
+            return has_temporary_env;
+        }
+        const std::string login_name = "-" + cmd.args[target];
+        // The login prefix ends option parsing for command and exec.
+        if (wrapper && cmd.args[target].size() > 1 && cmd.args[target].front() == '-') {
+            cmd.args.insert(cmd.args.begin() + static_cast<std::ptrdiff_t>(target), "--");
+            for (auto& location : cmd.process_substitutions) {
+                if (location.destination == ProcessSubstitutionDestination::Argument &&
+                    location.index >= target) {
+                    ++location.index;
+                }
+            }
+        }
+        if (std::getenv("ARGV0") == nullptr &&
+            std::none_of(assignments.begin(), assignments.end(),
+                         [](const auto& entry) { return entry.first == "ARGV0"; })) {
+            assignments.emplace_back("ARGV0", login_name);
+            return true;
         }
     }
     return has_temporary_env;
@@ -1427,9 +1455,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
             pid_t pid = -1;
 #if defined(__APPLE__) || defined(__linux__)
             if (!monitor_mode && !shell_is_interactive && !commands.back().background &&
-                !output_pty.has_value() && !cmd.prepare_in_child && !cmd.tree_action &&
-                !cmd.args.empty() && cmd.assignment_word_count == 0 && substitutions == nullptr &&
-                !SignalHandler::in_substitution()) {
+                !output_pty.has_value() && !cmd.login_name && !cmd.prepare_in_child &&
+                !cmd.tree_action && !cmd.args.empty() && cmd.assignment_word_count == 0 &&
+                substitutions == nullptr && !SignalHandler::in_substitution()) {
                 ShellScriptInterpreter* interpreter = shell ? shell->get_interpreter() : nullptr;
                 const bool is_function =
                     interpreter != nullptr && interpreter->resolves_to_function(cmd.args[0]);

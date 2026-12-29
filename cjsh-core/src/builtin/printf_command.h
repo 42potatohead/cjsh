@@ -29,9 +29,12 @@
 #ifndef CJSH_CORE_SRC_BUILTIN_PRINTF_COMMAND_H
 #define CJSH_CORE_SRC_BUILTIN_PRINTF_COMMAND_H
 
+#include <ctime>
+#include <optional>
 #include <string>
 #include <vector>
 
+std::optional<std::string> format_local_time(std::time_t epoch, const std::string& format);
 int printf_command(const std::vector<std::string>& args);
 
 #endif  // CJSH_CORE_SRC_BUILTIN_PRINTF_COMMAND_H

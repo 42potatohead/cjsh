@@ -274,6 +274,9 @@ pid_t spawn_external_command_with_actions(
     const std::vector<std::string>& args, const std::string& path, int stdin_fd, int stdout_fd,
     const std::vector<CommandRedirection>& redirections,
     const std::vector<std::array<int, 2>>* forbidden_dup_pipes, bool separate_process_group) {
+    if (config::is_zsh_mode() && std::getenv("ARGV0") != nullptr) {
+        return -1;
+    }
     if (ZshMultios::enabled() && !redirections.empty() &&
         (redirections.size() > 1 || stdin_fd >= 0 || stdout_fd >= 0)) {
         return -1;

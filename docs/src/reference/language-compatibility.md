@@ -626,7 +626,7 @@ source --dialect posix ./helpers.sh
 ```
 
 Only native mode uses `--dialect` to change the dialect of `eval` or `source`.
-In Zsh mode, `eval` skips one leading `--`. It evaluates other operands that start with `-`, including alias names.
+In Zsh mode, `eval` skips one leading `--`. It evaluates other operands that start with `-`, including aliases and `--help`.
 
 Functions, traps, `bind -x` commands, `complete` specifications, and string hooks keep the dialect of their scope or sticky switch.
 Prompt variables (`PS0`, `PS1`, `PS2`, `RPROMPT`, `RPS1`, `PROMPT`, `PROMPT2`, and `PROMPT_COMMAND`) assigned there also keep that sticky dialect.
@@ -673,6 +673,51 @@ A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
   Zsh replaces terminal input with `/dev/null` before it applies redirections.
   In a background list with `&&` or `||`, this rule applies to the final pipeline.
 
+Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
+
+- Use `zmodload zsh/parameter` to inspect shell state.
+  Reading a special parameter also loads that feature.
+  For example, `${+functions[compdef]}` tests whether the function exists.
+  Assign a function body to `functions[name]` or remove it with `unset 'functions[name]'`.
+- Use `options[extendedglob]=on` to enable an option.
+  Read or update aliases and command paths through `aliases`, `galiases`, `saliases`, and `commands`.
+  A local declaration can hide a special parameter inside a function.
+- Use a job number to read `jobstates`, `jobtexts`, and `jobdirs`.
+  Use an event number to read `history`.
+  The `historywords` array holds words from earlier commands.
+- Use `zmodload zsh/zleparameter` to inspect `keymaps` and `widgets`.
+  For example, `${widgets[accept-line]}` reports `builtin`.
+- Use `zle -N widget function` to register a function as a widget.
+  Use `zle -C widget builtin function` to register a completion widget.
+  Use `zle -A widget alias` to copy a widget or `zle -D widget` to remove one.
+  List user widgets with `zle -l`. Add `-a` to include built-in widgets.
+- Use `bindkey -M emacs '^R' search` to bind Ctrl+R to the `search` widget.
+  Use `bindkey -M emacs` to list the bindings or `bindkey -M emacs -r '^R'` to remove one.
+  Use `bindkey -p '^X'` to list longer sequences that start with Ctrl+X.
+  Use `bindkey -rp '^X'` to remove those sequences and keep the exact Ctrl+X binding.
+  Use `bindkey -m` to add Meta bindings to unbound keys and keys that insert themselves.
+  Use `bindkey -lL` or `zle -lL` to print reusable commands for keymaps or widgets.
+  The `main` keymap selects `emacs` after `bindkey -e` and `viins` after `bindkey -v`.
+  The `vicmd` keymap holds Vi command bindings.
+- Load `zsh/mathfunc` with `zmodload` to call math functions in arithmetic expressions.
+  Use `int` to truncate a value or `rint` to round it to the nearest integer.
+  Each nested call counts toward the CJsShell limit of 128 arithmetic levels.
+  For example, `(( ms = int(rint(EPOCHREALTIME * 1000)) ))` reads milliseconds when both modules are active.
+- Use `zmodload -F zsh/mathfunc f:sqrt f:floor` to select individual functions.
+  Use `zmodload -lF zsh/mathfunc` to see which functions the shell enabled.
+- Zsh `print` treats an argument that starts with a minus sign and a digit as text.
+  Use `-` or `--` to end the options.
+- Use `zmodload zsh/datetime` to enable `EPOCHSECONDS`, `EPOCHREALTIME`, `epochtime`, and `strftime`.
+- The array `epochtime` contains whole seconds and the nanoseconds in the current second.
+  Use `now=("${epochtime[@]}")` to read both parts at the same time.
+- Use `strftime '%Y-%m-%d' 0` to format a time in the local time zone.
+  Use `strftime -r '%Y-%m-%d' 2025-01-01` to convert text to seconds.
+- Use `zmodload -F zsh/datetime p:EPOCHSECONDS` to load only the integer clock.
+  Use `zmodload -lF zsh/datetime` to list the available features and their states.
+- If a parameter already exists, `zmodload` keeps it, loads the other features, and returns status 2.
+  A function can use a local variable to hide a clock parameter.
+- Test a module with `zmodload -e zsh/datetime`. Unload it with `zmodload -u zsh/datetime`.
+
 Use `&|` or `&!` to start a background pipeline and disown it immediately.
 The parameter `$!` gives the last process ID. Before the first background job, it gives zero.
 The `jobs` builtin omits disowned jobs. The `wait` builtin returns 127 for a disowned process ID.
@@ -712,6 +757,22 @@ When a filename pattern starts with `%?`, Zsh treats the first question mark as 
 By default, an unmatched pattern or an invalid parameter modifier ends the script with status 1.
 Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to keep them as literal arguments.
 
+- Use `PROMPT` or `PS1` for the primary prompt and `PROMPT2` or `PS2` for continuation lines.
+  Use `RPROMPT` or `RPS1` for the right prompt.
+  A local prompt name changes the shared text until the function returns.
+- Use `print -P` to expand prompt text. The `PROMPT_PERCENT` option enables percent escapes.
+  The `PROMPT_SUBST` option expands parameters, commands, and arithmetic before percent escapes.
+  The `PROMPT_BANG` option expands `!` to the history number. Use `!!` for a literal exclamation mark.
+- Use `%~` for the current directory, `%n` for the user, and `%m` for the host.
+  Use `%#` for the privilege marker. Use `%?` for the last status.
+  For example, `%(?.ok.error)` prints `ok` after success and `error` after failure.
+- Use `%F{red}` and `%f` for text color. Use `%K{blue}` and `%k` for background color.
+  Use `%B` and `%b` for bold text. Enclose nonprinting sequences in `%{` and `%}`.
+- Use `${(%)text}` for percent escapes alone. Use `${(%%)text}` to apply the prompt options.
+- Prefix a command with `-` to add a leading dash to the name that an external program receives.
+  After this prefix, `command` and `exec` treat an option such as `-v` as the name of a program.
+  Set `ARGV0` in the command environment to supply the entire name.
+  The shell removes `ARGV0` from the program environment.
 - Use `source file` to search the current directory first and then `PATH`.
   Use `. file` to search only `PATH`. Both commands accept `--` before the filename.
   Arguments after the filename replace the positional parameters until the file returns.
@@ -743,6 +804,27 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   Each cleanup group temporarily sets its own flags. An explicit `unset` removes the selected flag.
   A command can return status 130 without interrupting the shell. In that case, `TRY_BLOCK_INTERRUPT` stays zero during cleanup.
 - A successful `cd` calls the `chpwd` function if it exists. Use `cd -q` to skip directory hooks.
+- Use `autoload -Uz name` to load a function from `fpath` on its first call.
+  The `-U` option suppresses aliases while the shell reads the file.
+  Use `autoload +X name` to load the definition without calling it.
+  Use `functions name` to display the definition or `unfunction name` to remove it.
+- Use `autoload -Uz add-zsh-hook` to load the bundled hook helper.
+  The default `fpath` includes `/usr/share/cjsh/functions` for built-in functions.
+  Prepend a directory to `fpath` to search it first.
+  Use `add-zsh-hook chpwd update` to register `update`.
+  Use `add-zsh-hook -d chpwd update` to remove it.
+  The `-D` option removes all matching names. The `-L` option lists the arrays.
+- Zsh mode calls each named hook before it reads the corresponding array.
+  It then calls each function in the array with the original status and arguments.
+  Each event has a separate array.
+    - `precmd_functions` runs before each primary prompt.
+    - `preexec_functions` receives the command line, a short form, and the full command.
+    - `chpwd_functions` runs after a directory change.
+    - `zshaddhistory_functions` receives the line with a final newline.
+      Return 1 to omit the entry or 2 to keep it only in the session.
+    - `zshexit_functions` runs after the exit trap.
+      A child shell calls `zshexit` and the array functions only when the child or its exit trap executes `exit`.
+      A child that completes normally still runs its own `EXIT` trap.
 - Array indexes start at one. Use `$a[1]` for the first element, `$a[-1]` for the last, and `$#a` for the element count.
 - Use `$a[2,4]` to select elements two through four. For a scalar, an index selects a character.
 - `${+name}` gives 1 for a set parameter, including an empty value. It gives 0 for an unset parameter.
@@ -786,6 +868,19 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   Use `${=text-one two}` to split the default value too. Use `${==text}` to suppress shell word splitting.
 - Use `${(s.:.)text}` to split on colons. Use `${(s::)text}` to split into characters.
 - Use `${(P)name}` to expand the parameter that `name` identifies.
+  Use `"${(@P)name}"` to keep its array elements separate.
+  Use `${(P)+name}` to test whether it exists or `${(P)#name}` to read its length.
+  In `${(P)names[2]}`, Zsh reads the second name first.
+  In `${${(P)name}[2]}`, Zsh reads the second element from the array that `name` identifies.
+- Apply successive subscripts to select part of an element.
+  For example, `${items[2][1]}` gives the first character of the second element.
+  Use `"${@[2,-1]}"` to keep each argument after the first as a separate word.
+  Use `"${*[2,-1]}"` to join those arguments.
+  `$10` reads the tenth argument. Use `${10[2]}` for its second character.
+- Use `${items:1:-1}` to omit the first and last elements.
+  A negative length sets the end relative to the end of the value.
+  Zsh reports an error if that end precedes the start.
+  Use `"${items[@]:1:2:u}"` to convert the two selected elements to uppercase.
 - Use `set -s` to sort new arguments in ascending order. Use `set +s` for descending order.
 - Use `set -A name` to replace an array. Use `set +A name` to keep trailing elements when you supply fewer values.
 - Use `set +` to list parameter names and clear positional parameters.
@@ -1018,7 +1113,7 @@ that declared the variable. Without a local variable, `readonly` marks the globa
 - The `shopt` registry supports a broad subset of Bash options. Unknown options fail.
 - CJSH bridges `bind -x`, `complete`, and `compgen` to the cjsh editor and completion engine alongside native `cjshopt` and `cjsh-widget`.
 - Native `printf -v NAME` assigns formatted text to a scalar or array element. Native `read -a NAME` assigns fields to an indexed array.
-- The Zsh script dialect does not load Zsh modules or implement the Zsh completion language.
+- Zsh mode provides built-in modules. It does not load external module libraries or implement the Zsh completion language.
 - Scoped dialects share one variable table and one set of global hooks (`PS1`, `DEBUG` trap).
   Two tools that overwrite the same hook still conflict unless composed.
   Passing an array directly between a 0-based (`cjsh` or `bash`) function and a 1-based (`zsh`) function shifts element indexes by one.

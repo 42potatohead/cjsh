@@ -246,7 +246,10 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                             origin.clear();
                         }
                     }
-                    std::cout << name << " is a shell function";
+                    std::cout << name
+                              << (interpreter->zsh_autoload_pending(name)
+                                      ? " is an autoload shell function"
+                                      : " is a shell function");
                     if (!origin.empty()) {
                         std::cout << " from " << origin;
                     }

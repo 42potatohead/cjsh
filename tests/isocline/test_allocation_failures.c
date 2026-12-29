@@ -305,6 +305,17 @@ static bool change_history(ic_keycode_t key, void* arg) {
     return ic_set_buffer(text);
 }
 
+static bool add_session_history(ic_keycode_t key, void* arg) {
+    (void)key;
+    (void)arg;
+    return ic_history_add_session("echo private", "/tmp");
+}
+
+static void prepare_session_history(void) {
+    prepare_history();
+    ic_set_unhandled_key_handler(add_session_history, NULL);
+}
+
 static void prepare_history_changes(void) {
     ic_set_history_file_limit(1000);
     prepare_history();
@@ -378,6 +389,7 @@ static const session_t sessions[] = {
      "d\x1bn\x1bp" WHEEL_DOWN CLICK(4, 3) "\x15"
                                           "echo\r\r"},
     {"history changes", prepare_history_changes, "4 left", F3 "\r"},
+    {"session history", prepare_session_history, "echo private", F3 UP "\r"},
     {"history search cancel", prepare_history, "ls",
      "ls\x12\x1bp\x1b"
      "d\x03"

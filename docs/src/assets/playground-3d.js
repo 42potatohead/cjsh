@@ -6,7 +6,10 @@ if (parent.playground) {
   }
   // The playground page is the flat view.
   new MutationObserver(() => {
-    if (document.body.classList.contains("flat-mode")) parent.playground.close()
+    if (!document.body.classList.contains("flat-mode")) return
+    // The page disables its button if it cannot draw the monitor.
+    if (document.querySelector(".toggle-flat").disabled) parent.playground.remove()
+    else parent.playground.close()
   }).observe(document.body, { attributeFilter: ["class"] })
 } else {
   location.replace("../#3d")

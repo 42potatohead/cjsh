@@ -509,6 +509,11 @@ bool Shell::has_active_exit_handlers() const {
     if (trap_manager_has_active_exit_trap_for_current_pid()) {
         return true;
     }
+    if (config::is_zsh_mode() && interpreter &&
+        (interpreter->has_function("zshexit") ||
+         interpreter->get_variable_manager().is_indexed_array("zshexit_functions"))) {
+        return true;
+    }
     return config::login_mode;
 }
 
@@ -542,22 +547,44 @@ void Shell::run_exit_handlers(int status) {
     }
 
     prepare_handler();
-    trap_manager_execute_exit_trap();
+    execute_exit_trap_and_hooks(status, !inside_exit_hook);
     if (!inside_exit_hook && config::login_mode) {
         prepare_handler();
         cjsh_filesystem::process_logout_file();
     }
 }
 
+void Shell::execute_exit_trap_and_hooks(int status, bool allow_hooks) {
+    const bool explicit_exit = std::exchange(zsh.explicit_exit, false);
+    trap_manager_execute_exit_trap();
+    if (!allow_hooks || !config::is_zsh_mode()) {
+        return;
+    }
+    // A child runs zshexit only for an explicit exit, including one in its EXIT trap.
+    const bool trap_exit = std::exchange(zsh.explicit_exit, false);
+    if (getpid() != shell_pid && !explicit_exit && !trap_exit) {
+        return;
+    }
+    const auto override_status = cjsh_env::get_exit_code();
+    cjsh_env::clear_exit_request();
+    pipeline_status_utils::set_last_status_env(explicit_exit ? status
+                                                             : override_status.value_or(status));
+    (void)execute_zsh_hooks("zshexit");
+    if (override_status && !cjsh_env::exit_requested()) {
+        cjsh_env::set_exit_code(*override_status);
+    }
+}
+
 int Shell::run_exit_trap(int status) {
-    if (!trap_manager_has_active_exit_trap_for_current_pid()) {
+    if (!zsh.explicit_exit && !trap_manager_has_active_exit_trap_for_current_pid()) {
         return status;
     }
     read_command_flush_buffer();
     cjsh_env::clear_exit_request();
     pipeline_status_utils::set_last_status_env(status);
     trap_manager_set_shell(this);
-    trap_manager_execute_exit_trap();
+    const bool allow_hooks = std::exchange(exit_handlers_pid, getpid()) == 0;
+    execute_exit_trap_and_hooks(status, allow_hooks);
     return read_exit_code_or(status);
 }
 

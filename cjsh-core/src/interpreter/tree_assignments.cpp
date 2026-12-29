@@ -776,10 +776,12 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
         }
     }
     if (is_valid_identifier(name)) {
-        if (readonly_manager_is(name)) {
+        const bool global = flags.find('g') != std::string::npos || !in_function_scope();
+        const bool shadows_module = makes_local && !global && config::is_zsh_mode() &&
+                                    config::is_readonly_zsh_module_parameter(name);
+        if (readonly_manager_is(name) && !shadows_module) {
             throw InterpreterError(name + ": readonly variable", InterpreterError::Kind::ListAbort);
         }
-        const bool global = flags.find('g') != std::string::npos || !in_function_scope();
         const bool associative = flags.find('A') != std::string::npos;
         if (makes_local ? (!global || !flags.empty()) : !flags.empty()) {
             const bool local = makes_local ? !global : is_local_variable(name);

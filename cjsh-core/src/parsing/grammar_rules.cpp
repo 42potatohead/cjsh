@@ -150,14 +150,17 @@ ZshModifier zsh_modifier(std::string_view text) {
     return {};
 }
 
-std::string_view zsh_parameter_flags(std::string_view& expr) {
+std::string_view zsh_parameter_flags(std::string_view& expr, bool* indirect) {
     if (expr.size() < 3 || expr.front() != '(') {
         return {};
     }
     size_t end = 1;
+    bool found_indirect = false;
     while (end < expr.size() && expr[end] != ')') {
         const char ch = expr[end++];
-        if (ch == 'j' || ch == 's' || ch == 'Z' || ch == 'I') {
+        if (ch == 'P') {
+            found_indirect = true;
+        } else if (ch == 'j' || ch == 's' || ch == 'Z' || ch == 'I') {
             if (end == expr.size()) {
                 return {};
             }
@@ -168,13 +171,16 @@ std::string_view zsh_parameter_flags(std::string_view& expr) {
             end = close + 1;
         } else if (ch == 'q' && end < expr.size() && (expr[end] == '-' || expr[end] == '+')) {
             ++end;
-        } else if (std::string_view("t@kvPuULCoOqfzQVpMRSBENbniawW").find(ch) ==
+        } else if (std::string_view("t@kvuULCoOqfzQVpMRSBENbniawW%").find(ch) ==
                    std::string_view::npos) {
             return {};
         }
     }
     if (end == expr.size() || end == 1) {
         return {};
+    }
+    if (indirect) {
+        *indirect = found_indirect;
     }
     const auto flag = expr.substr(1, end - 1);
     expr.remove_prefix(end + 1);

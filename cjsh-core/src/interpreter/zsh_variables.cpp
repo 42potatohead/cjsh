@@ -44,6 +44,7 @@
 #include "expansion_engine.h"
 #include "flags.h"
 #include "readonly_command.h"
+#include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
@@ -657,6 +658,63 @@ std::string VariableManager::format_zsh_value(const std::string& name, size_t fr
     return apply_case(std::move(value), attrs);
 }
 
+std::string_view VariableManager::zsh_prompt_peer(std::string_view name) {
+    if (name.empty() || (name.front() != 'P' && name.front() != 'R')) {
+        return {};
+    }
+    for (const auto& [short_name, long_name] :
+         {std::pair<std::string_view, std::string_view>{"PS1", "PROMPT"},
+          {"PS2", "PROMPT2"},
+          {"PS3", "PROMPT3"},
+          {"PS4", "PROMPT4"},
+          {"RPS1", "RPROMPT"},
+          {"RPS2", "RPROMPT2"}}) {
+        if (name == short_name) {
+            return long_name;
+        }
+        if (name == long_name) {
+            return short_name;
+        }
+    }
+    return {};
+}
+
+void VariableManager::write_prompt_peer(const std::string& name, const std::string& value,
+                                        config::StickyDialectPtr dialect) {
+    const auto frame = find_local_frame(name);
+    if (frame < local_variable_stack.size()) {
+        local_variable_stack[frame][name] = value;
+        if (is_exported_local(name, frame)) {
+            (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
+        }
+    } else {
+        cjsh_env::env_vars()[name] = value;
+        cjsh_env::mirror_set_to_process_env(name, value);
+        set_prompt_variable_dialect(name, std::move(dialect));
+    }
+}
+
+void VariableManager::sync_zsh_prompt(const std::string& name, const std::string& value,
+                                      bool created) {
+    if (!config::is_zsh_mode()) {
+        return;
+    }
+    const auto alias = zsh_prompt_peer(name);
+    if (alias.empty()) {
+        return;
+    }
+    // Each name has its own set flag. Both names share the prompt text.
+    const std::string peer(alias);
+    if (!variable_is_set(peer)) {
+        return;
+    }
+    if (created && !is_current_local_variable(peer)) {
+        saved_zsh_prompts_.push_back({local_variable_stack.size(), peer, get_variable_value(peer),
+                                      get_prompt_variable_dialect(peer)});
+    }
+    write_prompt_peer(peer, value, config::sticky_dialect_for_definitions());
+}
+
 std::string VariableManager::zsh_parameter_type(const std::string& name) const {
     if (name == "@" || name == "*") {
         return "array-readonly-special";
@@ -664,8 +722,27 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
     if (name == "?" || name == "#" || name == "status" || name == "ARGC") {
         return "integer-readonly-special";
     }
-    if (config::is_zsh_trace_array(name)) {
-        return "array-readonly-hide-hideval-special";
+    if (shell && shell->zsh.modules.provides_time(name) && !is_local_variable(name)) {
+        const std::string kind = name == "EPOCHSECONDS" ? "integer"
+                                 : name == "epochtime"  ? "array"
+                                                        : "float";
+        return kind + "-readonly-hide-hideval-special";
+    }
+    if (shell && !is_local_variable(name) && !has_zsh_parameter_binding(name)) {
+        using Kind = ZshModules::Parameter;
+        switch (shell->zsh.modules.parameter(name)) {
+            case Kind::Association:
+                return "association-hide-hideval-special";
+            case Kind::ReadonlyAssociation:
+                return "association-readonly-hide-hideval-special";
+            case Kind::Array:
+                return "array-hide-hideval-special";
+            case Kind::ReadonlyArray:
+                return "array-readonly-hide-hideval-special";
+            case Kind::Autoload:
+            case Kind::None:
+                break;
+        }
     }
     if (name == "zsh_eval_context" || name == "ZSH_EVAL_CONTEXT") {
         return name == "zsh_eval_context" ? "array-readonly-tied-special"
@@ -737,6 +814,7 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
     if (!zsh_hides_special(name) &&
         ((tie && tie->special) || is_dynamic_array(name) || is_dynamic_bash_scalar(name) ||
          is_line_number(name) || config::is_zsh_dimension(name) || config::is_zsh_id(name) ||
+         !zsh_prompt_peer(name).empty() || name == "SPROMPT" || name == "USERNAME" ||
          name == "IFS")) {
         type += "-special";
     }

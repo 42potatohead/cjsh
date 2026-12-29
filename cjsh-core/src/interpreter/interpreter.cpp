@@ -63,6 +63,7 @@
 #include "flags.h"
 #include "function_evaluator.h"
 #include "function_ref.h"
+#include "grammar_rules.h"
 #include "interpreter_error.h"
 #include "interpreter_utils.h"
 #include "parameter_expansion_evaluator.h"
@@ -77,6 +78,7 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
+#include "syntax_parser.h"
 #include "syntax_printer.h"
 #include "syntax_tree.h"
 #include "trap_command.h"
@@ -449,6 +451,14 @@ int ShellScriptInterpreter::execute_function_call(
                                InterpreterError::Kind::Nesting);
     }
 
+    if (!function.second->autoload_flags.empty()) {
+        const std::string name = function.first;
+        if (!load_zsh_function(name, parameters)) {
+            return set_last_status(1);
+        }
+        return execute_function_call(*functions.find(name), std::move(parameters));
+    }
+
     // keep the active definition alive if the body unsets or redefines itself.
     const auto function_definition = function.second;
     std::optional<config::ScopedDialect> sticky_dialect_scope;
@@ -624,6 +634,9 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
 }
 
 int ShellScriptInterpreter::dispatch_arguments(Command command) {
+    if (command.login_name) {
+        return run_pipeline({std::move(command)});
+    }
     if (command.zsh_trace && !command.traced) {
         shell->trace_command(command);
         command.traced = true;
@@ -903,6 +916,10 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         return evaluator.evaluate(expr);
     }
     ArithmeticEvaluator::FloatingPoint floating;
+    if (shell) {
+        floating.modules = &shell->zsh.modules;
+        floating.variables = &variable_manager;
+    }
     floating.read = [this](std::string_view name, std::optional<double>& number) {
         return read_value(this, name, &number);
     };
@@ -1288,6 +1305,34 @@ std::string ShellScriptInterpreter::function_location(const std::string& name) c
                : std::to_string(it->second->tree_line + 1) + ' ' + it->second->defined_source;
 }
 
+bool ShellScriptInterpreter::set_zsh_function(const std::string& name, const std::string& body) {
+    // Parse a definition without evaluating text outside the function body.
+    const std::string source = "fn() {\n" + body + "\n}";
+    try {
+        auto list = syntax::parse_program(source, syntax::current_grammar_rules());
+        if (list.items.size() == 1 && list.items.front().and_or.pipelines.size() == 1 &&
+            list.items.front().and_or.pipelines.front().commands.size() == 1) {
+            auto& definition = list.items.front().and_or.pipelines.front().commands.front();
+            if (!name.empty() && definition.kind == syntax::CommandKind::Function &&
+                definition.children.size() == 1 && definition.children.front().lists.size() == 1 &&
+                definition.children.front().redirections.empty()) {
+                definition.name = name;
+                definition.words.clear();
+                if (execute_compound(definition, source, 0) != 0) {
+                    return false;
+                }
+                functions.at(name)->defined_source.clear();
+                return true;
+            }
+        }
+    } catch (const syntax::SyntaxError& error) {
+        print_error({ErrorType::SYNTAX_ERROR, name, error.what(), {}});
+        return false;
+    }
+    print_error({ErrorType::SYNTAX_ERROR, name, "invalid function body", {}});
+    return false;
+}
+
 std::string ShellScriptInterpreter::function_source(const std::string& name) const {
     const auto it = functions.find(name);
     return it == functions.end() ? std::string{} : it->second->defined_source;
@@ -1359,10 +1404,29 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
     if (it == functions.end() || !it->second || !it->second->tree_source) {
         return std::nullopt;
     }
+    if (!it->second->autoload_flags.empty()) {
+        return name + " () {\n\t# undefined\n\tbuiltin autoload -" + it->second->autoload_flags +
+               "\n}";
+    }
     const auto& body = it->second->tree_list->items.front().and_or.pipelines.front().commands;
     return syntax::print_function(
         config::is_zsh_mode() ? cjsh_env::quote_reusable_value(name) : name, body.front(),
         *it->second->tree_source, it->second->traced);
+}
+
+std::optional<std::string> ShellScriptInterpreter::zsh_function_body(
+    const std::string& name) const {
+    const auto it = functions.find(name);
+    if (it == functions.end() || !it->second || !it->second->tree_source) {
+        return std::nullopt;
+    }
+    if (!it->second->autoload_flags.empty()) {
+        return it->second->autoload_flags.find('U') == std::string::npos ? "builtin autoload -X"
+                                                                         : "builtin autoload -XU";
+    }
+    const auto& body =
+        it->second->tree_list->items.front().and_or.pipelines.front().commands.front();
+    return syntax::print_function_body(body, *it->second->tree_source);
 }
 
 bool ShellScriptInterpreter::is_local_variable(const std::string& name) const {

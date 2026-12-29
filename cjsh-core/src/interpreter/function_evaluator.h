@@ -66,6 +66,7 @@ struct FunctionDefinition {
     size_t header_lines = 0;
     bool traced = false;
     std::string defined_source;
+    std::string autoload_flags;
     config::StickyDialectPtr sticky_dialect;
 };
 

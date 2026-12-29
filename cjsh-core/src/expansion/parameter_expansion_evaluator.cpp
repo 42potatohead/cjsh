@@ -1267,7 +1267,15 @@ bool ParameterExpansionEvaluator::try_evaluate_substring(const std::string& para
 
     const auto offsets = string_utils::character_offsets(var_value);
     const auto value_len = static_cast<long>(offsets.size() - 1);
-    const long start = offset_value < 0 ? value_len + offset_value : offset_value;
+    long start = offset_value < 0 ? value_len + offset_value : offset_value;
+    if (config::is_zsh_mode()) {
+        start = std::max(0L, start);
+        if (length_specified && length_value < 0 && value_len + length_value < start) {
+            throw ArithmeticError(
+                "substring expression: " + std::to_string(value_len + length_value) + " < " +
+                std::to_string(start));
+        }
+    }
     if (start < 0 || start > value_len) {
         result.clear();
         return true;

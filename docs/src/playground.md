@@ -4,14 +4,13 @@ template: playground.html
 
 # Playground
 
-Try cjsh in a temporary Linux session. Select **↑ Previous** for an example or type your own command in the terminal.
+Try cjsh in a temporary Linux session.
 
 <link rel="stylesheet" href="../assets/playground/xterm.css">
 <div class="playground">
   <div class="screen"></div>
   <div class="session">
     <output>Starting Linux and cjsh…</output>
-    <button class="previous" type="button" aria-label="Previous command" disabled>↑ Previous</button>
     <button class="restart" type="button">Restart</button>
     <a class="crt-link" href="#3d">3D view</a>
   </div>
@@ -20,7 +19,7 @@ Try cjsh in a temporary Linux session. Select **↑ Previous** for an example or
 
 ## Try a pipeline
 
-Select **↑ Previous** or press ++arrow-up++ to recall `ls | grep '[.]sh$'`. Press ++enter++ to list the shell scripts.
+Press ++arrow-up++ to recall `ls | grep '[.]sh$'`. Press ++enter++ to list the shell scripts.
 
 Press ++ctrl+r++ and type `404` to find this example in the [history](how-to/using-cjsh.md#history).
 Press ++tab++ to edit it or ++enter++ to run it.
@@ -33,7 +32,7 @@ The pipeline counts requests for each missing page. It finds two requests for `/
 
 ## Edit a script in history
 
-Select **↑ Previous** three times in a new session to see the prime calculator.
+Press ++arrow-up++ three times in a new session to see the prime calculator.
 You can also press ++ctrl+r++, type a search term, and press ++tab++ to see the code.
 Change the number on the last line. Press ++enter++ to run the script.
 
@@ -61,6 +60,7 @@ Use `help` to list the shell [builtins](reference/builtins.md). Run `busybox --l
 
 The [v86 emulator](https://github.com/copy/v86) runs Linux, cjsh and BusyBox in your browser.
 [three.js](https://threejs.org) draws the monitor in the 3D view. A change of view keeps your session.
+The page offers the 3D view on wide screens if your browser can draw it at a good speed.
 The playground uses the development branch of cjsh. It can differ from the latest release.
 
 - The guest has no network connection or access to your computer's files.

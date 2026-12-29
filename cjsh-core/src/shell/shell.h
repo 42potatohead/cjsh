@@ -50,6 +50,8 @@
 #include "parser.h"
 #include "shell_dialect.h"
 #include "signal_handler.h"
+#include "zsh_editor.h"
+#include "zsh_modules.h"
 
 namespace cjsh_env {
 struct PreparedCommand;
@@ -175,7 +177,10 @@ class ZshTrapScope;
 
 struct ZshState {
     config::ZshOptionState options;
+    ZshEditor editor;
+    ZshModules modules;
     ZshTrapScope* trap_scope = nullptr;
+    bool explicit_exit = false;
     char* const* process_argv = nullptr;
     void set_job_title(std::string_view title) const;
 
@@ -381,6 +386,7 @@ class Shell {
     std::vector<std::string> get_hooks(HookType hook_type) const;
     void clear_hooks(HookType hook_type);
     void execute_hooks(HookType hook_type, const std::vector<std::string>& arguments = {});
+    int execute_zsh_hooks(const std::string& event, const std::vector<std::string>& arguments = {});
 
     struct OptionSnapshot {
         std::array<bool, static_cast<size_t>(ShellOption::Count)> values{};
@@ -496,6 +502,7 @@ class Shell {
     bool interactive_mode = false;
     pid_t shell_pid;
     bool interactive_input_started = false;
+    void execute_exit_trap_and_hooks(int status, bool allow_hooks);
     // The process that ran the exit handlers. A subshell of an exit hook has another pid.
     pid_t exit_handlers_pid = 0;
     int shell_terminal = -1;

@@ -48,6 +48,7 @@
 #include "error_out.h"
 #include "exec.h"
 #include "flags.h"
+#include "history_command.h"
 #include "interpreter.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
@@ -118,6 +119,9 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
                find_local_frame("COMP_WORDBREAKS") >= local_variable_stack.size() &&
                !has_global_scalar_binding("COMP_WORDBREAKS");
     }
+    if (policy.zsh_dynamic_vars && shell && (name == "EPOCHSECONDS" || name == "EPOCHREALTIME")) {
+        return shell->zsh.modules.provides_time(name) && !is_local_variable(std::string(name));
+    }
     if (name == "UID" || name == "EUID" ||
         ((name == "GID" || name == "EGID") && policy.zsh_dynamic_vars)) {
         return !zsh_hides_special(name) && !has_global_scalar_binding(std::string(name));
@@ -134,12 +138,25 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
 
 bool VariableManager::is_dynamic_array(std::string_view name) const {
     if (config::dialect_policy().zsh_dynamic_vars) {
+        if (name == "epochtime") {
+            return shell && shell->zsh.modules.provides_time(name) &&
+                   !is_local_variable("epochtime");
+        }
         if (name == "argv") {
             return is_local_variable("argv") ? !is_declared_unset("argv")
                                              : unset_dynamic_scalars_.count("argv") == 0;
         }
-        return name == "pipestatus" || config::is_zsh_trace_array(name) ||
-               name == "zsh_eval_context";
+        if (name == "pipestatus" || name == "zsh_eval_context") {
+            return true;
+        }
+        if (!shell ||
+            (!config::is_zsh_trace_array(name) && name != "keymaps" && name != "historywords" &&
+             name != "dirstack") ||
+            is_local_variable(std::string(name))) {
+            return false;
+        }
+        const auto kind = shell->zsh.modules.parameter(name);
+        return kind == ZshModules::Parameter::Array || kind == ZshModules::Parameter::ReadonlyArray;
     }
     return (name == "DIRSTACK" || name == "FUNCNAME" || name == "BASH_SOURCE" ||
             name == "BASH_LINENO" || name == "BASH_VERSINFO") &&
@@ -202,6 +219,13 @@ std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string
         return std::to_string(secs);
     }
     if (name == "EPOCHREALTIME") {
+        if (config::is_zsh_mode()) {
+            char output[64];
+            const auto elapsed = std::chrono::system_clock::now().time_since_epoch();
+            (void)std::snprintf(output, sizeof(output), "%.10f",
+                                std::chrono::duration<double>(elapsed).count());
+            return std::string(output);
+        }
         const auto usecs = std::chrono::duration_cast<std::chrono::microseconds>(
                                std::chrono::system_clock::now().time_since_epoch())
                                .count();
@@ -247,6 +271,13 @@ std::vector<std::string> VariableManager::read_dynamic_array(std::string_view na
     if (!is_dynamic_array(name)) {
         return {};
     }
+    if (name == "epochtime") {
+        const auto elapsed = std::chrono::system_clock::now().time_since_epoch();
+        const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(elapsed);
+        const auto fraction =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed - seconds);
+        return {std::to_string(seconds.count()), std::to_string(fraction.count())};
+    }
     if (name == "pipestatus") {
         std::vector<std::string> result;
         if (shell && shell->executor) {
@@ -261,6 +292,16 @@ std::vector<std::string> VariableManager::read_dynamic_array(std::string_view na
     }
     if (name == "argv") {
         return flags::get_positional_parameters();
+    }
+    if (name == "keymaps") {
+        return shell->zsh.editor.keymap_names();
+    }
+    if (name == "dirstack") {
+        const auto& stack = shell->get_directory_stack();
+        return {stack.rbegin(), stack.rend()};
+    }
+    if (name == "historywords") {
+        return zsh_history_words(history_command_get_entries());
     }
     if (config::is_zsh_trace_array(name)) {
         std::vector<std::string> result;

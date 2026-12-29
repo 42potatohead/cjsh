@@ -58,6 +58,7 @@
 #include "shell_env.h"
 #include "string_utils.h"
 #include "variable_manager_internal.h"
+#include "zsh_modules.h"
 
 using namespace cjsh::variable_detail;
 
@@ -179,6 +180,12 @@ void VariableManager::pop_scope() {
         }
         local_options_.pop_back();
     }
+    while (!saved_zsh_prompts_.empty() &&
+           saved_zsh_prompts_.back().depth > local_variable_stack.size()) {
+        auto& prompt = saved_zsh_prompts_.back();
+        write_prompt_peer(prompt.name, prompt.value, std::move(prompt.dialect));
+        saved_zsh_prompts_.pop_back();
+    }
     while (!saved_getopts_pos_stack_.empty() &&
            saved_getopts_pos_stack_.back().first > local_variable_stack.size()) {
         const std::string pos = std::move(saved_getopts_pos_stack_.back().second);
@@ -222,6 +229,11 @@ std::string VariableManager::write_target_name(const std::string& target) const 
 // readonly covers every write path (namerefs, declare, loops, arithmetic, builtins),
 // so check it where values are stored.
 bool VariableManager::writable(const std::string& name, const char* command_name) const {
+    if (config::is_zsh_mode() && shell &&
+        shell->zsh.modules.parameter(name, false) == ZshModules::Parameter::Autoload &&
+        !is_local_variable(name)) {
+        (void)shell->zsh.modules.parameter(name);
+    }
     if (!readonly_manager_is_declared(name) &&
         (!config::is_readonly_dialect_variable(name) || zsh_hides_special(name))) {
         return true;
@@ -256,6 +268,7 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
         auto& slot = local->second;
         const std::string current = slot ? *slot : std::string{};
         slot = transform_scalar(name, top, current, value, false);
+        sync_zsh_prompt(name, *slot, created);
         reset_getopts_pos_if_optind(name, *slot);
         if (shell && shell->get_shell_option(ShellOption::Allexport)) {
             mark_local_as_exported(name);
@@ -281,6 +294,7 @@ void VariableManager::declare_local_unset(const std::string& name, bool hide_spe
     }
     local_variable_stack.back().emplace(
         name, config::is_zsh_mode() ? std::optional<std::string>{std::string{}} : std::nullopt);
+    sync_zsh_prompt(name, {}, true);
     inherit_export(name);
     save_local_getopts_pos(name);
     reset_getopts_pos_if_optind(name, std::string_view{});
@@ -574,6 +588,7 @@ void VariableManager::store_global_scalar(const std::string& name, const std::st
         (void)global_declared_unset.erase(name);
         auto& env_vars = cjsh_env::env_vars();
         env_vars[name] = stored;
+        sync_zsh_prompt(name, stored);
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
@@ -869,8 +884,26 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         return false;
     }
 
+    if (config::is_zsh_mode() && !parsed.has_index && !zsh_prompt_peer(parsed.name).empty() &&
+        variable_is_set(parsed.name)) {
+        sync_zsh_prompt(parsed.name, {});
+    }
     const bool local_scope = is_local_variable(parsed.name);
 
+    if (!local_scope && zsh_association(parsed.name)) {
+        if (parsed.has_index) {
+            return write_zsh_table(parsed.name,
+                                   normalize_associative_key(parsed.index, expand_subscript),
+                                   std::nullopt);
+        }
+        shell->zsh.modules.hide_parameter(parsed.name);
+        return true;
+    }
+    if (!local_scope && parsed.name == "dirstack" && is_dynamic_array(parsed.name) &&
+        !parsed.has_index) {
+        shell->zsh.modules.hide_parameter(parsed.name);
+        return true;
+    }
     if (parsed.has_index) {
         const bool declared_unset = is_declared_unset(parsed.name, false);
         set_unassigned_attribute(
@@ -1034,7 +1067,8 @@ bool VariableManager::unset_global_binding(const std::string& name) {
     bool removed = false;
     if (is_assignable_dynamic_scalar(name) || is_line_number(name) || name == "COMP_WORDBREAKS" ||
         is_zsh_try_flag(name) ||
-        (config::is_zsh_mode() && (name == "NULLCMD" || name == "READNULLCMD"))) {
+        (config::is_zsh_mode() &&
+         (name == "NULLCMD" || name == "READNULLCMD" || name == "ZSH_VERSION"))) {
         (void)unset_dynamic_scalars_.insert(name);
         removed = true;
     }
@@ -1505,6 +1539,16 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         return indexed_value(tmp);
     }
+    if (zsh_association(key)) {
+        if (indexed && !join) {
+            const auto value = zsh_table_value(key, normalize_associative_key(parsed_index, false));
+            return {include_value && value ? *value : std::string{}, value.has_value()};
+        }
+        if (!include_value) {
+            return {{}, true};
+        }
+        return associative_value(*zsh_table(key));
+    }
     if (indexed) {
         if (const auto* array = get_global_associative_array(key)) {
             return associative_value(*array);
@@ -1590,7 +1634,7 @@ std::vector<std::string> VariableManager::get_variable_names() const {
     std::unordered_set<std::string> name_set;
     if (config::dialect_policy().zsh_dynamic_vars) {
         for (const auto* name :
-             {"argv", "ARGC", "status", "zsh_eval_context", "ZSH_EVAL_CONTEXT"}) {
+             {"argv", "ARGC", "status", "zsh_eval_context", "ZSH_EVAL_CONTEXT", "ZSH_VERSION"}) {
             if (variable_is_set(name)) {
                 (void)name_set.insert(name);
             }
@@ -1687,6 +1731,10 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
     if (!writable(name)) {
         return false;
     }
+    if (frame == local_variable_stack.size() && zsh_association(name)) {
+        throw InterpreterError(name + ": cannot assign a scalar to a special association",
+                               InterpreterError::Kind::ListAbort);
+    }
     if (config::dialect_policy().zsh_dynamic_vars && name == "argv") {
         return assign_array_literal(name, {{value, std::nullopt, false}}, append);
     }
@@ -1712,6 +1760,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         if (const auto it = scalars.find(name); it != scalars.end()) {
             const std::string current = it->second ? *it->second : std::string{};
             it->second = transform_scalar(name, frame, current, value, append);
+            sync_zsh_prompt(name, *it->second);
             if (name == "PATH") {
                 cjsh_filesystem::reset_path_hash();
             }
@@ -1745,6 +1794,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         auto& scalar = scalars[name];
         const std::string current = scalar ? *scalar : std::string{};
         scalar = transform_scalar(name, frame, current, value, append);
+        sync_zsh_prompt(name, *scalar, true);
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
@@ -1784,8 +1834,11 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         return true;
     }
 
-    const std::string current =
+    std::string current =
         has_global_scalar_binding(name) ? get_global_scalar_value(name) : std::string{};
+    if (append && config::is_zsh_mode() && !zsh_prompt_peer(name).empty()) {
+        current = get_variable_value(std::string(zsh_prompt_peer(name)));
+    }
     const std::string final_value = transform_scalar(name, global_frame, current, value, append);
     store_global_scalar(name, final_value);
     return true;
@@ -1807,6 +1860,12 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
         value = "-1";
     }
     if (config::is_zsh_mode() && value == nullptr) {
+        if (name == "FPATH" && unset_dynamic_scalars_.count(name) == 0) {
+            return {ZshModules::function_directory, true};
+        }
+        if (name == "ZSH_VERSION" && unset_dynamic_scalars_.count(name) == 0) {
+            return {"5.9", true};
+        }
         if ((name == "NULLCMD" || name == "READNULLCMD") &&
             unset_dynamic_scalars_.count(name) == 0) {
             return {name == "NULLCMD" ? "cat" : "more", true};

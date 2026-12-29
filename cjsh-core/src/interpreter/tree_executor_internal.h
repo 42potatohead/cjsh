@@ -83,9 +83,12 @@ struct ShellScriptInterpreter::ArrayFields {
     bool key_values = false;
     bool preserve_empty = false;
     bool nested = false;
+    bool materialized = false;
     bool measure = false;
     char words = '\0';
-    bool indirect_value = false;
+    std::string_view indirect_flags;
+    bool presence = false;
+    unsigned prompt_percent = 0;
     bool parameter_type = false;
     bool implicit_element = false;
     bool unquote = false;
@@ -333,6 +336,9 @@ std::optional<ArrayFields> nameref_array_fields(const VariableManager& variables
                                                 std::string_view name);
 std::optional<ArrayFields> posix_positional_test_fields(std::string_view text);
 bool is_array_slice(std::string_view operation);
+bool is_array_transform(std::string_view operation);
+std::string join_array(const std::vector<std::string>& values, const ArrayFields& array,
+                       bool quoted);
 std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array);
 
 inline constexpr std::string_view kZshPatternCharacters = "*?[]()|\\#~^<>";
@@ -341,7 +347,9 @@ std::string expand_zsh_associative_key(std::string_view source_key, std::string 
 std::string_view zsh_search_flags(std::string_view key);
 std::vector<std::string> zsh_search(const VariableManager& variables, const PatternMatcher& matcher,
                                     const ArrayFields& array, std::string_view key,
-                                    std::optional<size_t>* position = nullptr);
+                                    std::optional<size_t>* position = nullptr,
+                                    const std::vector<std::string>* nested = nullptr,
+                                    bool nested_array = false);
 bool is_zsh_modifier(std::string_view operation);
 std::optional<std::string> zsh_equals_expansion(std::string_view value, bool delimited = false);
 size_t zsh_word_count(const ArrayFields& array, const std::vector<std::string>& values);

@@ -128,7 +128,6 @@ test('playground reports a missing emulator', async ({ page }) => {
   await page.route('**/v86.wasm', route => route.fulfill({ status: 404 }))
   await page.goto('playground/')
   await expect(page.locator('.playground output')).toContainText('stopped with an error')
-  await expect(page.getByRole('button', { name: 'Previous command' })).toBeDisabled()
 })
 
 test('playground runs pipelines, executables and interactive commands, then starts fresh', async ({ page }) => {
@@ -218,19 +217,19 @@ test('playground runs pipelines, executables and interactive commands, then star
   await expect(screen).not.toContainText('nested')
   await expectPrompt()
   await page.setViewportSize({ width: 390, height: 844 })
-  const previous = page.getByRole('button', { name: 'Previous command' })
-  await previous.click()
+  const previous = () => page.keyboard.press('ArrowUp')
+  await previous()
   await expect(screen).toContainText("ls | grep '[.]sh$'")
   await expect(screen).not.toContainText('hello.sh')
   await run('', 'hello.sh')
-  await previous.click()
+  await previous()
   await expect(screen).toContainText(/hello\.sh.*ls \| grep/s)
-  await previous.click()
+  await previous()
   await expect(screen).toContainText('logs/requests.log')
   await run('', '2 /guide')
-  await previous.click()
-  await previous.click()
-  await previous.click()
+  await previous()
+  await previous()
+  await previous()
   await expect(screen).toContainText(/primes\(\).*primes 50/s)
   await page.keyboard.press('Backspace')
   await page.keyboard.press('Backspace')
@@ -240,13 +239,41 @@ test('playground runs pipelines, executables and interactive commands, then star
   await run('test ! -e demo && echo "reset $((2 + 3))"', 'reset 5')
   await submit('exit', 'cjsh exit')
   await expect(status).toContainText('cjsh stopped')
-  await expect(previous).toBeDisabled()
 })
+
+// The test image has no graphics processor. Set its name, and set the time between two frames.
+async function setGraphics(page, name, milliseconds) {
+  await page.addInitScript(({ name, milliseconds }) => {
+    const { getContext } = HTMLCanvasElement.prototype
+    HTMLCanvasElement.prototype.getContext = function (type, options) {
+      if (options?.failIfMajorPerformanceCaveat && !name) return null
+      return getContext.call(this, type, { ...options, failIfMajorPerformanceCaveat: false })
+    }
+    const { getParameter } = WebGL2RenderingContext.prototype
+    WebGL2RenderingContext.prototype.getParameter = function (key) {
+      const { UNMASKED_RENDERER_WEBGL } = this.getExtension('WEBGL_debug_renderer_info') ?? {}
+      return [this.RENDERER, UNMASKED_RENDERER_WEBGL].includes(key) ? name : getParameter.call(this, key)
+    }
+    // The tests do not examine the image, and drawing is slow here.
+    for (const draw of ['drawArrays', 'drawArraysInstanced', 'drawElements', 'drawElementsInstanced']) {
+      WebGL2RenderingContext.prototype[draw] = () => {}
+    }
+    if (self !== top) return
+    const request = window.requestAnimationFrame
+    let last, time = 0
+    window.requestAnimationFrame = callback => request(now => {
+      if (now !== last) time += milliseconds
+      last = now
+      callback(time)
+    })
+  }, { name, milliseconds })
+}
 
 // The 3D view comes from docs/crt-playground. It must show the session of the playground page.
 test('a change between the 3D and the flat playground keeps the session', async ({ browserName, page }) => {
   test.skip(browserName === 'firefox', 'Firefox has no WebGL in the test image.')
   test.slow() // The browser draws the 3D view without a graphics processor.
+  await setGraphics(page, 'Test GPU', 16)
   await page.goto('how-to/quick-start/')
   await expect(page.locator('.menu a')).toHaveText(['Playground', 'Quick start', 'Install'])
   await page.locator('.menu').getByRole('link', { name: 'Playground' }).click()
@@ -277,18 +304,34 @@ test('a change between the 3D and the flat playground keeps the session', async 
   await expect(flat).toContainText('flat-carried-2')
 })
 
-test('a browser without WebGL shows the flat playground', async ({ page }) => {
-  await page.addInitScript(() => {
-    const getContext = HTMLCanvasElement.prototype.getContext
-    HTMLCanvasElement.prototype.getContext = function (type, ...options) {
-      return type.startsWith('webgl') ? null : getContext.call(this, type, ...options)
-    }
-  })
-  await page.goto('playground/3d/')
+test('a browser that draws the 3D view slowly shows the flat playground', async ({ browserName, page }) => {
+  test.skip(browserName === 'firefox', 'Firefox has no WebGL in the test image.')
+  test.slow()
+  await setGraphics(page, 'Test GPU', 100)
+  await page.goto('playground/#3d')
+  await expect(page.locator('.crt iframe')).toHaveCount(1)
+  await expect(page).toHaveURL(/playground\/$/, { timeout: 90_000 })
+  await expect(page.locator('.playground .xterm-rows')).toContainText('help: f1', { timeout: 60_000 })
+  await expect(page.getByRole('link', { name: '3D view' })).toBeHidden()
+  // The page does not try the 3D view again.
+  await page.locator('.menu').getByRole('link', { name: 'Playground' }).click()
+  await page.reload()
   await expect(page).toHaveURL(/playground\/$/)
-  await expect(page.locator('.crt')).toBeHidden()
-  await expect(page.locator('.playground .xterm-rows')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Restart' })).toBeVisible()
+  await expect(page.locator('.crt iframe')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '3D view' })).toBeHidden()
 })
+
+for (const name of ['', 'SwiftShader driver']) {
+  test(`${name || 'no graphics processor'} › the page never offers the 3D view`, async ({ page }) => {
+    await setGraphics(page, name, 16)
+    await page.goto('playground/3d/')
+    await expect(page).toHaveURL(/playground\/$/)
+    await expect(page.locator('.playground .xterm-rows')).toBeVisible()
+    await expect(page.locator('.crt iframe')).toHaveCount(0)
+    await expect(page.getByRole('link', { name: '3D view' })).toBeHidden()
+  })
+}
 
 test('a small screen shows the flat playground', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
@@ -384,8 +427,10 @@ test('a click on a recording offers the playground for a short time', async ({ p
   await expect(hint).toBeHidden()
   await page.getByRole('button', { name: 'Enlarge recording' }).click()
   await page.locator('.full-recording').click()
-  await hint.getByRole('link', { name: 'Try cjsh in the playground' }).click()
-  await expect(page).toHaveURL(/playground\/#3d$/)
+  const link = hint.getByRole('link', { name: 'Try cjsh in the playground' })
+  await expect(link).toHaveAttribute('href', /playground\/#3d$/)
+  await link.click()
+  await expect(page).toHaveURL(/playground\//)
 })
 
 test('the header shows the number of stars next to the GitHub logo', async ({ page }) => {
@@ -518,6 +563,37 @@ test.describe('normal motion', () => {
         .map(source => source.getAnimations()[0].currentTime)
       return Math.abs(recording - line)
     })).toBeLessThan(100)
+  })
+
+  test('the playground terminal fades with the page', async ({ page }) => {
+    await page.goto('playground/')
+    const text = page.locator('.playground .xterm-rows span', { hasText: 'Created' }).first()
+    const screen = page.locator('.playground .screen')
+    await expect(text).toHaveCSS('color', 'rgb(236, 238, 244)', { timeout: 60_000 })
+    await expect(screen).toHaveCSS('background-color', 'rgb(24, 27, 36)')
+    // Stop the page and the text at one moment of the fade.
+    const [ink, color] = await page.evaluate(async () => {
+      const stop = fades => {
+        for (const fade of fades) {
+          fade.pause()
+          fade.currentTime = 100
+        }
+      }
+      document.querySelector('.md-header__option label:not([hidden])').click()
+      stop(document.body.getAnimations())
+      const rows = document.querySelector('.playground .xterm-rows')
+      const text = () => [...rows.querySelectorAll('span')].find(span => span.textContent.includes('Created'))
+      while (!text()?.getAnimations().length) await new Promise(requestAnimationFrame)
+      stop(rows.getAnimations({ subtree: true }))
+      return [getComputedStyle(document.body).getPropertyValue('--ink'), getComputedStyle(text()).color]
+        .map(color => color.match(/[\d.]+/g).map(Number))
+    })
+    expect(ink[0]).toBeGreaterThan(100)
+    expect(ink[0]).toBeLessThan(160)
+    for (const index of [0, 1, 2]) expect(Math.abs(color[index] - ink[index])).toBeLessThanOrEqual(1)
+    await page.evaluate(() => { for (const fade of document.getAnimations()) if (fade.playState === 'paused') fade.play() })
+    await expect(text).toHaveCSS('color', 'rgb(27, 30, 39)')
+    await expect(screen).toHaveCSS('background-color', 'rgb(237, 238, 241)')
   })
 
   test('all parts of the page fade together when the theme changes', async ({ page }) => {

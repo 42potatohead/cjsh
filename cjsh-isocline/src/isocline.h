@@ -588,6 +588,9 @@ typedef struct ic_history_metadata_s {
 void ic_history_add_with_metadata(const char* entry, const ic_history_metadata_t* metadata,
                                   size_t metadata_count);
 
+/// Keep the command in this editor session without writing it to the history file.
+bool ic_history_add_session(const char* entry, const char* cwd);
+
 /// Add an entry to the history
 void ic_history_add(const char* entry);
 

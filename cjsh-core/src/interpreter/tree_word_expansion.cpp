@@ -1665,11 +1665,6 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
     bool literal_utility = !config::is_bash_mode() && !config::is_zsh_mode();
     bool noglob = false;
     for (const auto& word : command.words) {
-        if (config::is_zsh_mode() && prepared.args.size() == first &&
-            source.substr(word.span.begin, word.span.end - word.span.begin) == "noglob") {
-            noglob = true;
-            continue;
-        }
         if (scalar_operands) {
             const size_t prefix =
                 alias_operands ? assignment_prefix(word, source) : operand_prefix(word, source);
@@ -1776,6 +1771,31 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 error.kind = InterpreterError::Kind::Command;
             }
             throw;
+        }
+        if (config::is_zsh_mode() && !utility_known) {
+            auto at = first;
+            if (at < prepared.args.size() && prepared.args[at] == "builtin") {
+                ++at;
+            }
+            while (at < prepared.args.size()) {
+                if (prepared.args[at] == "-") {
+                    prepared.login_name = true;
+                } else if (prepared.args[at] == "noglob") {
+                    noglob = true;
+                } else {
+                    break;
+                }
+                prepared.args.erase(prepared.args.begin() + static_cast<std::ptrdiff_t>(at));
+                for (auto& substitution : prepared.process_substitutions) {
+                    if (substitution.destination == ProcessSubstitutionDestination::Argument &&
+                        substitution.index > at) {
+                        --substitution.index;
+                    }
+                }
+            }
+            if (prepared.args.size() == first) {
+                continue;
+            }
         }
         const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
         if (!needs_name && prepared.args[first] == "unset" &&

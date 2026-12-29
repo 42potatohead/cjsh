@@ -35,6 +35,7 @@
 namespace prompt {
 
 std::string decode_bash_prompt(const std::string& text);
+std::string decode_zsh_prompt(std::string text, bool use_options = true);
 
 std::string render_primary_prompt();
 

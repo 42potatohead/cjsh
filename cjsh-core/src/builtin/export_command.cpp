@@ -396,6 +396,20 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             success = false;
             continue;
         }
+        if (config::is_zsh_mode() && interpreter &&
+            !interpreter->get_variable_manager().has_zsh_parameter_binding(base_name) &&
+            shell->zsh.modules.parameter(base_name, false) == ZshModules::Parameter::Autoload) {
+            if (has_index) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "unset",
+                             base_name + ": invalid subscript range",
+                             {}});
+                success = false;
+            } else {
+                shell->zsh.modules.hide_parameter(base_name);
+            }
+            continue;
+        }
         if (config::is_zsh_mode() && readonly_manager_is(base_name)) {
             throw InterpreterError(base_name + ": readonly variable",
                                    InterpreterError::Kind::InputAbort);

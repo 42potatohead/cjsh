@@ -231,7 +231,7 @@ void collect_action_completions(const std::string& action, const std::string& wo
             names.insert({"interactive-comments", "posix"});
         }
         for (const auto& descriptor : get_shell_option_descriptors()) {
-            if (descriptor.shopt == shopt) {
+            if (descriptor.shopt == shopt && descriptor.available()) {
                 names.insert(descriptor.name);
             }
         }

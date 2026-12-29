@@ -60,7 +60,8 @@ ZshJobScope::ZshJobScope(bool reuse, bool source) {
                      [](const auto& frame) { return frame.context == "file"; })) {
         return;
     }
-    state.foreground_jobs.push_back(manager.next_job_id());
+    slot = manager.next_job_id();
+    state.foreground_jobs.insert(slot);
     owner = &state;
     update_marks = state.update_job_marks;
     if (source) {
@@ -69,8 +70,7 @@ ZshJobScope::ZshJobScope(bool reuse, bool source) {
 }
 
 ZshJobScope::~ZshJobScope() {
-    if (owner && !owner->foreground_jobs.empty()) {
-        owner->foreground_jobs.pop_back();
+    if (owner && owner->foreground_jobs.erase(slot)) {
         owner->update_job_marks = update_marks;
     }
 }
@@ -108,8 +108,7 @@ void JobManager::refresh_zsh_jobs() {
         if (!shell) {
             return false;
         }
-        const auto& slots = shell->zsh.foreground_jobs;
-        return std::find(slots.begin(), slots.end(), id) != slots.end();
+        return shell->zsh.foreground_jobs.count(id) != 0;
     };
     if (!active(current_job)) {
         current_job = active(previous_job) ? previous_job : highest_zsh_job(-1);

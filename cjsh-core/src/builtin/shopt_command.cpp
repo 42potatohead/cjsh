@@ -114,9 +114,7 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
     };
     std::vector<SelectedOption> selected;
     const auto available = [set_options](const ShellOptionDescriptor& descriptor) {
-        return descriptor.shopt == !set_options &&
-               (!descriptor.bash_only || config::is_bash_mode()) &&
-               (!descriptor.zsh_only || config::is_zsh_mode());
+        return descriptor.shopt == !set_options && descriptor.available();
     };
     int status = 0;
     if (first == args.size()) {

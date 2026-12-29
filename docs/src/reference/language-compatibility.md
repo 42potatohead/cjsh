@@ -241,6 +241,8 @@ With `lastpipe`, the final stage can update the table when it runs in the parent
 While `GLOBIGNORE` has a value, a pattern also matches hidden files. The removal of `GLOBIGNORE` turns `dotglob` off.
 The `time` keyword measures a pipeline or a compound command, and `TIMEFORMAT` sets the format of its report.
 In native and Bash modes, cjsh reads `SHELLOPTS` from the environment at startup unless secure mode is active.
+In native and Bash modes, `compgen -A shopt` lists the option names that `shopt` accepts in the active dialect.
+`BASHOPTS` lists the enabled options from that set.
 The POSIX and Zsh dialects treat `SHELLOPTS` and `BASHOPTS` as ordinary variables.
 When a signal ends a foreground command, cjsh prints the name of the signal on standard error.
 `SIGINT` and `SIGPIPE` give no message.

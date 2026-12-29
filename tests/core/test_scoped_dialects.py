@@ -424,6 +424,16 @@ def check_options(check):
                   f"{setup}; echo init=$?; helper; shopt -q extglob; echo session=$?",
                   f"init={flag}\nflag={flag}\nsession=1\n")
 
+    for target in ("bash", "cjsh"):
+        check(f"{target} lists only its own options after a dialect switch",
+              f"setopt AUTO_CONTINUE MULTIOS CHECK_JOBS; cjshopt dialect {target}; "
+              'names=$(shopt -p | cut -d" " -f3 | sort); '
+              'test "$(compgen -A shopt | sort)" = "$names"; echo names=$?; '
+              'active=$(shopt -ps | cut -d" " -f3 | sort | paste -sd : -); '
+              'test "$BASHOPTS" = "$active"; echo active=$?; '
+              "cjshopt dialect zsh; [[ -o AUTO_CONTINUE && -o MULTIOS && -o CHECK_JOBS ]]; echo kept=$?",
+              "names=0\nactive=0\nkept=0\n", "zsh")
+
     # The harness creates a directory named nested. Zsh uses -f for NO_RCS.
     options = "echo nes*"
     for target in PROBES:

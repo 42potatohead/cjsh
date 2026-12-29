@@ -195,7 +195,7 @@ struct ZshState {
         }
     } terminal;
 
-    std::vector<int> foreground_jobs;
+    std::unordered_set<int> foreground_jobs;
     std::vector<std::pair<pid_t, int>> background_reports;
     bool update_job_marks = true;
     std::optional<std::uint64_t> jobs_checked_at;
@@ -257,6 +257,7 @@ class ZshJobScope {
 
    private:
     ZshState* owner = nullptr;
+    int slot = 0;
     bool update_marks = false;
 };
 
@@ -280,6 +281,10 @@ struct ShellOptionDescriptor {
     bool shopt = false;
     bool bash_only = false;
     bool zsh_only = false;
+
+    bool available() const {
+        return (!bash_only || config::is_bash_mode()) && (!zsh_only || config::is_zsh_mode());
+    }
 };
 
 const std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Count)>&

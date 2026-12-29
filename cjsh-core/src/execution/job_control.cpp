@@ -754,8 +754,7 @@ int JobManager::next_job_id() const {
     int job_id = 1;
     if (config::is_zsh_mode() && shell) {
         const auto& reserved = shell->zsh.foreground_jobs;
-        while (jobs.count(job_id) != 0 ||
-               std::find(reserved.begin(), reserved.end(), job_id) != reserved.end()) {
+        while (jobs.count(job_id) != 0 || reserved.count(job_id) != 0) {
             ++job_id;
         }
         return job_id;

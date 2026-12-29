@@ -660,6 +660,18 @@ A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
 - Use `integer n=7` or `float price=1.25` to specify the numeric type.
 - Use `typeset -F 2 amount=1.234` to display `1.23`. Arithmetic still uses `1.234`. The default is ten decimal places.
 - The final command of a foreground script pipeline runs in the current shell when job control is off. For example, `echo result | read x` sets `x`.
+- Zsh expands command arguments before it connects the pipeline.
+  In `print pipe | cat <(cat) -`, the inner `cat` reads the caller's input.
+  The outer `cat` then reads the pipe through `-`.
+  Redirections expand after the shell connects the pipe.
+- Zsh checks the source of a descriptor copy, even when the two numbers match.
+  After `exec 3>&-`, the command `true 3>&3` fails.
+- With `MULTIOS`, a command cannot use one descriptor for both input and output.
+  Close that descriptor before you change its direction.
+  For example, `true 3<input 3<&- 3>output` closes descriptor 3 before it opens the output file.
+- With job control off, a background job keeps file or pipe input.
+  Zsh replaces terminal input with `/dev/null` before it applies redirections.
+  In a background list with `&&` or `||`, this rule applies to the final pipeline.
 
 Use `&|` or `&!` to start a background pipeline and disown it immediately.
 The parameter `$!` gives the last process ID. Before the first background job, it gives zero.

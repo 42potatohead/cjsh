@@ -44,7 +44,9 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 
+#if !defined(__GLIBC__) || !defined(_GNU_SOURCE)
 extern "C" char** environ;
+#endif
 
 namespace script_dispatch {
 

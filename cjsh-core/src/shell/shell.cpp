@@ -185,6 +185,7 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::BgNice, 0, "bgnice", true, false, true},
          {ShellOption::ListTypes, 0, "listtypes", true, false, true},
          {ShellOption::HashDirs, 0, "hashdirs", true, false, true},
+         {ShellOption::PathDirs, 0, "pathdirs", true, false, true},
          {ShellOption::PushdSilent, 0, "pushdsilent", true, false, true},
          {ShellOption::Interactive, 0, "interactive", true, false, true},
          {ShellOption::Zle, 0, "zle", true, false, true},

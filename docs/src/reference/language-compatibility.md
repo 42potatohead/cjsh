@@ -571,6 +571,21 @@ In POSIX mode, cjsh also sets `POSIXLY_CORRECT` to `1`.
 
 ### Scoped and sticky dialects
 
+Ordinary functions use the dialect active when you call them.
+Use `cjshopt dialect NAME --sticky` to switch the session and keep that dialect for new definitions.
+For example, load several Bash tools with their usual initialization commands.
+
+```sh
+cjshopt dialect bash --sticky
+eval "$(starship init bash)"
+eval "$(zoxide init bash)"
+cjshopt dialect cjsh
+```
+
+The last command returns the session to native mode. Starship and zoxide keep Bash for later calls.
+A switch without `--sticky` stops tagging new definitions, even if you select the same dialect again.
+The session keeps its explicit options. The definitions share the script options in effect at the end of the sticky selection.
+
 You can evaluate or source a script in another dialect without changing the session dialect.
 Each command below pushes a scoped dialect frame and restores the outer dialect when it finishes.
 
@@ -591,7 +606,7 @@ source --dialect posix ./helpers.sh
 Only native mode uses `--dialect` to change the dialect of `eval` or `source`.
 In Zsh mode, `eval` skips one leading `--`. It evaluates other operands that start with `-`, including alias names.
 
-Functions, traps, `bind -x` commands, `complete` specifications, and string hooks created inside a scoped dialect keep that sticky dialect.
+Functions, traps, `bind -x` commands, `complete` specifications, and string hooks keep the dialect of their scope or sticky switch.
 Prompt variables (`PS0`, `PS1`, `PS2`, `RPROMPT`, `RPS1`, `PROMPT`, `PROMPT2`, and `PROMPT_COMMAND`) assigned there also keep that sticky dialect.
 The last assignment sets the dialect for the whole prompt variable, even when it changes only one array element.
 When the outer session invokes one later, cjsh enters its sticky dialect and restores the outer session on return.
@@ -604,7 +619,7 @@ When the outer session invokes one later, cjsh enters its sticky dialect and res
 - When cjsh restores either variable, it preserves array keys, name references, numeric attributes, export settings, and readonly declarations.
 - Unstamped native hooks such as `chpwd` run in the session dialect even when a sticky `posix` or `bash` function calls `cd`.
 - A sticky Zsh function calls `chpwd` after a successful `cd` in any session. Use `cd -q` to skip it.
-- Assign a prompt variable outside a scoped dialect (for example, `PS1='\S \p \g'`) to clear its sticky dialect tag.
+- Assign a prompt variable outside a scope with sticky mode off (for example, `PS1='\S \p \g'`) to clear its dialect tag.
 - Use `cjshopt dialect functions` to list functions that carry a sticky dialect.
 
 ### Zsh

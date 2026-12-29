@@ -584,6 +584,38 @@ def check_zsh_blocks(check):
                   (cleanup + frame(inner) + cleanup) * 2 + frame(session) + outer, session)
 
 
+def check_sticky_switch(check):
+    for target in PROBES:
+        other = "bash" if target == "cjsh" else "cjsh"
+        check(f"enable and clear sticky definitions without changing {target}",
+              f"cjshopt dialect {target} --sticky; {STATUS}; "
+              f"kept() {{ {STATUS}; }}; cjshopt dialect {target}; "
+              f"plain() {{ {STATUS}; }}; cjshopt dialect {other}; "
+              f"kept; plain; {STATUS}; cjshopt dialect functions",
+              f"{target}\n{target}\n{other}\n{other}\nkept: {target}\n", target)
+    check("plain eval and source retain the selected dialect across switches",
+          f"printf '%s\\n' 'loaded() {{ {STATUS}; }}' > init; "
+          f"cjshopt dialect bash --sticky; eval 'from_eval() {{ {STATUS}; }}'; "
+          f"cjshopt dialect eval zsh 'inner() {{ {STATUS}; }}'; source ./init; "
+          f"cjshopt dialect sh --sticky; trap '{STATUS}' EXIT; "
+          f"cjshopt dialect cjsh; from_eval; inner; loaded; {STATUS}",
+          "bash\nzsh\nbash\ncjsh\nposix\n", source="file")
+    check("a sticky switch inside a scope leaves the outer selection intact",
+          f"cjshopt dialect bash --sticky; "
+          f"cjshopt dialect eval posix 'cjshopt dialect zsh --sticky; inner() {{ {STATUS}; }}'; "
+          f"outer() {{ {STATUS}; }}; cjshopt dialect cjsh; inner; outer; {STATUS}",
+          "zsh\nbash\ncjsh\n")
+    check("sticky definitions share live options and retain them after the switch",
+          "cjshopt dialect bash --sticky; probe() { echo nes*; }; "
+          "set -f; probe; cjshopt dialect cjsh; set +f; probe; echo nes*",
+          "nes*\nnes*\nnested\n")
+    for args in ("unknown --sticky", "bash --bad", "bash --sticky extra", "status --sticky"):
+        check(f"reject {args} without changing the sticky selection",
+              f"cjshopt dialect zsh --sticky; cjshopt dialect {args}; {RESULT}; "
+              f"kept() {{ {STATUS}; }}; cjshopt dialect cjsh; kept",
+              "rc=2\nzsh\nzsh\n", error="invalid dialect")
+
+
 def check_definitions(check):
     # Grow the stack, unwind it, and call the same definitions again.
     modes = list(PROBES) * 6
@@ -648,6 +680,7 @@ def main(binary):
     check_zsh_emulation(check)
     check_directories(check)
     check_zsh_blocks(check)
+    check_sticky_switch(check)
     check_definitions(check)
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)

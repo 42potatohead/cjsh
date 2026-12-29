@@ -476,6 +476,7 @@ int exit_confirmation_command(const std::vector<std::string>& args) {
 int dialect_command(const std::vector<std::string>& args) {
     static const std::vector<std::string> usage_lines = {
         "Usage: cjshopt dialect <cjsh|posix|sh|bash|zsh> [--sticky]",
+        "       cjshopt dialect <dialect> { COMMANDS; }",
         "       cjshopt dialect status",
         "       cjshopt dialect eval <dialect> [--] STRING [STRING ...]",
         "       cjshopt dialect source <dialect> [-p PATH] [--] FILE [ARG ...]",
@@ -485,6 +486,7 @@ int dialect_command(const std::vector<std::string>& args) {
         "  cjshopt dialect status                         Show the active dialect",
         "  cjshopt dialect bash                           Switch the session dialect to bash",
         "  cjshopt dialect bash --sticky                  Keep Bash for new definitions",
+        "  cjshopt dialect bash { source ./init.sh; }     Restore the caller's dialect afterward",
         "  cjshopt dialect eval bash \"$(starship init bash)\"  Evaluate in scoped bash",
         "  cjshopt dialect source posix ./helpers.sh      Source a file in scoped posix",
         "  cjshopt dialect run zsh -- print -l a b        Run one command in scoped zsh",

@@ -586,8 +586,23 @@ The last command returns the session to native mode. Starship and zoxide keep Ba
 A switch without `--sticky` stops tagging new definitions, even if you select the same dialect again.
 The session keeps its explicit options. The definitions share the script options in effect at the end of the sticky selection.
 
-You can evaluate or source a script in another dialect without changing the session dialect.
-Each command below pushes a scoped dialect frame and restores the outer dialect when it finishes.
+To restore the caller's dialect and script options automatically, use this block in place of the previous example.
+You can start in any session dialect.
+
+```sh
+cjshopt dialect bash {
+    eval "$(starship init bash)"
+    eval "$(zoxide init bash)"
+}
+```
+
+Write a literal dialect name so the parser can use its grammar for the body.
+The block runs in the current shell. Its variables and definitions remain available.
+The block returns the status of the last command, or zero for an empty block.
+Each nested block restores the enclosing dialect and sticky selection, including on `return`, `break`, or `continue`.
+
+You can also limit a dialect to one command, string, or file.
+Use `cjshopt dialect functions` to see which functions keep their own dialect.
 
 ```sh
 cjshopt dialect eval bash "$(starship init bash)"
@@ -611,7 +626,8 @@ Prompt variables (`PS0`, `PS1`, `PS2`, `RPROMPT`, `RPS1`, `PROMPT`, `PROMPT2`, a
 The last assignment sets the dialect for the whole prompt variable, even when it changes only one array element.
 When the outer session invokes one later, cjsh enters its sticky dialect and restores the outer session on return.
 
-- Explicit script-behavior option changes (such as `shopt -s extglob`) made at top level of a scoped `eval` or `source` apply only to that script's functions and callbacks. They do not change the outer session or other scripts.
+- A successful block, scoped `eval`, or scoped `source` saves explicit script options such as `shopt -s extglob` for its functions and callbacks.
+  A nonzero status discards those option changes. The caller keeps its own script options in both cases.
 - Session interactive options (`vi`, `emacs`, `monitor`, `history`, `hashall`, `noexec`, and `ignoreeof`) stay shared across dialects.
 - Inside a sticky `bash` function called from native `cjsh`, `PIPESTATUS` exposes the last pipeline statuses as an indexed array, and `RANDOM`, `COMP_WORDBREAKS`, and `BASH_VERSINFO` follow Bash rules.
 - After a scope enters or leaves POSIX mode, cjsh restores the caller's `POSIXLY_CORRECT` on return.
@@ -620,7 +636,6 @@ When the outer session invokes one later, cjsh enters its sticky dialect and res
 - Unstamped native hooks such as `chpwd` run in the session dialect even when a sticky `posix` or `bash` function calls `cd`.
 - A sticky Zsh function calls `chpwd` after a successful `cd` in any session. Use `cd -q` to skip it.
 - Assign a prompt variable outside a scope with sticky mode off (for example, `PS1='\S \p \g'`) to clear its dialect tag.
-- Use `cjshopt dialect functions` to list functions that carry a sticky dialect.
 
 ### Zsh
 
@@ -843,7 +858,7 @@ The `bash` dialect disables builtin `--help` interception, enables `patsub_repla
 
 ### Bash prompt and directory tools
 
-You can load Bash prompt and directory tools in two ways.
+You can load Bash prompt and directory tools with [scoped and sticky dialects](#scoped-and-sticky-dialects) or in a Bash session.
 Use one prompt renderer per session.
 
 In a native `cjsh` session, load them with scoped dialects in `~/.cjshrc` to keep native `cjsh` features at the prompt.

@@ -106,39 +106,29 @@ std::string option_name(const Value& option) {
 }
 
 void add_option(Option option, std::vector<Option>& options) {
-    if (valid_name(option.name) && find_builtin(option.name, true) == nullptr &&
+    if (valid_name(option.name) && !is_builtin(option.name) &&
         find_option(options, option.name) == nullptr && options.size() < 64) {
         options.push_back(std::move(option));
     }
 }
 }  // namespace
 
-const std::vector<BuiltinCommand>& builtin_commands() {
-    static const std::vector<BuiltinCommand> commands = {
-        {"new", "Start a new conversation in the current directory", CommandUse::Shell, false},
-        {"clear", "Start a new conversation in the current directory", CommandUse::Shell, false},
-        {"resume", "Choose a saved session of this directory", CommandUse::Shell, false},
-        {"status", "Show the directory, the settings and the usage", CommandUse::Shell, false},
-        {"quit", "End the session and keep the shell", CommandUse::Shell, false},
-        {"exit", "End the session and keep the shell", CommandUse::Shell, false},
-        {"compact", "Summarize the conversation to free context", CommandUse::Earlier, true},
-        {"review", "Review the uncommitted changes, or follow your instructions", CommandUse::Idle,
-         true},
-        {"init", "Write an AGENTS.md file for this directory", CommandUse::Idle, true},
-        {"goal", "Set a goal, or use pause, resume or clear", CommandUse::AnyTime, true},
-        {"fork", "Continue in a copy of the conversation", CommandUse::Earlier, true},
-        {"rename", "Give the saved session a name", CommandUse::AnyTime, true},
-        {"mcp", "List the MCP servers and the number of their tools", CommandUse::AnyTime, true},
+const std::vector<Command>& builtin_commands() {
+    static const std::vector<Command> commands = {
+        {"new", "Start a new conversation in the current directory", {}},
+        {"clear", "Start a new conversation in the current directory", {}},
+        {"resume", "Choose a saved session of this directory", {}},
+        {"status", "Show the directory, the settings and the usage", {}},
+        {"quit", "Leave the session and keep the shell", {}},
+        {"exit", "Leave the session and keep the shell", {}},
     };
     return commands;
 }
 
-const BuiltinCommand* find_builtin(std::string_view name, bool acp) {
+bool is_builtin(std::string_view name) {
     const auto& commands = builtin_commands();
-    const auto match = std::find_if(commands.begin(), commands.end(), [&](const auto& command) {
-        return command.name == name && !(acp && command.codex);
-    });
-    return match == commands.end() ? nullptr : &*match;
+    return std::any_of(commands.begin(), commands.end(),
+                       [&](const auto& command) { return command.name == name; });
 }
 
 std::optional<Request> parse_request(std::string_view text) {

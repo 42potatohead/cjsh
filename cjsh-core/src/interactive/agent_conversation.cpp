@@ -37,7 +37,6 @@
 #include <ios>
 #include <locale>
 #include <mutex>
-#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -132,23 +131,6 @@ std::string cost_text(const Value& cost) {
     return result.str();
 }
 
-// Name the permission setting that matches the policies of a Codex conversation.
-std::string permission_name(const std::string& policy, const std::string& sandbox) {
-    if (sandbox.empty()) {
-        return {};
-    }
-    return policy == "never" && sandbox == "dangerFullAccess"      ? "full-access"
-           : policy == "on-request" && sandbox == "workspaceWrite" ? "auto"
-           : policy == "on-request" && sandbox == "readOnly"       ? "read-only"
-                                                                   : "custom";
-}
-
-bool runs_command(const std::string& method) {
-    static const std::set<std::string> methods = {
-        "thread/compact/start", "review/start",    "thread/fork",       "thread/name/set",
-        "thread/goal/get",      "thread/goal/set", "thread/goal/clear", "mcpServerStatus/list"};
-    return methods.count(method) != 0;
-}
 }  // namespace
 
 std::string working_directory() {
@@ -158,7 +140,7 @@ std::string working_directory() {
 }
 
 bool Session::busy() const {
-    return !failed && (!turn.empty() || !request.empty() || !query.empty() || awaits_turn);
+    return !failed && (!turn.empty() || !request.empty() || !query.empty());
 }
 
 std::string Session::stats(bool compact) const {
@@ -222,8 +204,6 @@ Display Session::snapshot() const {
     } else if (!pending.empty()) {
         display.action = "Review";
         display.detail = review_key + " (" + std::to_string(pending.size()) + " pending)";
-    } else if (task != Task::None && action.empty()) {
-        display.action = task == Task::Compact ? "Compacting" : "Reviewing";
     } else if (turn.empty()) {
         display.action = !resume_id.empty() && thread.empty() ? "Resuming"
                          : listing                            ? "Listing sessions"
@@ -358,8 +338,6 @@ void Session::reject() {
     held = false;
     warming = false;
     if (turn.empty()) {
-        task = Task::None;
-        awaits_turn = false;
         cancelling = false;
     }
 }
@@ -426,7 +404,7 @@ void Session::accept() {
     query.clear();
     request.clear();
     request_id.clear();
-    if (turn.empty() && !awaits_turn) {
+    if (turn.empty()) {
         cancelling = false;
     }
 }
@@ -444,31 +422,15 @@ void Session::finish_turn(const std::string& status) {
         style("cjsh-agent-dim", usage + (usage.empty() ? "" : " · ") +
                                     duration_text(static_cast<long>(elapsed.count()))));
     turn.clear();
-    active_turn.clear();
-    interrupted_turn.clear();
-    task = Task::None;
     cancelling = false;
     interrupt_id.clear();
 }
 
-bool Session::current_turn(const std::string& id) const {
-    return !turn.empty() && (id == turn || (!active_turn.empty() && id == active_turn));
-}
-
-bool Session::turn_started(const std::string& id) {
-    if (id.empty() || id.size() > 256) {
-        return true;
-    }
-    active_turn = id;
-    turn_seen = true;
-    if (turn.empty() && request != "turn/start" && request != "review/start") {
+void Session::turn_started(const std::string& id) {
+    if (turn.empty() && request != "turn/start" && id.size() <= 256) {
         turn = id;
-        awaits_turn = false;
-        if (task == Task::None) {
-            started = std::chrono::steady_clock::now();
-        }
+        started = std::chrono::steady_clock::now();
     }
-    return turn.empty() || !cancelling || interrupted_turn == id || cancel_turn();
 }
 
 bool Session::cancel_turn() {
@@ -476,15 +438,10 @@ bool Session::cancel_turn() {
         return send("{\"method\":\"session/cancel\",\"params\":{\"sessionId\":" + quote(thread) +
                     "}}");
     }
-    // A review accepts an interrupt only after it starts its own turn.
-    if (task == Task::Review && active_turn.empty()) {
-        return true;
-    }
-    interrupted_turn = active_turn.empty() ? turn : active_turn;
     interrupt_id = std::to_string(++sequence);
     return send("{\"id\":" + interrupt_id +
                 ",\"method\":\"turn/interrupt\",\"params\":{\"threadId\":" + quote(thread) +
-                ",\"turnId\":" + quote(interrupted_turn) + "}}");
+                ",\"turnId\":" + quote(turn) + "}}");
 }
 
 bool Session::ready() {
@@ -861,9 +818,6 @@ bool Session::response(const Value& message) {
     if (id != request_id) {
         return true;
     }
-    if (runs_command(request)) {
-        return command_response(message);
-    }
     if (request == "thread/turns/list") {
         // An older server does not have this method. The conversation still continues.
         for (const auto& turns : result["data"].items) {
@@ -960,14 +914,8 @@ bool Session::response(const Value& message) {
 void Session::codex_opened(const Value& result) {
     model = result["model"].text.substr(0, 256);
     effort = brief(result["reasoningEffort"].text);
-    const auto& sandbox = result["sandbox"];
-    permissions = permission_name(result["approvalPolicy"].text, sandbox["type"].text);
-    if (sandbox["type"].text == "workspaceWrite") {
-        // Keep the directories and the network access of the user's configuration.
-        workspace_sandbox = sandbox.raw;
-    }
     for (const auto& [name, value] : selected) {
-        if (value != (name == "model" ? model : name == "effort" ? effort : permissions)) {
+        if (value != (name == "model" ? model : effort)) {
             overrides[name] = value;
         }
     }
@@ -1004,9 +952,8 @@ bool Session::requested(const Value& message) {
         return send("{\"id\":" + review.id +
                     R"(,"error":{"code":-32601,"message":"Unsupported request"}})");
     }
-    const bool matches =
-        acp ? params["sessionId"].text == thread
-            : current_turn(params["turnId"].text) && params["threadId"].text == thread;
+    const bool matches = acp ? params["sessionId"].text == thread
+                             : params["turnId"].text == turn && params["threadId"].text == thread;
     if (turn.empty() || cancelling || !matches || review.choices.empty() ||
         review.summary.size() > max_line / 2) {
         line("cjsh cancelled an unsupported or stale request.");
@@ -1138,15 +1085,14 @@ bool Session::event(const std::string& method, const Value& params) {
             model = settings["model"].text.substr(0, 256);
         }
         effort = brief(settings["effort"].text);
-        permissions = permission_name(settings["approvalPolicy"].text,
-                                      settings["sandboxPolicy"]["type"].text);
         return true;
     }
     if (method == "turn/started") {
-        return turn_started(params["turn"]["id"].text);
+        turn_started(params["turn"]["id"].text);
+        return true;
     }
     if (method == "thread/goal/updated") {
-        show_goal(params["goal"], false);
+        show_goal(params["goal"]);
         return true;
     }
     if (method == "thread/goal/cleared") {
@@ -1158,15 +1104,14 @@ bool Session::event(const std::string& method, const Value& params) {
         return true;
     }
     // The server also sends the earlier usage after it resumes a thread.
-    if (method == "thread/tokenUsage/updated" &&
-        (turn.empty() || current_turn(params["turnId"].text))) {
+    if (method == "thread/tokenUsage/updated" && (turn.empty() || turn == params["turnId"].text)) {
         const auto count = count_text(params["tokenUsage"]["total"]["totalTokens"]);
         if (!count.empty()) {
             tokens = count;
         }
         return true;
     }
-    if (!current_turn(params["turnId"].text)) {
+    if (turn.empty() || turn != params["turnId"].text) {
         return true;
     }
     if (method == "model/rerouted" && !params["toModel"].text.empty()) {

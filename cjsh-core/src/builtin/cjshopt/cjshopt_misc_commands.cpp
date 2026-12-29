@@ -71,7 +71,7 @@ std::string style_preview_sample(const std::string& token_type) {
         return "list files changed today";
     }
     if (token_type == "agent-command") {
-        return "/review";
+        return "/status";
     }
     if (token_type == "agent-name") {
         return "[work]";

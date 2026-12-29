@@ -29,7 +29,6 @@
 #ifndef CJSH_CORE_SRC_INTERACTIVE_AGENT_COMMANDS_H
 #define CJSH_CORE_SRC_INTERACTIVE_AGENT_COMMANDS_H
 
-#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -76,29 +75,10 @@ struct CodexModel {
     std::vector<OptionValue> efforts;
 };
 
-enum class CommandUse : std::uint8_t {
-    // cjsh runs the command without a request to the server.
-    Shell,
-    // The server can answer during a turn.
-    AnyTime,
-    // The server needs an idle conversation.
-    Idle,
-    // The command needs an idle conversation with earlier messages.
-    Earlier
-};
+// The commands that cjsh runs without a request to the server.
+const std::vector<Command>& builtin_commands();
 
-struct BuiltinCommand {
-    const char* name;
-    const char* description;
-    CommandUse use;
-    // Codex App Server supplies requests for these commands, but no list of commands.
-    bool codex;
-};
-
-const std::vector<BuiltinCommand>& builtin_commands();
-
-// Find a command that cjsh supplies for this protocol.
-const BuiltinCommand* find_builtin(std::string_view name, bool acp);
+bool is_builtin(std::string_view name);
 
 // Read "/name argument". A path such as "/usr/bin" is part of a message.
 std::optional<Request> parse_request(std::string_view text);

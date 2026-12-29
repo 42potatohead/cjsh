@@ -33,7 +33,6 @@
 #include <unistd.h>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -88,7 +87,7 @@ struct Session : Transcript {
     std::string query, entry, draft;
     const bool acp;
     const bool steering;
-    std::string model, effort, mode, permissions;
+    std::string model, effort, mode;
     std::string restore_method, last_cursor;
     // The slash commands of an ACP server, or the skills of Codex.
     std::vector<Command> commands;
@@ -105,7 +104,6 @@ struct Session : Transcript {
     std::pair<std::string, std::string> changing;
     // The settings that the next message to Codex changes.
     std::map<std::string, std::string> overrides;
-    std::string workspace_sandbox{R"({"type":"workspaceWrite"})"};
     // The setting that awaits a choice from a menu.
     std::string asking;
     // Codex requests that run beside a turn. A message with a command waits for them.
@@ -116,19 +114,8 @@ struct Session : Transcript {
     // The user asked for a new conversation.
     bool renewed{false};
     std::chrono::steady_clock::time_point opened;
-    // A server task that starts its own turn.
-    enum class Task : std::uint8_t {
-        None,
-        Compact,
-        Review
-    };
-    Task task{Task::None};
-    bool turn_seen{false};
-    bool awaits_turn{false};
-    // Codex gives the turn inside a review another ID. Only that ID accepts an interrupt.
-    std::string active_turn, interrupted_turn;
+    // The goal that Codex reports for this conversation.
     std::string goal;
-    std::vector<std::string> servers;
     // The sessions that the harness can resume, and the state of the picker.
     std::vector<SavedSession> saved;
     std::string saved_title;
@@ -185,9 +172,8 @@ struct Session : Transcript {
     void accept();
     void finish_turn(const std::string& status);
     bool cancel_turn();
-    bool current_turn(const std::string& id) const;
-    // Follow a turn that the server started, such as a review or the next step of a goal.
-    bool turn_started(const std::string& id);
+    // Follow a turn that the server started, such as the next step of a goal.
+    void turn_started(const std::string& id);
     // Read the state of a new conversation. Then apply the selected settings.
     bool acp_opened(const agent_json::Value& result);
     void codex_opened(const agent_json::Value& result);
@@ -201,13 +187,9 @@ struct Session : Transcript {
     bool allowed_during_turn(const std::string& text) const;
     // Report whether this text starts with a command that the harness or cjsh supplies.
     bool known_command(const std::string& name) const;
-    bool codex_command(const Request& command);
-    bool command_response(const agent_json::Value& message);
     // The server starts more turns while a goal is active.
     bool goal_active() const;
-    bool goal_command(const std::string& argument);
-    void show_goal(const agent_json::Value& value, bool always);
-    bool list_servers(const std::string& cursor = {});
+    void show_goal(const agent_json::Value& value);
 
     // Return the settings with their current values.
     std::vector<Option> settings() const;

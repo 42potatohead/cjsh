@@ -447,24 +447,10 @@ bool start_conversation(const Config& configured, const std::string& entry) {
 std::optional<bool> run_builtin(Config& options, const std::string& query,
                                 const std::string& entry) {
     const auto command = parse_request(query);
-    const auto* builtin =
-        command ? find_builtin(command->name, options.protocol == "acp") : nullptr;
-    if (builtin == nullptr) {
+    if (!command || !is_builtin(command->name)) {
         return std::nullopt;
     }
     auto* session = find(options.name);
-    if (builtin->use == CommandUse::Earlier) {
-        if (session != nullptr) {
-            std::lock_guard<std::mutex> guard(session->mutex);
-            if (session->failed || !session->thread.empty()) {
-                return std::nullopt;
-            }
-        }
-        return refuse("This session has no conversation yet.");
-    }
-    if (builtin->use != CommandUse::Shell) {
-        return std::nullopt;
-    }
     const auto& name = command->name;
     if (name == "new" || name == "clear") {
         return start_conversation(options, entry);
@@ -571,8 +557,8 @@ bool submit(Config& options, const std::string& query, const std::string& entry)
         session->entry = entry;
         return true;
     }
-    if (!session->request.empty() || !session->query.empty() || session->awaits_turn ||
-        session->cancelling || session->saved_entries.size() >= 16 ||
+    if (!session->request.empty() || !session->query.empty() || session->cancelling ||
+        session->saved_entries.size() >= 16 ||
         (!session->turn.empty() && !session->allowed_during_turn(query))) {
         return refuse("Agent busy. cjsh kept your draft.");
     }
@@ -830,9 +816,7 @@ std::string status(const std::string& name) {
 std::vector<Completion> command_names(const Config& options) {
     std::vector<Completion> result;
     for (const auto& command : builtin_commands()) {
-        if (find_builtin(command.name, options.protocol == "acp") != nullptr) {
-            result.push_back({command.name, command.description});
-        }
+        result.push_back({command.name, command.description});
     }
     const auto add = [&](Completion item) {
         if (std::none_of(result.begin(), result.end(),
@@ -865,11 +849,6 @@ std::vector<Completion> skill_names(const Config& options) {
 }
 
 std::vector<Completion> command_values(const Config& options, const std::string& name) {
-    if (name == "goal" && options.protocol != "acp") {
-        return {{"pause", "Stop work on the goal"},
-                {"resume", "Continue work on the goal"},
-                {"clear", "Remove the goal"}};
-    }
     std::vector<Completion> result;
     const auto settings = settings_of(options);
     if (const auto* option = find_option(settings, name)) {
@@ -885,8 +864,7 @@ bool known_command(const Config& options, const std::string& name) {
         std::lock_guard<std::mutex> guard(session->mutex);
         return session->known_command(name);
     }
-    return find_builtin(name, options.protocol == "acp") != nullptr ||
-           find_option(settings_of(options), name) != nullptr;
+    return is_builtin(name) || find_option(settings_of(options), name) != nullptr;
 }
 
 bool load_commands(Config& options) {

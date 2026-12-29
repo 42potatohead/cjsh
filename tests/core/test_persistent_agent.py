@@ -94,22 +94,12 @@ def serve():
     gate = os.open("gate", os.O_RDWR)
     thread = "fixture-thread"
     turn = 0
-    # A review has one identifier for its items and another one for an interrupt.
-    current = inner = "0"
-    goal = None
+    current = "0"
     waiting = []
     pending = b""
 
-    def begin(identifier, interrupt=None):
-        nonlocal current, inner
-        current, inner = identifier, interrupt or identifier
-        send(method="turn/started", params=dict(
-            threadId=thread, turn=dict(id=inner, status="inProgress", items=[])))
-
     def opened(model="auto", effort=None):
-        return dict(thread=dict(id=thread, cwd=WORKSPACE), model=model, reasoningEffort=effort,
-                    approvalPolicy="on-request", approvalsReviewer="user",
-                    sandbox=dict(type="workspaceWrite", networkAccess=True, writableRoots=["/extra"]))
+        return dict(thread=dict(id=thread, cwd=WORKSPACE), model=model, reasoningEffort=effort)
 
     while True:
         ready, _, _ = select.select([gate, 0], [], [], 20)
@@ -316,16 +306,21 @@ def serve():
                     send(id=request["id"], result=dict(data=[dict(
                         cwd=WORKSPACE, errors=[], skills=SKILLS)]))
                 waiting.clear()
-            elif action == b"G":
-                goal["status"] = "complete"
-                send(method="turn/completed",
-                     params=dict(threadId=thread, turn=dict(id=current, status="completed")))
-                send(method="thread/goal/updated", params=dict(threadId=thread, goal=goal))
             elif action == b"N":
                 # The server continues an active goal without a message from the user.
-                begin("goal-2")
+                current = "goal-turn"
+                goal = dict(status="active", objective="fix the [b]tests[/]")
+                for _ in range(3):
+                    send(method="thread/goal/updated", params=dict(threadId=thread, goal=goal))
+                send(method="turn/started", params=dict(
+                    threadId=thread, turn=dict(id=current, status="inProgress", items=[])))
+                send(method="item/completed", params=dict(threadId=thread, turnId=current, item=dict(
+                    id="summary", type="contextCompaction")))
                 send(method="item/agentMessage/delta", params=dict(
-                    threadId=thread, turnId="goal-2", itemId="next", delta="goal continues\n"))
+                    threadId=thread, turnId=current, itemId="next", delta="goal continues\n"))
+            elif action == b"G":
+                send(method="thread/goal/updated", params=dict(threadId=thread, goal=dict(
+                    status="budgetLimited", objective="fix the [b]tests[/]")))
             elif action == b"j":
                 send(method="item/agentMessage/delta",
                      params=dict(context, delta="after menu\n"))
@@ -367,68 +362,6 @@ def serve():
                     data=models(("auto", "medium", "high"), ("secret", "low")) if first
                     else models(("tiny", "low"), ("small", "low", "high")),
                     nextCursor="more" if first else None))
-            elif method == "thread/compact/start":
-                assert params == dict(threadId=thread)
-                if Path("refuse-command").exists():
-                    send(id=request["id"], error=dict(code=-32600, message="Nothing [b]to[/] compact"))
-                    continue
-                if not Path("late-turn").exists():
-                    begin("compact")
-                send(id=request["id"], result={})
-                if Path("late-turn").exists():
-                    hold("late-turn")
-                    begin("compact")
-                item = dict(threadId=thread, turnId="compact", item=dict(
-                    id="summary", type="contextCompaction"))
-                send(method="item/started", params=item)
-                send(method="item/completed", params=item)
-            elif method == "review/start":
-                assert params["threadId"] == thread
-                send(id=request["id"], result=dict(reviewThreadId=thread, turn=dict(
-                    id="review", status="inProgress", items=[])))
-                hold("hold-review")
-                begin("review", "review-inner")
-                for kind in ("enteredReviewMode", "exitedReviewMode"):
-                    send(method="item/completed", params=dict(threadId=thread, turnId="review", item=dict(
-                        id=kind, type=kind, review="No defects found")))
-                send(method="item/completed", params=dict(threadId=thread, turnId="review", item=dict(
-                    id="verdict", type="agentMessage", text="No defects found")))
-            elif method == "thread/goal/set":
-                assert params["threadId"] == thread and params["origin"] == "user"
-                if "objective" not in params and goal is None:
-                    send(id=request["id"], error=dict(code=-32600, message="no goal exists"))
-                    continue
-                goal = dict(goal or {}, status=params["status"])
-                if "objective" in params:
-                    goal["objective"] = params["objective"]
-                send(id=request["id"], result=dict(goal=goal))
-                for _ in range(3):
-                    send(method="thread/goal/updated", params=dict(threadId=thread, goal=goal))
-                if "objective" in params:
-                    begin("goal-1")
-                    send(method="item/agentMessage/delta", params=dict(
-                        threadId=thread, turnId="goal-1", itemId="goal", delta="goal work\n"))
-            elif method == "thread/goal/get":
-                send(id=request["id"], result=dict(goal=goal))
-            elif method == "thread/goal/clear":
-                send(id=request["id"], result=dict(cleared=goal is not None))
-                goal = None
-                send(method="thread/goal/cleared", params=dict(threadId=thread))
-            elif method == "thread/name/set":
-                assert params["threadId"] == thread
-                send(id=request["id"], result={})
-            elif method == "thread/fork":
-                assert params == dict(threadId=thread, excludeTurns=True)
-                thread = "fixture-fork"
-                send(id=request["id"], result=opened())
-            elif method == "mcpServerStatus/list":
-                first = "cursor" not in params
-                send(id=request["id"], result=dict(
-                    data=[dict(name="docs", runtimeStatus="connected", tools=dict(find={}, read={}))]
-                    if first else [
-                        dict(name="[b]mail", runtimeStatus="authenticationRequired", tools={}),
-                        dict(name="one", runtimeStatus=None, tools=dict(run={}))],
-                    nextCursor="next" if first else None))
             elif method == "account/rateLimits/read":
                 if Path("limits").exists():
                     send(id=request["id"], result=dict(rateLimits=dict(
@@ -474,7 +407,7 @@ def serve():
             elif method == "turn/start":
                 assert params["threadId"] == thread
                 turn += 1
-                current = inner = str(turn)
+                current = str(turn)
                 hold("hold-turn")
                 info = dict(id=current, status="inProgress")
                 send(id=request["id"], result=dict(turn=info))
@@ -497,7 +430,7 @@ def serve():
                     send(id=request["id"], result=dict(turnId=current))
                     send(method="item/agentMessage/delta", params=dict(context, delta="steered\n"))
             elif method == "turn/interrupt":
-                assert params == dict(threadId=thread, turnId=inner)
+                assert params == dict(threadId=thread, turnId=current)
                 if turn == 2:
                     send(id=request["id"], error=dict(code=-32000, message="Still running"))
                     continue
@@ -1245,109 +1178,67 @@ def check_prefix_space(binary, root):
 def check_codex_commands(binary, root):
     (root / "hold-start").touch()
     with fixture(binary, root) as (shell, gate):
-        # These commands need an earlier conversation, so they do not start the server.
-        for command in (b"/compact", b"/fork"):
-            ask(shell, b"@@ " + command, b"This session has no conversation yet.")
-            shell.write(b"\x15")
         ask(shell, b"@@ /quit", b"The session does not run.")
         shell.write(b"\x15")
         ask(shell, b"@@ /status", b"The session does not run. Your next message starts it.")
         assert not (root / "server.pid").exists()
         (root / "hold-start").unlink()
-        # A review uses another identifier for an interrupt, and it can start late.
-        os.mkfifo(root / "hold-review")
-        shell.enter_text(b"@@ /review look at the tests")
-        shell.wait_for_normalized(b"Reviewing [")
-        assert wait_for_request(shell, root, "review/start")["target"] == dict(
-            type="custom", instructions="look at the tests")
-        shell.write(CTRL_C)
-        shell.wait_for_normalized(b"Interrupting [")
-        shell.run_command(b"true")
-        assert "turn/interrupt" not in methods(root)
-        release(root / "hold-review")
-        shell.wait_for_normalized(b"  No defects found")
-        assert wait_for_request(shell, root, "turn/interrupt")["turnId"] == "review-inner"
-        start = len(shell.output)
-        gate.write(b"i")
-        shell.wait_for_normalized(b"Turn interrupted.", start=start)
-        (root / "hold-review").unlink()
-        text = ask(shell, b"@@ /review", b"  No defects found")
-        assert text.count(b"No defects found") == 1, text
-        assert wait_for_request(shell, root, "review/start", 2)["target"] == dict(
-            type="uncommittedChanges")
+        ask(shell, b"@@ hello", b"received turn 1")
         complete_turn(shell, gate)
+        # The protocol has no list of the commands in the native interface.
+        for command in (b"/compact", b"/review", b"/goal", b"/permissions"):
+            ask(shell, b"@@ " + command, b"Unknown command " + command + b".")
+            shell.write(b"\x15")
+        assert methods(root).count("turn/start") == 1
 
-        # The turn of a command can start before or after the answer.
-        text = ask(shell, b"@@ /compact", "• Compacted the conversation".encode())
-        assert b"Compacting [" in text, text
-        complete_turn(shell, gate)
-        os.mkfifo(root / "late-turn")
-        ask(shell, b"@@ /compact", b"Compacting [")
-        ask(shell, b"@@ hello", b"busy")
-        shell.write(b"\x15")
-        release(root / "late-turn")
-        shell.wait_for_normalized(b"Compacted the conversation")
-        (root / "late-turn").unlink()
-        complete_turn(shell, gate)
-        (root / "refuse-command").touch()
-        ask(shell, b"@@ /compact", b"The harness rejected the command: Nothing [b]to[/] compact")
-
-        ask(shell, b"@@ /goal", b"This conversation has no goal.")
-        ask(shell, b"@@ /goal pause", b"The harness rejected the command: no goal exists")
-        text = ask(shell, b"@@ /goal fix the [b]tests[/]", b"goal work")
-        assert text.count(b"Goal active: fix the [b]tests[/]") == 1, text
-        # Commands that do not change the turn are available while it runs.
-        ask(shell, b"@@ /rename new name", b"Renamed the conversation: new name")
-        assert wait_for_request(shell, root, "thread/name/set")["name"] == "new name"
-        ask(shell, b"@@ /rename", b"Type the new name after /rename.")
-        ask(shell, b"@@ /review", b"busy")
-        shell.write(b"\x15")
-        text = ask(shell, b"@@ /mcp", b"  one  1 tool")
-        assert b"docs  2 tools\n" in text and b"[b]mail  authentication required\n" in text, text
-        # The server starts the next turn of a goal. The user can interrupt it.
-        complete_turn(shell, gate)
-        ask(shell, b"@@ /fork", b"Pause or clear the goal")
+        # A resumed conversation can have a goal. The server then starts turns, and the user can
+        # add to them or interrupt them.
         start = len(shell.output)
         gate.write(b"N")
         shell.wait_for_normalized(b"goal continues", start=start)
+        text = normalize_terminal_output(bytes(shell.output[start:]))
+        assert text.count(b"Goal active: fix the [b]tests[/]") == 1, text
+        assert "• Compacted the conversation".encode() in text, text
+        ask(shell, b"@@ next", b"steered")
         shell.write(CTRL_C)
         shell.wait_for_normalized(b"interrupt ack", start=start)
-        assert wait_for_request(shell, root, "turn/interrupt", 2)["turnId"] == "goal-2"
-        gate.write(b"G")
-        shell.wait_for_normalized(b"Goal complete: fix the", start=start)
-        ask(shell, b"@@ /goal", b"Goal complete: fix the")
-        ask(shell, b"@@ /goal clear", b"Removed the goal.")
-
-        ask(shell, b"@@ /fork", b"Continued in a copy of the conversation.")
-        ask(shell, b"@@ /init", b"received turn 1")
-        params = wait_for_request(shell, root, "turn/start")
-        assert params["threadId"] == "fixture-fork" and "AGENTS.md" in params["input"][0]["text"]
+        assert wait_for_request(shell, root, "turn/interrupt")["turnId"] == "goal-turn"
+        gate.write(b"i")
+        shell.wait_for_normalized(b"Turn interrupted.", start=start)
+        # The server continues an active goal, so a new conversation needs another server.
+        server = (root / "server.pid").read_text()
+        ask(shell, b"@@ /new", b"Started a new conversation.")
+        assert (root / "server.pid").read_text() != server
+        start = len(shell.output)
+        gate.write(b"NG")
+        shell.wait_for_normalized(b"Goal budget limited: fix the", start=start)
         complete_turn(shell, gate)
-        (root / "AGENTS.md").write_text("rules")
-        ask(shell, b"@@ /init", b"AGENTS.md exists in this directory.")
-        text = ask(shell, b"@@ /status", b"ID fixture-fork")
-        assert b"idle in" in text and b"/permissions auto" in text, text
+        text = ask(shell, b"@@ /status", b"Goal budget limited: fix the")
+        assert b"idle in" in text and b"ID fixture-thread" in text, text
+        server = (root / "server.pid").read_text()
+        ask(shell, b"@@ /new", b"Started a new conversation.")
+        assert (root / "server.pid").read_text() == server
 
         # A name that is not a command can be the start of a path.
         ask(shell, b"@@ /unknown thing", b"Unknown command /unknown.")
         shell.write(b"\x15")
-        ask(shell, b"@@ /tmp has old files", b"received turn 2")
+        ask(shell, b"@@ /tmp has old files", b"received turn 1")
         complete_turn(shell, gate)
-        ask(shell, b"@@ /demo-skill now", b"received turn 3")
+        ask(shell, b"@@ /demo-skill now", b"received turn 2")
         skill = dict(type="skill", name="demo-skill", path="/skills/demo/SKILL.md")
         assert wait_for_request(shell, root, "turn/start", 3)["input"] == [
             dict(type="text", text="$demo-skill now"), skill]
         complete_turn(shell, gate)
-        ask(shell, b"@@ use $demo-skill: a$demo-skill $disabled-skill", b"received turn 4")
+        ask(shell, b"@@ use $demo-skill: a$demo-skill $disabled-skill", b"received turn 3")
         assert wait_for_request(shell, root, "turn/start", 4)["input"][1:] == [skill]
         complete_turn(shell, gate)
         ask(shell, b"@@ /quit", b"Session ended.")
         assert (root / "eof").exists()
         shell.run_command(b"history -w saved")
         history = (root / "saved").read_text().splitlines()
-        for line in ("/review", "/compact", "/goal fix the [b]tests[/]", "/init", "/status", "/quit"):
+        for line in ("hello", "/new", "/status", "/demo-skill now", "/quit"):
             assert "@@ " + line in history, (line, history)
-        for line in ("/unknown thing", "hello"):
+        for line in ("/unknown thing", "/compact"):
             assert "@@ " + line not in history, (line, history)
 
 
@@ -1390,8 +1281,7 @@ def check_held_message(binary, root):
 def check_codex_settings(binary, root):
     with fixture(binary, root) as (shell, gate):
         # The first message can be a setting.
-        ask(shell, b"@@ /permissions READ-ONLY",
-            b"Permissions: read-only. Your next message applies this setting.")
+        ask(shell, b"@@ /effort HIGH", b"Effort: high. Your next message applies this setting.")
         start = len(shell.output)
         shell.enter_text(b"@@ /model")
         shell.wait_for_normalized(b"model: ", start=start)
@@ -1403,42 +1293,33 @@ def check_codex_settings(binary, root):
         shell.wait_for_normalized("Model: tiny · Effort: low. Your next message".encode(), start=start)
         ask(shell, b"@@ /effort high", b"The harness does not offer high.")
         ask(shell, b"@@ /model nothing", b"does not offer nothing.")
-        # A command cannot change the settings of the server, so the rows show the earlier ones.
+        # The server does not have the settings yet, so the rows show the earlier ones.
         text = ask(shell, b"@@ /status", b"ID fixture-thread")
         assert b"Model auto" in text, text
-        assert "Next message: model tiny · effort low · permissions read-only".encode() in text, text
-        text = ask(shell, b"@@ /compact", "• Compacted the conversation".encode())
-        assert b"This command uses the earlier settings." in text and b"Model auto" in text, text
-        complete_turn(shell, gate)
+        assert "Next message: model tiny · effort low".encode() in text, text
         ask(shell, b"@@ go", b"received turn 1")
         params = wait_for_request(shell, root, "turn/start")
         assert (params["model"], params["effort"]) == ("tiny", "low")
-        assert (params["approvalPolicy"], params["sandboxPolicy"]) == (
-            "on-request", dict(type="readOnly"))
         # The user can select a setting during a turn. The server receives each setting one time.
-        ask(shell, b"@@ /permissions full-access", b"Permissions: full-access.")
+        ask(shell, b"@@ /model small", b"Model: small.")
         complete_turn(shell, gate)
         ask(shell, b"@@ again", b"received turn 2")
         params = wait_for_request(shell, root, "turn/start", 2)
-        assert (params["approvalPolicy"], params["sandboxPolicy"]) == (
-            "never", dict(type="dangerFullAccess"))
-        assert "model" not in params and "effort" not in params
+        assert params["model"] == "small" and "effort" not in params
         complete_turn(shell, gate)
-        ask(shell, b"@@ /permissions auto", b"Permissions: auto.")
         ask(shell, b"@@ third", b"received turn 3")
         params = wait_for_request(shell, root, "turn/start", 3)
-        assert params["sandboxPolicy"] == dict(
-            type="workspaceWrite", networkAccess=True, writableRoots=["/extra"])
+        assert "model" not in params and "effort" not in params
         complete_turn(shell, gate)
         # A new conversation keeps the settings that the user selected.
-        ask(shell, b"@@ /permissions read-only", b"Permissions: read-only.")
+        ask(shell, b"@@ /effort high", b"Effort: high.")
         server = (root / "server.pid").read_text()
         ask(shell, b"@@ /new", b"Started a new conversation.")
         assert (root / "server.pid").read_text() == server
-        assert wait_for_request(shell, root, "thread/start", 2)["model"] == "tiny"
+        assert wait_for_request(shell, root, "thread/start", 2)["model"] == "small"
         ask(shell, b"@@ fresh", b"received turn 4")
         params = wait_for_request(shell, root, "turn/start", 4)
-        assert params["sandboxPolicy"] == dict(type="readOnly") and "model" not in params
+        assert params["effort"] == "high" and "model" not in params
         ask(shell, b"@@ /new", b"Interrupt or finish the current turn")
         shell.write(b"\x15")
         complete_turn(shell, gate)
@@ -1481,7 +1362,8 @@ def check_completion(binary, root):
         shell.wait_for_normalized(b"@@ /new")
         shell.pump(0.3)
         assert not (root / "server.pid").exists()
-        complete(b"", b"/compact (Summarize the conversation")
+        text = complete(b"", b"/resume (Choose a saved session")
+        assert b"/compact" not in text, text
         shell.wait_for_file(str(root / "server.pid"))
         assert b"demo-skill" not in normalize_terminal_output(bytes(shell.output))
         # The menu adds the names after the server lists them.
@@ -1508,9 +1390,6 @@ def check_completion(binary, root):
             "·".encode(), b".")), text
         shell.write(b"tin\r\r")
         shell.wait_for_normalized("Model: tiny · Effort: low".encode())
-        complete(b"@@ /goal ", b"pause (Stop work", b"resume (", b"clear (")
-        shell.write(ESCAPE)
-        shell.write(b"\x15")
         for text, shown in [(b"@@ use $dem", b"@@ use $demo-skill "),
                             (b"@@ read @not", b"@@ read @notes.txt "),
                             (b"@@ read not", b"@@ read notes.txt "),
@@ -1519,8 +1398,8 @@ def check_completion(binary, root):
             shell.write(ESCAPE)
             shell.write(b"\x15")
         # A command that the session knows has its own style.
-        for text, known in [(b"@@ /review ", True), (b"@@ /demo-skill ", True),
-                            (b"@@ /missing ", False), (b"/review ", False)]:
+        for text, known in [(b"@@ /status ", True), (b"@@ /demo-skill ", True),
+                            (b"@@ /missing ", False), (b"/status ", False)]:
             start = len(shell.output)
             shell.paste(text)
             shell.wait_for_normalized(text, start=start)
@@ -1540,7 +1419,7 @@ def check_completion(binary, root):
         shell.write(b"te")
         shell.wait_for_normalized(b"/test (Run a [red]test[/] (test name))", start=start)
         text = normalize_terminal_output(bytes(shell.output[start:]))
-        assert b"two words" not in text and b"/compact" not in text, text
+        assert b"two words" not in text, text
         shell.write(b"\r")
         shell.wait_for_normalized(b"@@ /test ", start=start)
         shell.write(b"\x15")
@@ -1557,7 +1436,7 @@ def check_warm_start(binary, root):
     os.mkfifo(root / "hold-thread")
     with fixture(binary, root, options="--resume fixture-thread") as (shell, gate):
         shell.write(b"@@ /\t")
-        shell.wait_for_normalized(b"/compact (")
+        shell.wait_for_normalized(b"/resume (")
         shell.write(ESCAPE)
         shell.write(b"\x15")
         shell.wait_for_normalized(b"Resumed: Saved question")
@@ -1579,7 +1458,7 @@ def check_warm_start(binary, root):
     (case / "hold-start").touch()
     with fixture(binary, case) as (shell, gate):
         shell.write(b"@@ /\t")
-        shell.wait_for_normalized(b"/compact (")
+        shell.wait_for_normalized(b"/resume (")
         shell.write(ESCAPE)
         shell.write(b"\x15")
         shell.wait_for_normalized(b"Starting [")

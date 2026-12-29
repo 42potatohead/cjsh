@@ -454,8 +454,8 @@ Type these forms after the prefix. Press `Tab` to see the available names with t
 | `@path` | Complete the path of a file in a message. |
 
 ```text
-@@ /review Check the error paths
 @@ /model small
+@@ /status
 @@ $release Prepare the notes for @CHANGELOG.md
 ```
 
@@ -478,23 +478,14 @@ These commands change a setting. Without a value, each command opens a menu if t
 | --- | --- | --- |
 | `/model` | All | Select a model. |
 | `/effort` | Codex, and ACP servers that offer it | Select the reasoning effort. |
-| `/permissions` | Codex | Select `read-only`, `workspace-write` or `full-access`. |
 | `/mode` and other names | ACP servers that offer them | Select a mode, such as `plan`, or another setting of the server. |
 
 Codex applies a new setting with your next message. ACP servers apply it immediately.
+To change the approval policy or the sandbox of Codex, edit its `config.toml` file.
 
-An ACP server supplies the rest of its commands. Codex App Server supplies its skills and models, but no list of commands.
-cjsh adds these commands for Codex:
-
-| Command | Effect |
-| --- | --- |
-| `/compact` | Summarize the conversation to free context. |
-| `/review [INSTRUCTIONS]` | Review the uncommitted changes, or follow your instructions. |
-| `/init` | Write an `AGENTS.md` file for this directory. cjsh does not replace an existing file. |
-| `/goal [TEXT]` | Set a goal. Without text, show it. Use `pause`, `resume` or `clear` to control it. |
-| `/fork` | Continue in a copy of the conversation. |
-| `/rename NAME` | Give the saved session a name. |
-| `/mcp` | List the MCP servers and the number of their tools. |
+All other commands come from the server. An ACP server lists its own commands.
+Codex App Server lists its skills and models, but not the commands of the Codex CLI, such as `/compact` and `/review`.
+Use the Codex CLI for those commands.
 
 ### Read formatted replies
 
@@ -663,7 +654,7 @@ Use the native CLI for these features:
 - Image attachments
 - The plan mode of Codex, which its stable protocol does not offer
 - Questions that need free text or more than one answer, and forms of MCP servers
-- Codex commands that this page does not list
+- The slash commands of the Codex CLI that this page does not list
 
 cjsh offers no ACP client file or terminal services.
 

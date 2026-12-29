@@ -29,11 +29,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -41,20 +39,12 @@
 #include "agent_conversation.h"
 #include "agent_history.h"
 #include "agent_json.h"
-#include "agent_text.h"
-#include "agent_transcript.h"
 
 // The slash commands and the settings of a session.
 namespace agent_session {
 namespace {
 using agent_json::quote;
 using agent_json::Value;
-
-constexpr const char* init_request =
-    "Create a file named AGENTS.md in this directory. The file tells coding agents how to work in "
-    "this repository. Read the project first. Describe the layout, the build, test and lint "
-    "commands, the code style, and the rules for commits and pull requests. Include only facts "
-    "that you find in the repository. Keep the file short.";
 
 // Start a sentence with the name of a setting.
 std::string title(std::string name) {
@@ -100,15 +90,12 @@ bool Session::working() const {
 }
 
 bool Session::known_command(const std::string& name) const {
-    return find_builtin(name, acp) != nullptr || find_option(settings(), name) != nullptr ||
+    return is_builtin(name) || find_option(settings(), name) != nullptr ||
            has_skill(commands, name);
 }
 
 bool Session::allowed_during_turn(const std::string& text) const {
     if (const auto command = parse_request(text)) {
-        if (const auto* builtin = find_builtin(command->name, acp)) {
-            return builtin->use == CommandUse::AnyTime;
-        }
         if (find_option(settings(), command->name) != nullptr) {
             return true;
         }
@@ -130,14 +117,11 @@ bool Session::dispatch() {
     const auto& name = command->name;
     const auto current = settings();
     if (const auto* option = find_option(current, name)) {
-        held = !acp && name != "permissions" && awaits("model/list");
+        held = !acp && awaits("model/list");
         return held || change_setting(*option, command->argument);
     }
     if (acp) {
         return prompt();
-    }
-    if (find_builtin(name, acp) != nullptr) {
-        return codex_command(*command);
     }
     held = awaits("skills/list");
     if (held || has_skill(commands, name) || names_file(name)) {
@@ -162,92 +146,10 @@ std::string Session::input_items() const {
     return items;
 }
 
-bool Session::codex_command(const Request& command) {
-    const auto& name = command.name;
-    const auto& argument = command.argument;
-    const auto context = "{\"threadId\":" + quote(thread);
-    const bool works =
-        name == "compact" || name == "review" ||
-        (name == "goal" && !argument.empty() && argument != "pause" && argument != "clear");
-    // Only a message can change the settings of the server.
-    if (works && !overrides.empty()) {
-        notice("This command uses the earlier settings. Your next message applies the new ones.");
-    }
-    if (name == "compact") {
-        task = Task::Compact;
-        turn_seen = false;
-        return rpc("thread/compact/start", context + "}");
-    }
-    if (name == "review") {
-        task = Task::Review;
-        return rpc("review/start",
-                   context + (argument.empty() ? R"(,"target":{"type":"uncommittedChanges"}})"
-                                               : R"(,"target":{"type":"custom","instructions":)" +
-                                                     quote(argument) + "}}"));
-    }
-    if (name == "init") {
-        std::error_code error;
-        if (std::filesystem::exists(directory + "/AGENTS.md", error)) {
-            accept();
-            notice("AGENTS.md exists in this directory. cjsh did not change it.");
-            return true;
-        }
-        query = init_request;
-        return prompt();
-    }
-    if (name == "fork") {
-        if (goal_active()) {
-            accept();
-            notice("Pause or clear the goal before you copy the conversation.");
-            return true;
-        }
-        return rpc("thread/fork", context + ",\"excludeTurns\":true}");
-    }
-    if (name == "goal") {
-        return goal_command(argument);
-    }
-    if (name == "mcp") {
-        servers.clear();
-        last_cursor.clear();
-        return list_servers();
-    }
-    if (argument.empty()) {
-        accept();
-        notice("Type the new name after /rename.");
-        return true;
-    }
-    changing = {name, argument};
-    return rpc("thread/name/set", context + ",\"name\":" + quote(argument) + "}");
-}
-
-bool Session::goal_command(const std::string& argument) {
-    const auto context = "{\"threadId\":" + quote(thread);
-    if (argument.empty()) {
-        return rpc("thread/goal/get", context + "}");
-    }
-    if (argument == "clear") {
-        return rpc("thread/goal/clear", context + R"(,"origin":"user"})");
-    }
-    // The answer and the event contain the same goal. Print the first one.
-    goal.clear();
-    const bool pause = argument == "pause";
-    const bool objective = !pause && argument != "resume";
-    return rpc("thread/goal/set", context + (objective ? ",\"objective\":" + quote(argument) : "") +
-                                      ",\"status\":" + (pause ? "\"paused\"" : "\"active\"") +
-                                      R"(,"origin":"user"})");
-}
-
-void Session::show_goal(const Value& value, bool always) {
-    if (!value.is('{')) {
-        goal.clear();
-        if (always) {
-            notice("This conversation has no goal.");
-        }
-        return;
-    }
+void Session::show_goal(const Value& value) {
     const auto text =
         "Goal " + words(value["status"].text) + ": " + label_text(value["objective"].text, 200);
-    if (always || text != goal) {
+    if (text != goal) {
         notice(text);
     }
     goal = text;
@@ -255,80 +157,6 @@ void Session::show_goal(const Value& value, bool always) {
 
 bool Session::goal_active() const {
     return goal.rfind("Goal active:", 0) == 0;
-}
-
-bool Session::list_servers(const std::string& cursor) {
-    return rpc("mcpServerStatus/list",
-               "{\"threadId\":" + quote(thread) + R"(,"detail":"toolsAndAuthOnly")" +
-                   (cursor.empty() ? "" : ",\"cursor\":" + quote(cursor)) + "}");
-}
-
-bool Session::command_response(const Value& message) {
-    const auto method = request;
-    const auto& result = message["result"];
-    if (!result.is('{')) {
-        task = Task::None;
-        accept();
-        notice("The harness rejected the command" + reason(message));
-        return true;
-    }
-    if (method == "thread/compact/start") {
-        // The turn has its own event. It can arrive before this answer.
-        awaits_turn = !turn_seen;
-        accept();
-        return true;
-    }
-    if (method == "review/start") {
-        turn = result["turn"]["id"].text;
-        if (turn.empty() || turn.size() > 256) {
-            return fail();
-        }
-        accept();
-        return !cancelling || cancel_turn();
-    }
-    if (method == "mcpServerStatus/list") {
-        for (const auto& server : result["data"].items) {
-            const auto& state = server["runtimeStatus"].text;
-            const auto tools = server["tools"].fields.size();
-            if (servers.size() < 256) {
-                servers.push_back(label_text(server["name"].text) + "  " +
-                                  (state.empty() || state == "connected"
-                                       ? std::to_string(tools) + (tools == 1 ? " tool" : " tools")
-                                       : words(state)));
-            }
-        }
-        const auto& cursor = result["nextCursor"].text;
-        if (!cancelling && !cursor.empty() && cursor.size() <= 1024 && cursor != last_cursor) {
-            last_cursor = cursor;
-            return list_servers(cursor);
-        }
-        accept();
-        notice(servers.empty() ? "The harness has no MCP server." : "MCP servers:");
-        for (const auto& server : servers) {
-            put(std::string(margin, ' ') + agent_text::escape(server));
-        }
-        return true;
-    }
-    accept();
-    if (method == "thread/fork") {
-        const auto& id = result["thread"]["id"].text;
-        if (id.empty() || id.size() > 256) {
-            return fail();
-        }
-        thread = id;
-        goal.clear();
-        codex_opened(result);
-        notice("Continued in a copy of the conversation. Use /resume to open the original.");
-    } else if (method == "thread/name/set") {
-        notice("Renamed the conversation: " + label_text(changing.second));
-    } else if (method == "thread/goal/clear") {
-        goal.clear();
-        notice(result["cleared"].raw == "true" ? "Removed the goal."
-                                               : "This conversation has no goal.");
-    } else {
-        show_goal(result["goal"], method == "thread/goal/get");
-    }
-    return true;
 }
 
 std::vector<Option> Session::settings() const {
@@ -339,16 +167,8 @@ std::vector<Option> Session::settings() const {
         const auto next = overrides.find(name);
         return next == overrides.end() ? current : next->second;
     };
-    std::vector<Option> result = {
-        {"model", value("model", model), {}, {}, {}},
-        {"effort", value("effort", effort), {}, {}, {}},
-        {"permissions",
-         value("permissions", permissions),
-         {{"read-only", "Read files. Ask before edits and network access"},
-          {"auto", "Edit files in this directory. Ask before other access"},
-          {"full-access", "Run all commands without a sandbox or questions"}},
-         {},
-         {}}};
+    std::vector<Option> result = {{"model", value("model", model), {}, {}, {}},
+                                  {"effort", value("effort", effort), {}, {}, {}}};
     for (const auto& item : models) {
         result[0].choices.push_back({item.id, item.description});
     }
@@ -499,23 +319,14 @@ bool Session::apply() {
 std::string Session::turn_overrides() const {
     std::string result;
     for (const auto& [name, value] : overrides) {
-        if (name != "permissions") {
-            result += "," + quote(name) + ":" + quote(value);
-            continue;
-        }
-        const bool all = value == "full-access";
-        result += std::string(",\"approvalPolicy\":") + (all ? "\"never\"" : "\"on-request\"") +
-                  ",\"sandboxPolicy\":" +
-                  (all                    ? R"({"type":"dangerFullAccess"})"
-                   : value == "read-only" ? R"({"type":"readOnly"})"
-                                          : workspace_sandbox);
+        result += "," + quote(name) + ":" + quote(value);
     }
     return result;
 }
 
 void Session::apply_overrides() {
     for (const auto& [name, value] : overrides) {
-        (name == "model" ? model : name == "effort" ? effort : permissions) = value;
+        (name == "model" ? model : effort) = value;
     }
     overrides.clear();
 }

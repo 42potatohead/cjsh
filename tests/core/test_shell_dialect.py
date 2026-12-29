@@ -9856,6 +9856,18 @@ g'''
                     "zmodload zsh/zleparameter; unset widgets", "typeset -A commands",
                     "history[1]=foo", "widgets[new]=bad", "jobstates=(a b)"):
         native("Zsh protects special tables for " + command, command + "; print bad", "", 1, zsh)
+    native("Zsh requires an existing file for autoload -R",
+           'fpath=(); autoload -R absent 2>/dev/null; print "$?:$+functions[absent]"',
+           "1:0\n", flags=zsh)
+    native("Zsh can retry an autoload after a syntax error",
+           'fpath=($PWD); print "if then" > fn; autoload -Uz fn; fn 2>/dev/null; '
+           'print "$?:$+functions[fn]"; print "print repaired" > fn; fn',
+           "1:1\nrepaired\n", flags=zsh)
+    native("Zsh reports a missing file after autoload resolves its path",
+           'fpath=($PWD); print "print stale" > fn; autoload -R fn; rm fn; '
+           'fn 2>/dev/null; print "$?:$+functions[fn]"', "1:1\n", flags=zsh)
+    native("Zsh lists only pending autoloads",
+           'loaded() { :; }; autoload pending; autoload +', "pending\n", flags=zsh)
     native("Zsh keeps the exit code from an EXIT trap at end of input",
            "trap 'exit 5' EXIT; zshexit(){ print hook:$?; }; true", "hook:5\n", 5, zsh)
     native("Zsh preserves the requested status for the hook after an EXIT trap",

@@ -59,6 +59,11 @@ ic_private void history_load_from(history_t* h, const char* fname, long max_entr
     history_load_file(h, fname, max_entries, false);
 }
 
+static const char* history_basename(const char* path) {
+    const char* slash = strrchr(path, '/');
+    return slash == NULL ? path : slash + 1;
+}
+
 ic_private void history_load_file(history_t* h, const char* fname, long max_entries, bool shared) {
     h->shared = shared;
     history_store_release(h->disk_store);
@@ -68,6 +73,7 @@ ic_private void history_load_file(history_t* h, const char* fname, long max_entr
     h->persistence_failed = false;  // An earlier failure does not disable the new storage.
     // The caller can pass the path from ic_history_get_filename().
     const char* previous = h->fname;
+    const struct stat previous_parent = h->parent_status;
     h->fname = NULL;
     mem_free(h->mem, h->file_parent);
     h->file_parent = NULL;
@@ -75,8 +81,12 @@ ic_private void history_load_file(history_t* h, const char* fname, long max_entr
     if (fname != NULL) {
         (void)history_set_filename(h, fname);
     }
-    if (h->session_lines != NULL && (max_entries == 0 || previous == NULL || h->fname == NULL ||
-                                     strcmp(previous, h->fname) != 0)) {
+    // The first write can make realpath resolve a previously relative name.
+    if (h->session_lines != NULL &&
+        (max_entries == 0 || previous == NULL || h->fname == NULL ||
+         previous_parent.st_dev != h->parent_status.st_dev ||
+         previous_parent.st_ino != h->parent_status.st_ino ||
+         strcmp(history_basename(previous), history_basename(h->fname)) != 0)) {
         session_lines_free(h, h->session_lines);
         h->session_lines = NULL;
         h->view_revision++;

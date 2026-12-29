@@ -1114,6 +1114,7 @@ def wait_for_request(shell, root, method, count=1):
 
 def ask(shell, text, reply, key=b"\r"):
     """Send a message or a command, and return the output that ends with the reply."""
+    assert reply not in text, "The typed text already contains this reply."
     start = len(shell.output)
     shell.enter_text(text, key)
     shell.wait_for_normalized(reply, start=start)
@@ -1370,7 +1371,10 @@ def check_completion(binary, root):
         wait_for_request(shell, root, "skills/list")
         start = len(shell.output)
         gate.write(b"S")
+        shell.wait_for_normalized(b"/demo-skill (Show [red]a demo[/])", start=start)
+        start = len(shell.output)
         shell.write(b"skill")
+        shell.wait_for_normalized(b"@@ /skill\n", start=start)
         shell.wait_for_normalized(b"/demo-skill (Show [red]a demo[/])", start=start)
         assert b"disabled-skill" not in shell.output
         shell.write(b"\r")
@@ -1406,6 +1410,20 @@ def check_completion(binary, root):
             shell.pump(0.1)
             assert (b"38;2;255;121;198m" in shell.output[start:]) == known, (text, shell.output[start:])
             shell.write(b"\x15")
+    case = root / "late"
+    case.mkdir()
+    (case / "hold-skills").touch()
+    (case / "notes.txt").touch()
+    with fixture(binary, case) as (shell, gate):
+        # The list arrives after the word. The only match completes, and nothing follows it.
+        shell.write(b"@@ /skill\t")
+        shell.wait_for_normalized(b"Loading completion options...")
+        wait_for_request(shell, case, "skills/list")
+        gate.write(b"S")
+        shell.wait_for_normalized(b"@@ /demo-skill ")
+        shell.write(b"now\r")
+        shell.wait_for_normalized(b"received turn 1")
+        assert wait_for_request(shell, case, "turn/start")["input"][0]["text"] == "$demo-skill now"
     case = root / "acp"
     case.mkdir()
     (case / "hold-commands").touch()
@@ -1572,8 +1590,9 @@ def check_acp_settings(binary, root):
 def check_new_applies_settings(binary, root):
     (root / "options.json").write_text(json.dumps(acp_options()))
     with fixture(binary, root, protocol="acp") as (shell, gate):
-        for command in (b"/model lab/small", b"/mode plan", b"/style brief"):
-            ask(shell, b"@@ " + command, command.split()[1])
+        for command, notice in ((b"/model lab/small", b"Model: lab/small"),
+                                (b"/mode plan", b"Mode: plan"), (b"/style brief", b"Style: brief")):
+            ask(shell, b"@@ " + command, notice)
             shell.run_command(b"true")
         # The next server starts with other values, and it does not offer one of them.
         saved = acp_options()

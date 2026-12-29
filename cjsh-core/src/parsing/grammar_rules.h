@@ -109,7 +109,7 @@ struct ZshModifier {
 
 ZshModifier zsh_modifier(std::string_view text);
 // Read a parenthesized flag list. Leave the parameter name at the start of expr.
-std::string_view zsh_parameter_flags(std::string_view& expr);
+std::string_view zsh_parameter_flags(std::string_view& expr, bool* indirect = nullptr);
 struct ZshParameterPrefix {
     size_t size = 0;
     std::optional<bool> split;

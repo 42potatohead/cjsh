@@ -32,7 +32,9 @@
 #include <charconv>
 #include <cstddef>
 #include <iterator>
+#include <optional>
 #include <string_view>
+#include <system_error>
 
 #include "shell.h"
 #include "shell_dialect.h"

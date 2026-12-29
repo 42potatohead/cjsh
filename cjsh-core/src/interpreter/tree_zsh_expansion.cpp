@@ -293,8 +293,9 @@ std::string visible_zsh_parameter(std::string_view text) {
                 }
                 if (wc >= 0x100) {
                     char escape[11];
-                    std::snprintf(escape, sizeof(escape), wc < 0x10000 ? "\\u%04x" : "\\U%08x",
-                                  static_cast<unsigned>(wc));
+                    (void)std::snprintf(escape, sizeof(escape),
+                                        wc < 0x10000 ? "\\u%04x" : "\\U%08x",
+                                        static_cast<unsigned>(wc));
                     out += escape;
                     text.remove_prefix(length);
                     continue;

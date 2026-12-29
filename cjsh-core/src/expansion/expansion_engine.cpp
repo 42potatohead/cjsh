@@ -36,6 +36,7 @@
 #include <cctype>
 #include <cerrno>
 #include <clocale>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
@@ -580,7 +581,7 @@ struct BraceRange {
     long long last = 0;
     long long step = 1;
     size_t width = 0;
-    enum class Type {
+    enum class Type : std::uint8_t {
         Number,
         Byte,
         Character

@@ -37,12 +37,14 @@
 #include <ios>
 #include <locale>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 
+#include "agent_commands.h"
 #include "agent_history.h"
 #include "agent_json.h"
 #include "agent_review.h"
@@ -130,19 +132,22 @@ std::string cost_text(const Value& cost) {
     return result.str();
 }
 
-void read_acp_options(const Value& options, std::string& model, std::string& effort) {
-    // Each ACP update replaces the complete set of options.
-    effort.clear();
-    for (const auto& option : options.items) {
-        const auto& category = option["category"].text;
-        const auto& id = option["id"].text;
-        const auto& value = option["currentValue"].text;
-        if ((category == "model" || id == "model") && !value.empty()) {
-            model = brief(value);
-        } else if (category == "thought_level" || id == "thought_level" || id == "effort") {
-            effort = brief(value);
-        }
+// Name the permission setting that matches the policies of a Codex conversation.
+std::string permission_name(const std::string& policy, const std::string& sandbox) {
+    if (sandbox.empty()) {
+        return {};
     }
+    return policy == "never" && sandbox == "dangerFullAccess"      ? "full-access"
+           : policy == "on-request" && sandbox == "workspaceWrite" ? "auto"
+           : policy == "on-request" && sandbox == "readOnly"       ? "read-only"
+                                                                   : "custom";
+}
+
+bool runs_command(const std::string& method) {
+    static const std::set<std::string> methods = {
+        "thread/compact/start", "review/start",    "thread/fork",       "thread/name/set",
+        "thread/goal/get",      "thread/goal/set", "thread/goal/clear", "mcpServerStatus/list"};
+    return methods.count(method) != 0;
 }
 }  // namespace
 
@@ -153,7 +158,7 @@ std::string working_directory() {
 }
 
 bool Session::busy() const {
-    return !failed && (!turn.empty() || !request.empty());
+    return !failed && (!turn.empty() || !request.empty() || !query.empty() || awaits_turn);
 }
 
 std::string Session::stats(bool compact) const {
@@ -164,11 +169,14 @@ std::string Session::stats(bool compact) const {
         }
         result += field;
     };
-    if (!model.empty() && !thread.empty() && request != "session/set_model") {
-        add((compact ? "" : "Model ") + brief(model));
-    }
-    if (!effort.empty()) {
-        add((compact ? "" : "Effort ") + effort);
+    // The settings are not certain until the conversation opens.
+    if (!thread.empty() && !applying) {
+        for (const auto& [name, value] :
+             {std::pair("Model ", brief(model)), {"Effort ", effort}, {"Mode ", mode}}) {
+            if (!value.empty()) {
+                add((compact ? "" : name) + value);
+            }
+        }
     }
     if (!tokens.empty()) {
         if (acp) {
@@ -209,10 +217,13 @@ Display Session::snapshot() const {
     } else if (!pending.empty()) {
         display.action = "Review";
         display.detail = review_key + " (" + std::to_string(pending.size()) + " pending)";
+    } else if (task != Task::None && action.empty()) {
+        display.action = task == Task::Compact ? "Compacting" : "Reviewing";
     } else if (turn.empty()) {
         display.action = !resume_id.empty() && thread.empty() ? "Resuming"
                          : listing                            ? "Listing sessions"
-                                                              : "Starting";
+                         : !thread.empty() && !applying && request != "turn/start" ? "Working"
+                                                                                   : "Starting";
     } else if (!action.empty()) {
         display.action = action;
         display.detail = preview.empty() ? detail : preview;
@@ -334,12 +345,16 @@ void Session::reject() {
     if (!entry.empty()) {
         draft = std::move(entry);
         entry.clear();
-        query.clear();
         notice("Press " + review_key + " on an empty prompt to recover your draft.");
     }
+    query.clear();
     request.clear();
     request_id.clear();
+    held = false;
+    warming = false;
     if (turn.empty()) {
+        task = Task::None;
+        awaits_turn = false;
         cancelling = false;
     }
 }
@@ -389,9 +404,10 @@ bool Session::prompt() {
         }
         return true;
     }
-    std::string params = "{\"threadId\":" + quote(thread) +
-                         ",\"input\":[{\"type\":\"text\",\"text\":" + quote(query) + "} ]";
-    if (!turn.empty()) {
+    std::string params = "{\"threadId\":" + quote(thread) + ",\"input\":[" + input_items() + "]";
+    if (turn.empty()) {
+        params += turn_overrides();
+    } else {
         params += ",\"expectedTurnId\":" + quote(turn);
     }
     return rpc(turn.empty() ? "turn/start" : "turn/steer", params + "}");
@@ -405,6 +421,9 @@ void Session::accept() {
     query.clear();
     request.clear();
     request_id.clear();
+    if (turn.empty() && !awaits_turn) {
+        cancelling = false;
+    }
 }
 
 void Session::finish_turn(const std::string& status) {
@@ -421,8 +440,31 @@ void Session::finish_turn(const std::string& status) {
                                     duration_text(static_cast<long>(elapsed.count()))));
     resumed = false;
     turn.clear();
+    active_turn.clear();
+    interrupted_turn.clear();
+    task = Task::None;
     cancelling = false;
     interrupt_id.clear();
+}
+
+bool Session::current_turn(const std::string& id) const {
+    return !turn.empty() && (id == turn || (!active_turn.empty() && id == active_turn));
+}
+
+bool Session::turn_started(const std::string& id) {
+    if (id.empty() || id.size() > 256) {
+        return true;
+    }
+    active_turn = id;
+    turn_seen = true;
+    if (turn.empty() && request != "turn/start" && request != "review/start") {
+        turn = id;
+        awaits_turn = false;
+        if (task == Task::None) {
+            started = std::chrono::steady_clock::now();
+        }
+    }
+    return turn.empty() || !cancelling || interrupted_turn == id || cancel_turn();
 }
 
 bool Session::cancel_turn() {
@@ -430,20 +472,29 @@ bool Session::cancel_turn() {
         return send("{\"method\":\"session/cancel\",\"params\":{\"sessionId\":" + quote(thread) +
                     "}}");
     }
+    // A review accepts an interrupt only after it starts its own turn.
+    if (task == Task::Review && active_turn.empty()) {
+        return true;
+    }
+    interrupted_turn = active_turn.empty() ? turn : active_turn;
     interrupt_id = std::to_string(++sequence);
     return send("{\"id\":" + interrupt_id +
                 ",\"method\":\"turn/interrupt\",\"params\":{\"threadId\":" + quote(thread) +
-                ",\"turnId\":" + quote(turn) + "}}");
+                ",\"turnId\":" + quote(interrupted_turn) + "}}");
 }
 
 bool Session::ready() {
     request.clear();
     request_id.clear();
+    warming = false;
+    if (std::exchange(renewed, false)) {
+        notice("Started a new conversation.");
+    }
     if (cancelling) {
         reject();
         return true;
     }
-    return query.empty() || prompt();
+    return query.empty() || dispatch();
 }
 
 bool Session::open() {
@@ -581,6 +632,9 @@ bool Session::acp_response(const Value& message) {
         }
         return true;
     }
+    if (request.rfind("session/set_", 0) == 0) {
+        return setting_response(message);
+    }
     if (!result.is('{')) {
         if (message["error"]["code"].raw == "-32000") {
             notice("Sign in to the harness before you start a session.");
@@ -634,9 +688,10 @@ bool Session::acp_response(const Value& message) {
         notice("The harness did not list this session in the current directory.");
         return fail();
     }
-    if (request == "session/set_model") {
-        return ready();
-    }
+    return acp_opened(result);
+}
+
+bool Session::acp_opened(const Value& result) {
     const auto& returned_id = result["sessionId"].text;
     if ((!returned_id.empty() && !resume_id.empty() && returned_id != resume_id) ||
         (!result["cwd"].text.empty() && !same_directory(result["cwd"].text))) {
@@ -650,23 +705,23 @@ bool Session::acp_response(const Value& message) {
     if (!resume_id.empty()) {
         recap();
     }
-    const auto& models = result["models"];
-    auto current = models["currentModelId"].text;
-    read_acp_options(result["configOptions"], current, effort);
-    if (model.empty()) {
-        model = brief(current);
-    } else if (model != current) {
-        const auto& available = models["availableModels"].items;
-        if (std::none_of(available.begin(), available.end(),
-                         [&](const Value& option) { return option["modelId"].text == model; })) {
-            notice("The harness did not offer the requested model.");
-            return fail();
-        }
-        effort.clear();
-        return rpc("session/set_model",
-                   "{\"sessionId\":" + quote(thread) + ",\"modelId\":" + quote(model) + "}");
+    options = acp_config_options(result["configOptions"]);
+    add_acp_legacy_options(result, options);
+    read_settings();
+    opened = std::chrono::steady_clock::now();
+    // The model can change the other values that the harness offers.
+    unapplied.clear();
+    if (const auto choice = selected.find("model"); choice != selected.end()) {
+        unapplied.push_back(*choice);
+    } else if (!config.model.empty()) {
+        unapplied.emplace_back("model", config.model);
     }
-    return ready();
+    for (const auto& choice : selected) {
+        if (choice.first != "model") {
+            unapplied.push_back(choice);
+        }
+    }
+    return apply();
 }
 
 bool Session::can_list() {
@@ -679,12 +734,19 @@ bool Session::can_list() {
 
 bool Session::acp_event(const Value& params) {
     const auto& session = params["sessionId"].text;
+    const auto& update = params["update"];
+    const auto& kind = update["sessionUpdate"].text;
+    // A server can send its commands before it answers session/new.
+    if (kind == "available_commands_update" &&
+        (session == thread || (thread.empty() && !request.empty()))) {
+        commands = acp_commands(update["availableCommands"]);
+        commands_known = true;
+        return true;
+    }
     const bool restoring = thread.empty() && !resume_id.empty() && request == restore_method;
     if (session.empty() || session != (restoring ? resume_id : thread)) {
         return true;
     }
-    const auto& update = params["update"];
-    const auto& kind = update["sessionUpdate"].text;
     if (kind == "usage_update") {
         const auto used = count_text(update["used"]);
         const auto size = count_text(update["size"]);
@@ -698,17 +760,16 @@ bool Session::acp_event(const Value& params) {
         return true;
     }
     if (kind == "config_option_update") {
-        read_acp_options(update["configOptions"], model, effort);
+        replace_options(update["configOptions"]);
         return true;
     }
-    if (kind == "available_commands_update") {
-        commands.clear();
-        for (const auto& command : update["availableCommands"].items) {
-            const auto& name = command["name"].text;
-            if (!name.empty() && commands.size() + name.size() < 2048) {
-                commands += " /" + name;
+    if (kind == "current_mode_update") {
+        for (auto& option : options) {
+            if (option.method == "session/set_mode") {
+                option.current = update["currentModeId"].text;
             }
         }
+        read_settings();
         return true;
     }
     if (restoring) {
@@ -791,8 +852,14 @@ bool Session::response(const Value& message) {
         interrupt_id.clear();
         return true;
     }
+    if (const auto lookup = lookups.extract(std::string(id)); !lookup.empty()) {
+        return lookup_response(lookup.mapped(), result);
+    }
     if (id != request_id) {
         return true;
+    }
+    if (runs_command(request)) {
+        return command_response(message);
     }
     if (request == "thread/turns/list") {
         // An older server does not have this method. The conversation still continues.
@@ -825,7 +892,8 @@ bool Session::response(const Value& message) {
         return fail();
     }
     if (request == "initialize") {
-        if (!send(R"({"method":"initialized","params":{}})")) {
+        if (!send(R"({"method":"initialized","params":{}})") || !look_up("skills/list") ||
+            !look_up("model/list")) {
             return false;
         }
         return listing ? list() : resume_id.empty() ? open() : restore();
@@ -853,9 +921,8 @@ bool Session::response(const Value& message) {
             notice("The harness did not select the requested model.");
             return fail();
         }
-        model = result["model"].text.substr(0, 256);
-        effort = brief(result["reasoningEffort"].text);
         thread = id;
+        codex_opened(result);
         // Read the initial limits once. The turn does not wait for the account response.
         if (primary.empty() && secondary.empty()) {
             limits_id = std::to_string(++sequence);
@@ -873,6 +940,7 @@ bool Session::response(const Value& message) {
         if (turn.empty() || turn.size() > 256) {
             return fail();
         }
+        apply_overrides();
         accept();
         // The user can interrupt before the turn has an ID.
         return !cancelling || cancel_turn();
@@ -884,6 +952,22 @@ bool Session::response(const Value& message) {
     }
     accept();
     return true;
+}
+
+void Session::codex_opened(const Value& result) {
+    model = result["model"].text.substr(0, 256);
+    effort = brief(result["reasoningEffort"].text);
+    const auto& sandbox = result["sandbox"];
+    permissions = permission_name(result["approvalPolicy"].text, sandbox["type"].text);
+    if (sandbox["type"].text == "workspaceWrite") {
+        // Keep the directories and the network access of the user's configuration.
+        workspace_sandbox = sandbox.raw;
+    }
+    for (const auto& [name, value] : selected) {
+        if (value != (name == "model" ? model : name == "effort" ? effort : permissions)) {
+            overrides[name] = value;
+        }
+    }
 }
 
 bool Session::answer(const Review& review, const std::string& result) {
@@ -917,8 +1001,9 @@ bool Session::requested(const Value& message) {
         return send("{\"id\":" + review.id +
                     R"(,"error":{"code":-32601,"message":"Unsupported request"}})");
     }
-    const bool matches = acp ? params["sessionId"].text == thread
-                             : params["turnId"].text == turn && params["threadId"].text == thread;
+    const bool matches =
+        acp ? params["sessionId"].text == thread
+            : current_turn(params["turnId"].text) && params["threadId"].text == thread;
     if (turn.empty() || cancelling || !matches || review.choices.empty() ||
         review.summary.size() > max_line / 2) {
         line("cjsh cancelled an unsupported or stale request.");
@@ -1026,6 +1111,9 @@ bool Session::event(const std::string& method, const Value& params) {
         update_limits(params["rateLimits"]);
         return true;
     }
+    if (!acp && method == "skills/changed") {
+        return request == "initialize" || look_up("skills/list");
+    }
     if (!acp && (thread.empty() || params["threadId"].text != thread)) {
         return true;
     }
@@ -1044,9 +1132,22 @@ bool Session::event(const std::string& method, const Value& params) {
     if (method == "thread/settings/updated") {
         const auto& settings = params["threadSettings"];
         if (!settings["model"].text.empty()) {
-            model = brief(settings["model"].text);
+            model = settings["model"].text.substr(0, 256);
         }
         effort = brief(settings["effort"].text);
+        permissions = permission_name(settings["approvalPolicy"].text,
+                                      settings["sandboxPolicy"]["type"].text);
+        return true;
+    }
+    if (method == "turn/started") {
+        return turn_started(params["turn"]["id"].text);
+    }
+    if (method == "thread/goal/updated") {
+        show_goal(params["goal"], false);
+        return true;
+    }
+    if (method == "thread/goal/cleared") {
+        goal.clear();
         return true;
     }
     if (method == "turn/completed" && !turn.empty() && params["turn"]["id"].text == turn) {
@@ -1054,14 +1155,15 @@ bool Session::event(const std::string& method, const Value& params) {
         return true;
     }
     // The server also sends the earlier usage after it resumes a thread.
-    if (method == "thread/tokenUsage/updated" && (turn.empty() || turn == params["turnId"].text)) {
+    if (method == "thread/tokenUsage/updated" &&
+        (turn.empty() || current_turn(params["turnId"].text))) {
         const auto count = count_text(params["tokenUsage"]["total"]["totalTokens"]);
         if (!count.empty()) {
             tokens = count;
         }
         return true;
     }
-    if (turn.empty() || turn != params["turnId"].text) {
+    if (!current_turn(params["turnId"].text)) {
         return true;
     }
     if (method == "model/rerouted" && !params["toModel"].text.empty()) {
@@ -1099,6 +1201,8 @@ bool Session::event(const std::string& method, const Value& params) {
             start_tool(id, "Running", item["tool"].text);
         } else if (type == "webSearch") {
             start_tool(id, "Searching", item["query"].text);
+        } else if (type == "contextCompaction") {
+            activity(id, "Compacting");
         } else if (type == "reasoning") {
             activity({}, {});
         }
@@ -1120,6 +1224,8 @@ bool Session::event(const std::string& method, const Value& params) {
             command_result(id, item);
         } else if (type == "webSearch") {
             tool_result(id, item, "Searched for", item["query"].text);
+        } else if (type == "contextCompaction") {
+            tool_result(id, item, "Compacted", "the conversation");
         } else if (type == "mcpToolCall" || type == "dynamicToolCall" ||
                    type == "collabAgentToolCall") {
             tool_result(id, item, "Ran", item["tool"].text);

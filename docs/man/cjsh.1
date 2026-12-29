@@ -355,6 +355,7 @@ In the example, type
 before a message or press
 .B Alt+G
 to send the current buffer.
+When you type the prefix, cjsh adds a space after it.
 The first message starts the server in the current directory.
 The server keeps that directory after you change directories.
 Only the first line of each reply shows the local time.
@@ -365,6 +366,20 @@ The status line shows the current activity and elapsed time.
 The next line shows the model, reasoning effort and usage figures
 that the server supplies.
 When the turn ends, cjsh prints these figures below the reply.
+.PP
+The server reads the same rules, skills and MCP configuration as its CLI.
+Type
+.B /
+after the prefix and press
+.B Tab
+to see the commands and the skills of the server.
+Use
+.B /model
+to select a model,
+.B /new
+to start a new conversation, and
+.B /status
+to inspect the current one.
 .PP
 Press
 .B Alt+V

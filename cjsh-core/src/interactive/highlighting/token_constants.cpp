@@ -89,6 +89,7 @@ const std::unordered_map<std::string, std::string>& default_styles() {
         {"unknown-command", "color=#FFFFFF underline underline-color=#FF0000"},
         {"agent-prefix", "bold color=#8BE9FD"},
         {"agent-request", "color=#F8F8F2"},
+        {"agent-command", "bold color=#FF79C6"},
         {"agent-name", "bold color=#BD93F9"},
         {"agent-heading", "bold color=#8BE9FD"},
         {"agent-strong", "bold"},

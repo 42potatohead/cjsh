@@ -33,13 +33,16 @@
 #include <unistd.h>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "agent_commands.h"
 #include "agent_history.h"
 #include "agent_review.h"
 #include "agent_session.h"
@@ -85,8 +88,47 @@ struct Session : Transcript {
     std::string query, entry, draft;
     const bool acp;
     const bool steering;
-    std::string model, effort;
-    std::string restore_method, last_cursor, commands;
+    std::string model, effort, mode, permissions;
+    std::string restore_method, last_cursor;
+    // The slash commands of an ACP server, or the skills of Codex.
+    std::vector<Command> commands;
+    bool commands_known{false};
+    // The settings of an ACP server, and the models of Codex.
+    std::vector<Option> options;
+    std::vector<CodexModel> models;
+    // The settings that the user selected. A new conversation uses them again.
+    std::map<std::string, std::string> selected;
+    // The settings that cjsh applies before the first message.
+    std::deque<std::pair<std::string, std::string>> unapplied;
+    bool applying{false};
+    // The setting that the server changes now.
+    std::pair<std::string, std::string> changing;
+    // The settings that the next message to Codex changes.
+    std::map<std::string, std::string> overrides;
+    std::string workspace_sandbox{R"({"type":"workspaceWrite"})"};
+    // The setting that awaits a choice from a menu.
+    std::string asking;
+    // Codex requests that run beside a turn. A message with a command waits for them.
+    std::map<std::string, std::string> lookups;
+    bool held{false};
+    // Tab started this server. It has no message yet.
+    bool warming{false};
+    // The user asked for a new conversation.
+    bool renewed{false};
+    std::chrono::steady_clock::time_point opened;
+    // A server task that starts its own turn.
+    enum class Task : std::uint8_t {
+        None,
+        Compact,
+        Review
+    };
+    Task task{Task::None};
+    bool turn_seen{false};
+    bool awaits_turn{false};
+    // Codex gives the turn inside a review another ID. Only that ID accepts an interrupt.
+    std::string active_turn, interrupted_turn;
+    std::string goal;
+    std::vector<std::string> servers;
     // The sessions that the harness can resume, and the state of the picker.
     std::vector<SavedSession> saved;
     std::string saved_title;
@@ -121,6 +163,8 @@ struct Session : Transcript {
     size_t confirm_choice{0};
 
     bool busy() const;
+    // Report whether the server works on a request of the user.
+    bool working() const;
     std::string stats(bool compact = false) const;
     Display snapshot() const;
     void activity(std::string_view id, std::string_view name, std::string_view description = {});
@@ -141,9 +185,52 @@ struct Session : Transcript {
     void accept();
     void finish_turn(const std::string& status);
     bool cancel_turn();
+    bool current_turn(const std::string& id) const;
+    // Follow a turn that the server started, such as a review or the next step of a goal.
+    bool turn_started(const std::string& id);
+    // Read the state of a new conversation. Then apply the selected settings.
+    bool acp_opened(const agent_json::Value& result);
+    void codex_opened(const agent_json::Value& result);
 
     // The session has a conversation. Send the first message, if there is one.
     bool ready();
+
+    // Send the message, or run the command that it contains.
+    bool dispatch();
+    // Report whether the server can accept this message during a turn.
+    bool allowed_during_turn(const std::string& text) const;
+    // Report whether this text starts with a command that the harness or cjsh supplies.
+    bool known_command(const std::string& name) const;
+    bool codex_command(const Request& command);
+    bool command_response(const agent_json::Value& message);
+    // The server starts more turns while a goal is active.
+    bool goal_active() const;
+    bool goal_command(const std::string& argument);
+    void show_goal(const agent_json::Value& value, bool always);
+    bool list_servers(const std::string& cursor = {});
+
+    // Return the settings with their current values.
+    std::vector<Option> settings() const;
+    bool change_setting(const Option& option, const std::string& text);
+    bool send_setting(const Option& option, const std::string& value);
+    bool setting_response(const agent_json::Value& message);
+    // Apply the selected settings to a new conversation, one at a time.
+    bool apply();
+    void read_settings();
+    void replace_options(const agent_json::Value& list);
+    std::string turn_overrides() const;
+    // Record that the server accepted the changed settings.
+    void apply_overrides();
+    std::string input_items() const;
+
+    // Ask Codex for its skills and models. The conversation does not wait for the answers.
+    bool look_up(const std::string& method, const std::string& cursor = {});
+    bool lookup_response(const std::string& method, const agent_json::Value& result);
+    // Report whether the list of commands can still change soon.
+    bool loading() const;
+
+    // Forget the conversation and start a new one on the same server.
+    bool renew();
 
     // Start a new conversation.
     bool open();

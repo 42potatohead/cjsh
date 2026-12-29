@@ -919,6 +919,14 @@ void initialize_isocline() {
                    (!submit || agent_mode::handle_runoff_key(IC_KEY_ENTER));
         },
         nullptr);
+    ic_set_typed_text_callback(
+        [](const char* input, size_t cursor, const char* typed, void*) -> const char* {
+            static std::string text;
+            auto spaced = agent_mode::space_after_prefix(input, cursor, typed);
+            text = std::move(spaced).value_or("");
+            return spaced ? text.c_str() : nullptr;
+        },
+        nullptr);
     ic_set_readline_event_callback(handle_readline_event, nullptr);
     ic_set_command_palette_entry_handler(handle_command_palette_entry, nullptr);
     refresh_command_palette_entries();

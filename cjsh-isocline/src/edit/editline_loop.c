@@ -1018,16 +1018,9 @@ edit_loop_entry:
                             edit_insert_char(env, &eb, '\n');
                         }
                         break;
-                    default: {
-                        char chr;
-                        unicode_t uchr;
-                        if (code_is_ascii_char(c, &chr)) {
-                            edit_insert_char(env, &eb, chr);
-                        } else if (code_is_unicode(c, &uchr)) {
-                            edit_insert_unicode(env, &eb, uchr);
-                        }
+                    default:
+                        (void)edit_insert_typed(env, &eb, c);
                         break;
-                    }
                 }
             }
 

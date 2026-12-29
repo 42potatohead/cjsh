@@ -144,6 +144,21 @@ static const char* paste_status_callback(const char* input, void* arg) {
     return NULL;
 }
 
+// Replace "#" with a longer text, ignore "!", and accept other text after a check of the input.
+static const char* typed_text_callback(const char* input, size_t cursor, const char* typed,
+                                       void* arg) {
+    bool* valid = (bool*)arg;
+    if (cursor > strlen(input) || strlen(typed) == 0) {
+        *valid = false;
+    }
+    if (strcmp(typed, "é") == 0) {
+        // The text before the cursor contains the earlier replacement.
+        *valid = *valid && cursor == 6 && strncmp(input, "<hash>", 6) == 0;
+        return "e";
+    }
+    return strcmp(typed, "#") == 0 ? "<hash>" : strcmp(typed, "!") == 0 ? "" : NULL;
+}
+
 static void queue_test_notifications(void) {
     if (!ic_queue_notification("NOTICE-ONE [b]\n") || !ic_queue_notification("NOTICE-TWO")) {
         exit(9);
@@ -874,6 +889,16 @@ static int run_case(const char* scenario) {
         ic_print_prompt("pty", true);
         ic_term_write("\n");
         emit_result("printed");
+        return 0;
+    }
+
+    if (strcmp(scenario, "typed_text_callback") == 0) {
+        bool valid = true;
+        ic_set_typed_text_callback(typed_text_callback, &valid);
+        char* line = ic_readline("pty> ", NULL, NULL);
+        ic_set_typed_text_callback(NULL, NULL);
+        emit_result(valid ? line : "invalid-callback");
+        ic_free(line);
         return 0;
     }
 

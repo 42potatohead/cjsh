@@ -58,6 +58,7 @@ struct Display {
     bool interruptible{false};
 };
 
+// Send a message or run its slash command. Return false to keep the input for the user.
 bool submit(Config& options, const std::string& query, const std::string& entry);
 // Load a saved session, or list the saved sessions if the ID is empty. Return an error message.
 std::string resume(Config& options, const std::string& id);
@@ -77,6 +78,24 @@ bool interrupt_recent();
 // Return the running session that the user used last, or an empty name.
 std::string recent(const std::vector<std::string>& names);
 std::string status(const std::string& name);
+
+struct Completion {
+    std::string text;
+    std::string description;
+};
+
+// List the words that can follow a slash, or the skills that can follow a dollar sign.
+std::vector<Completion> command_names(const Config& options);
+std::vector<Completion> skill_names(const Config& options);
+// List the values of a command, such as the models for `/model`.
+std::vector<Completion> command_values(const Config& options, const std::string& name);
+// Report whether the user can run this command now. cjsh cannot know the commands of a server
+// that does not run.
+bool known_command(const Config& options, const std::string& name);
+
+// Start the server without a message if it does not run. Report whether its commands load.
+bool load_commands(Config& options);
+bool loading_commands(const std::string& name);
 bool busy();
 bool owns_child(pid_t pid);
 void check_child_exit();

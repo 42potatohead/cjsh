@@ -1294,6 +1294,15 @@ void ic_set_insertion_braces(const char* brace_pairs);
 typedef bool(ic_literal_input_fun_t)(const char* input, bool submit, void* arg);
 void ic_set_literal_input_callback(ic_literal_input_fun_t* callback, void* arg);
 
+/// Return the text to insert in place of the UTF-8 text that the user typed, or NULL to insert
+/// \a typed without a change. An empty string inserts nothing. The editor copies the result
+/// before it calls the callback again.
+/// \a input is the text before the change, and \a cursor is a byte offset in it.
+/// The editor makes one undo step of each result. It does not call this for pasted text.
+typedef const char*(ic_typed_text_fun_t)(const char* input, size_t cursor, const char* typed,
+                                         void* arg);
+void ic_set_typed_text_callback(ic_typed_text_fun_t* callback, void* arg);
+
 /// Register or update a fish-style abbreviation.
 /// Abbreviations expand when the trigger is followed by a space, newline, or when
 /// submitting the line. The trigger must not contain whitespace.

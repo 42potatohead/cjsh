@@ -127,7 +127,7 @@ assignment-value  command-substitution  arithmetic  heredoc-delimiter
 function-definition  history-expansion
 agent-prefix  agent-request  agent-name  agent-heading  agent-strong
 agent-emphasis  agent-code  agent-link  agent-quote  agent-marker
-agent-dim  agent-success  agent-failure
+agent-dim  agent-success  agent-failure  agent-command
 ic-prompt  ic-hint  ic-error  ic-info  ic-emphasis
 ic-source  ic-diminish  ic-bracematch  ic-whitespace-char
 ic-linenumbers  ic-linenumber-current
@@ -406,6 +406,7 @@ You can configure all three. See [Use several sessions](#use-several-sessions).
 
 The first message starts the server in the current directory. Startup and noninteractive commands do not start it.
 With the Codex example, type `@@` before a message or press `Alt+G` to send the current buffer.
+When you type the prefix, cjsh adds a space after it. If you also type the space, cjsh keeps one.
 The following requests use one conversation.
 
 ```text
@@ -438,6 +439,62 @@ cjsh reports excess output that it omits.
     The server inherits the environment and can read or change files under its own policy.
     It can run a tool without asking cjsh for approval. Check the server policy before you send a prompt.
     Avoid editing the same files as the agent.
+
+### Use commands, skills and files
+
+The server reads the same user and project configuration as its CLI.
+Your rules, skills, MCP servers, permission policy and login apply to the messages that you send from cjsh.
+
+Type these forms after the prefix. Press `Tab` to see the available names with their descriptions.
+
+| Text | Effect |
+| --- | --- |
+| `/name` | Run a command or a skill of the server, or one of the commands below. |
+| `$name` | Mention a Codex skill in a message. |
+| `@path` | Complete the path of a file in a message. |
+
+```text
+@@ /review Check the error paths
+@@ /model small
+@@ $release Prepare the notes for @CHANGELOG.md
+```
+
+If no server runs, `Tab` after `/` starts it in the current directory and waits for its commands.
+`Tab` starts no conversation with Codex. An ACP server supplies its commands only after cjsh opens a conversation.
+A path such as `/usr/bin` at the start of a message stays text.
+
+cjsh supplies these commands for every server. They replace server commands with the same name.
+
+| Command | Effect |
+| --- | --- |
+| `/new`, `/clear` | Start a new conversation in the current directory. Keep the model and the other settings that you selected. |
+| `/resume` | [Choose a saved session](#resume-a-saved-session) of this directory. |
+| `/status` | Show the directory, the settings, the usage and the conversation ID. |
+| `/quit`, `/exit` | End the session and keep the shell. |
+
+These commands change a setting. Without a value, each command opens a menu if the server supplies the choices.
+
+| Command | Server | Effect |
+| --- | --- | --- |
+| `/model` | All | Select a model. |
+| `/effort` | Codex, and ACP servers that offer it | Select the reasoning effort. |
+| `/permissions` | Codex | Select `read-only`, `workspace-write` or `full-access`. |
+| `/mode` and other names | ACP servers that offer them | Select a mode, such as `plan`, or another setting of the server. |
+
+Codex applies a new setting with your next message. ACP servers apply it immediately.
+
+An ACP server supplies the rest of its commands. Codex App Server supplies its skills and models, but no list of commands.
+cjsh adds these commands for Codex:
+
+| Command | Effect |
+| --- | --- |
+| `/compact` | Summarize the conversation to free context. |
+| `/review [INSTRUCTIONS]` | Review the uncommitted changes, or follow your instructions. |
+| `/init` | Write an `AGENTS.md` file for this directory. cjsh does not replace an existing file. |
+| `/goal [TEXT]` | Set a goal. Without text, show it. Use `pause`, `resume` or `clear` to control it. |
+| `/fork` | Continue in a copy of the conversation. |
+| `/rename NAME` | Give the saved session a name. |
+| `/mcp` | List the MCP servers and the number of their tools. |
 
 ### Read formatted replies
 
@@ -504,7 +561,8 @@ Repeat `exit` immediately to confirm. Use `exit --force` or `exit -f` to skip th
 An idle conversation does not trigger this warning. `cjshopt exit-confirmation never` disables it.
 
 The session keeps its original directory after `cd`. cjsh shows that directory when it differs.
-Stop the session before you switch projects or change its settings.
+Use `/new` to start a conversation in the current directory.
+Stop the session before you change its `cjshopt` settings.
 
 ### Resume a saved session
 
@@ -591,8 +649,15 @@ cjsh displays single-choice questions separately and declines unsupported forms,
 | [Antigravity ACP](https://antigravity.google/docs/ide/extensions/acp/) 1.6.4 | Enable `--steer` to send a message to the current turn. | List and resume saved CLI sessions. The test server ran workspace commands without an approval request. |
 | Other [ACP servers](https://agentclientprotocol.com/protocol/v1/prompt-turn) | Check the server before you enable `--steer`. | Require ACP v1 over standard input and output. Resume requires a directory listing and load or resume support. |
 
-cjsh summarizes tools and file changes from the events that the server supplies. The native CLI retains its full-screen panels and pickers.
-Use the native CLI for attachments and other interactive forms. cjsh offers no ACP client file or terminal services.
+cjsh summarizes tools and file changes from the events that the server supplies. The native CLI retains its full-screen panels.
+Use the native CLI for these features:
+
+- Image attachments
+- The plan mode of Codex, which its stable protocol does not offer
+- Questions that need free text or more than one answer, and forms of MCP servers
+- Codex commands that this page does not list
+
+cjsh offers no ACP client file or terminal services.
 
 ## Open the buffer in a browser
 

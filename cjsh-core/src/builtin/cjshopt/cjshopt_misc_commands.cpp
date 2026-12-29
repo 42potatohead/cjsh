@@ -70,6 +70,9 @@ std::string style_preview_sample(const std::string& token_type) {
     if (token_type == "agent-request") {
         return "list files changed today";
     }
+    if (token_type == "agent-command") {
+        return "/review";
+    }
     if (token_type == "agent-name") {
         return "[work]";
     }

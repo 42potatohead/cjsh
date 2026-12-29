@@ -180,6 +180,8 @@ struct ic_env_s {
     ic_abbreviation_entry_t* abbreviations;
     ic_literal_input_fun_t* literal_input;
     void* literal_input_arg;
+    ic_typed_text_fun_t* typed_text;
+    void* typed_text_arg;
     ssize_t abbreviation_count;
     ssize_t abbreviation_capacity;
 

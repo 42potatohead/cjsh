@@ -46,6 +46,10 @@ date where available and the tag date otherwise, in the tag's local time zone.
 - Agent replies show formatted headings, emphasis, links, lists, quotes and tables. Code blocks and file changes have syntax colors. Use `cjshopt style_def` to change the new `agent-*` styles.
 - Press `Ctrl+C` on an empty prompt to interrupt an agent turn and keep the conversation.
 - Use `cjshopt agent-mode resume` to choose a saved agent session of the current directory. Add `--id` to load a specific session.
+- Type `/` after the prefix and press `Tab` to see the commands and the skills of the agent. `/model`, `/effort`, `/permissions` and `/mode` change its settings. `/new`, `/resume`, `/status` and `/quit` control the conversation. For Codex, cjsh also supplies `/compact`, `/review`, `/init`, `/goal`, `/fork`, `/rename` and `/mcp`.
+- Complete Codex skills after `$` and file paths after `@` in agent messages. The new `agent-command` style shows a known command.
+- When you type the prefix of a session or an executor, the editor adds a space after it.
+- Embedders can call `ic_set_typed_text_callback` to replace the text that the user types.
 - Configure several persistent sessions with different names and prefixes. They can share the send key and the review key.
 - Embedders can call `ic_queue_styled_notification` to print bbcode markup above the active editor.
 - By default, `exit` and `Ctrl+D` warn you before stopping an active agent. Use `exit --force` to skip confirmation.

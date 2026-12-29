@@ -5162,6 +5162,14 @@ def _part_6(binary: str) -> None:
     for label, scenario, key_bytes, expected in vim_multiline_cases:
         assert_case(binary, label, scenario, key_bytes, expected)
 
+    for label, key_bytes, expected in [
+        ("typed_text_replaces", b"a" + LEFT + b"#b!\r", "<hash>ba"),
+        ("typed_text_receives_unicode", "#é!x\r".encode(), "<hash>ex"),
+        ("typed_text_is_one_undo_step", b"a#\x1fb\r", "ab"),
+        ("typed_text_ignores_paste", bp_start + b"#!" + bp_end + b"\r", "#!"),
+    ]:
+        assert_case(binary, label, "typed_text_callback", key_bytes, expected)
+
     paste_result, paste_output = run_case(
         binary,
         "paste_status_callback",

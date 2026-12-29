@@ -48,6 +48,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "agent_commands.h"
 #include "agent_json.h"
 #include "agent_session.h"
 #include "cjshopt_command.h"
@@ -731,6 +732,30 @@ bool run_agent(bool require_prefix, std::optional<ic_keycode_t> send_key = std::
     return prompt::advance_with_transient_final_prompt(suggestions[selected].command);
 }
 
+// Call the function with the prefix of each session and executor.
+template <typename Function>
+bool any_prefix(Function matches) {
+    const auto& sessions = settings().sessions;
+    const auto& executors = settings().executors;
+    return std::any_of(sessions.begin(), sessions.end(),
+                       [&](const auto& session) { return matches(session.config.prefix); }) ||
+           std::any_of(executors.begin(), executors.end(),
+                       [&](const auto& executor) { return matches(prefix_for(executor)); });
+}
+
+// Report whether this text is a complete prefix that needs a space.
+bool needs_space(std::string_view text) {
+    return !text.empty() && std::isspace(static_cast<unsigned char>(text.back())) == 0 &&
+           any_prefix([&](const std::string& prefix) { return prefix == text; });
+}
+
+// Report whether more characters can change this text to a longer prefix.
+bool starts_longer_prefix(std::string_view text) {
+    return any_prefix([&](const std::string& prefix) {
+        return prefix.size() > text.size() && prefix.compare(0, text.size(), text) == 0;
+    });
+}
+
 bool uses_session_prefix(const std::string& prefix) {
     const auto& sessions = settings().sessions;
     return std::any_of(sessions.begin(), sessions.end(), [&](const auto& session) {
@@ -768,6 +793,7 @@ void print_usage() {
         "      Use --model to require a specific model before cjsh sends a prompt.",
         "      Confirm a grant with the review key.",
         "      Configure more sessions with other names and prefixes. They can share keys.",
+        "      Type / after the prefix and press Tab to see the commands of the server.",
         "  resume [<name>] [--id <id>]",
         "      Choose a saved session of this directory, or load the session with this ID.",
         "  interrupt [<name>]        Interrupt the turn and keep the conversation",
@@ -1407,6 +1433,60 @@ std::optional<std::size_t> matching_trigger_prefix_length(std::string_view buffe
     }
     const auto match = find_prefix_executor(buffer);
     return match.has_value() ? std::optional<std::size_t>(match->prefix_length) : std::nullopt;
+}
+
+agent_session::Config* session_for(std::string_view buffer) {
+    if (!settings().enabled || config::is_posix_mode()) {
+        return nullptr;
+    }
+    auto* session = find_prefix_session(buffer);
+    return session == nullptr ? nullptr : &session->config;
+}
+
+std::optional<std::pair<std::size_t, std::size_t>> command_range(std::string_view buffer) {
+    const auto* config = session_for(buffer);
+    if (config == nullptr) {
+        return std::nullopt;
+    }
+    const auto command = agent_session::parse_request(buffer.substr(config->prefix.size()));
+    if (!command || !agent_session::known_command(*config, command->name)) {
+        return std::nullopt;
+    }
+    return std::make_pair(buffer.find('/', config->prefix.size()), command->name.size() + 1);
+}
+
+std::optional<std::string> space_after_prefix(std::string_view input, std::size_t cursor,
+                                              std::string_view typed) {
+    // The input after the last added space.
+    static std::string spaced;
+    static std::size_t spaced_cursor = 0;
+    const auto previous = std::exchange(spaced, {});
+    if (!settings().enabled || config::is_posix_mode() || cursor > input.size() || typed.empty()) {
+        return std::nullopt;
+    }
+    const bool space = std::isspace(static_cast<unsigned char>(typed.front())) != 0;
+    if (space) {
+        // The user can type the space from habit.
+        return !previous.empty() && input == previous && cursor == spaced_cursor
+                   ? std::optional<std::string>("")
+                   : std::nullopt;
+    }
+    const std::string before(input.substr(0, cursor));
+    const auto after = input.substr(cursor);
+    const auto extended = before + std::string(typed);
+    if (starts_longer_prefix(extended)) {
+        return std::nullopt;
+    }
+    if (needs_space(extended)) {
+        if (!after.empty() && std::isspace(static_cast<unsigned char>(after.front())) != 0) {
+            return std::nullopt;
+        }
+        spaced = extended + " " + std::string(after);
+        spaced_cursor = extended.size() + 1;
+        return std::string(typed) + " ";
+    }
+    return needs_space(before) ? std::optional<std::string>(" " + std::string(typed))
+                               : std::nullopt;
 }
 
 int command(const std::vector<std::string>& args) {

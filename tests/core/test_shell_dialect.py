@@ -365,8 +365,11 @@ SCRIPT_CASES = {
          '17\n127\n'),
         ('mkfifo gate; alpha(){ exec 9<gate; ' + TRUE + '; return 17; }; alpha & a=$!; wait $a %alpha >gate 2>/dev/null; print $?; wait $a 2>/dev/null; print $?',
          '127\n127\n'),
-        ('mkfifo gate; alpha(){ exec 9<gate; ' + TRUE + '; return 17; }; alpha & a=$!; wait 0 $a >gate 2>/dev/null; print $?; wait $a 2>/dev/null; print $?',
+        # Keep the child in read until wait closes the writer. A saved status follows different rules.
+        ('mkfifo gate; alpha(){ exec 9<gate; read -r line <&9; ' + TRUE + '; return 17; }; alpha & a=$!; wait 0 $a >gate 2>/dev/null; print $?; wait $a 2>/dev/null; print $?',
          '127\n17\n'),
+        ('mkfifo gate; alpha(){ exec 9<gate; ' + TRUE + '; return 17; }; alpha & a=$!; wait %alpha >gate; print first:$?; wait 0 $a 2>/dev/null; print $?; wait $a 2>/dev/null; print $?',
+         'first:17\n17\n127\n'),
         ('mkfifo gate; alpha(){ exec 9<gate; ' + TRUE + '; return 17; }; alpha & a=$!; wait 0 alpha >gate 2>/dev/null; print $?; wait $a 2>/dev/null; print $?',
          '17\n17\n'),
         ('mkfifo gate; alpha(){ exec 9<gate; ' + TRUE + '; return 17; }; alpha & a=$!; wait $a %bad >gate 2>/dev/null; print $?; wait $a 2>/dev/null; print $?',

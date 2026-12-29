@@ -471,8 +471,8 @@ void setup_environment_variables(const char* argv0) {
     const char* inherited_home = getenv("HOME");
     const bool synthesize_home = config::dialect_policy().home_from_passwd &&
                                  (inherited_home == nullptr || inherited_home[0] == '\0');
-    const bool needs_account =
-        getenv("USER") == nullptr || getenv("LOGNAME") == nullptr || synthesize_home;
+    const bool needs_account = config::is_zsh_mode() || getenv("USER") == nullptr ||
+                               getenv("LOGNAME") == nullptr || synthesize_home;
     const struct passwd* pw = needs_account ? getpwuid(getuid()) : nullptr;
 
     // Only account defaults require a passwd entry. A container UID can lack one.
@@ -1178,6 +1178,27 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
         } else {
             cjsh_env::env_vars().insert_or_assign("POSIXLY_CORRECT", "1");
         }
+    }
+
+    if (config::is_zsh_mode()) {
+        auto& variables = cjsh_env::env_vars();
+        if (pw != nullptr) {
+            variables.insert_or_assign("USERNAME", pw->pw_name);
+        }
+        const auto define = [&](const char* name, const char* alias, const char* fallback) {
+            const char* value = getenv(name);
+            if (value == nullptr) {
+                value = getenv(alias);
+            }
+            variables.insert_or_assign(name, value != nullptr ? value : fallback);
+            variables.insert_or_assign(alias, value != nullptr ? value : fallback);
+        };
+        define("PS1", "PROMPT", config::interactive_mode ? "%m%# " : "");
+        define("PS2", "PROMPT2", config::interactive_mode ? "%_> " : "");
+        define("PS3", "PROMPT3", "?# ");
+        define("PS4", "PROMPT4", "+%N:%i> ");
+        variables.try_emplace("SPROMPT", "zsh: correct '%R' to '%r' [nyae]? ");
+        return env_vars;
     }
 
     // raw getenv here: prompts are bootstrapped before shell vars exist. Keep default

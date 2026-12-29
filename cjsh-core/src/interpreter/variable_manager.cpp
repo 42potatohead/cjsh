@@ -180,6 +180,12 @@ void VariableManager::pop_scope() {
         }
         local_options_.pop_back();
     }
+    while (!saved_zsh_prompts_.empty() &&
+           saved_zsh_prompts_.back().depth > local_variable_stack.size()) {
+        auto& prompt = saved_zsh_prompts_.back();
+        write_prompt_peer(prompt.name, prompt.value, std::move(prompt.dialect));
+        saved_zsh_prompts_.pop_back();
+    }
     while (!saved_getopts_pos_stack_.empty() &&
            saved_getopts_pos_stack_.back().first > local_variable_stack.size()) {
         const std::string pos = std::move(saved_getopts_pos_stack_.back().second);
@@ -262,6 +268,7 @@ void VariableManager::set_local_variable(const std::string& name, const std::str
         auto& slot = local->second;
         const std::string current = slot ? *slot : std::string{};
         slot = transform_scalar(name, top, current, value, false);
+        sync_zsh_prompt(name, *slot, created);
         reset_getopts_pos_if_optind(name, *slot);
         if (shell && shell->get_shell_option(ShellOption::Allexport)) {
             mark_local_as_exported(name);
@@ -287,6 +294,7 @@ void VariableManager::declare_local_unset(const std::string& name, bool hide_spe
     }
     local_variable_stack.back().emplace(
         name, config::is_zsh_mode() ? std::optional<std::string>{std::string{}} : std::nullopt);
+    sync_zsh_prompt(name, {}, true);
     inherit_export(name);
     save_local_getopts_pos(name);
     reset_getopts_pos_if_optind(name, std::string_view{});
@@ -580,6 +588,7 @@ void VariableManager::store_global_scalar(const std::string& name, const std::st
         (void)global_declared_unset.erase(name);
         auto& env_vars = cjsh_env::env_vars();
         env_vars[name] = stored;
+        sync_zsh_prompt(name, stored);
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
@@ -875,6 +884,10 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         return false;
     }
 
+    if (config::is_zsh_mode() && !parsed.has_index && !zsh_prompt_peer(parsed.name).empty() &&
+        variable_is_set(parsed.name)) {
+        sync_zsh_prompt(parsed.name, {});
+    }
     const bool local_scope = is_local_variable(parsed.name);
 
     if (!local_scope && zsh_association(parsed.name)) {
@@ -1747,6 +1760,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         if (const auto it = scalars.find(name); it != scalars.end()) {
             const std::string current = it->second ? *it->second : std::string{};
             it->second = transform_scalar(name, frame, current, value, append);
+            sync_zsh_prompt(name, *it->second);
             if (name == "PATH") {
                 cjsh_filesystem::reset_path_hash();
             }
@@ -1780,6 +1794,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         auto& scalar = scalars[name];
         const std::string current = scalar ? *scalar : std::string{};
         scalar = transform_scalar(name, frame, current, value, append);
+        sync_zsh_prompt(name, *scalar, true);
         if (name == "PATH") {
             cjsh_filesystem::reset_path_hash();
         }
@@ -1819,8 +1834,11 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         return true;
     }
 
-    const std::string current =
+    std::string current =
         has_global_scalar_binding(name) ? get_global_scalar_value(name) : std::string{};
+    if (append && config::is_zsh_mode() && !zsh_prompt_peer(name).empty()) {
+        current = get_variable_value(std::string(zsh_prompt_peer(name)));
+    }
     const std::string final_value = transform_scalar(name, global_frame, current, value, append);
     store_global_scalar(name, final_value);
     return true;

@@ -46,6 +46,7 @@
 #include "interpreter.h"
 #include "numeric_utils.h"
 #include "parser_utils.h"
+#include "prompt.h"
 #include "shell.h"
 #include "shell_dialect.h"
 
@@ -328,13 +329,14 @@ int echo_command(const std::vector<std::string>& args) {
 }
 
 int print_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(
-            args, {"Usage: print [-enr] [-l] [--] [STRING ...]",
-                   "Write the strings with spaces between them.", "Use -r for literal text.",
-                   "Use -n to omit the final newline. In Zsh mode, -l separates "
-                   "strings with newlines."})) {
+    if (builtin_handle_help(args, {"Usage: print [-lnPr] [-u FD] [--] [STRING ...]",
+                                   "Write the strings with spaces between them.",
+                                   "Use -r for literal text. Use -n to omit the final newline.",
+                                   "Use -l to separate strings with newlines.",
+                                   "Use -P to expand Zsh prompt escapes."})) {
         return 0;
     }
+    bool expand_prompt = false;
     bool raw = false;
     bool newline = true;
     char separator = ' ';
@@ -343,7 +345,9 @@ int print_command(const std::vector<std::string>& args) {
     std::vector<BuiltinParsedShortOption> options;
     if (!builtin_parse_short_options_ex(
             args, first, "print",
-            [](char flag) { return flag == 'n' || flag == 'r' || flag == 'l' || flag == 'u'; },
+            [](char flag) {
+                return flag == 'n' || flag == 'r' || flag == 'l' || flag == 'u' || flag == 'P';
+            },
             [](char flag) { return flag == 'u'; }, options, true, false, {},
             BuiltinOptionEnd::DashOrNumber)) {
         return config::is_zsh_mode() ? 1 : 2;
@@ -353,6 +357,8 @@ int print_command(const std::vector<std::string>& args) {
             newline = false;
         } else if (option.option == 'r') {
             raw = true;
+        } else if (option.option == 'P') {
+            expand_prompt = true;
         } else if (option.option == 'l') {
             separator = '\n';
         } else if (!option.value || !numeric_utils::parse_int_strict(*option.value, fd) || fd < 0) {
@@ -376,10 +382,14 @@ int print_command(const std::vector<std::string>& args) {
         if (i != first) {
             out += separator;
         }
+        const auto begin = out.size();
         if (raw) {
             out += args[i];
         } else if (!append_echo_escapes(out, args[i], true)) {
             return output(out);
+        }
+        if (expand_prompt) {
+            out.replace(begin, std::string::npos, prompt::decode_zsh_prompt(out.substr(begin)));
         }
     }
     if (newline) {

@@ -88,6 +88,7 @@ struct ShellScriptInterpreter::ArrayFields {
     char words = '\0';
     std::string_view indirect_flags;
     bool presence = false;
+    unsigned prompt_percent = 0;
     bool parameter_type = false;
     bool implicit_element = false;
     bool unquote = false;

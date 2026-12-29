@@ -167,6 +167,7 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::NumericGlobSort, 0, "numericglobsort", true, false, true},
          {ShellOption::CaseMatch, 0, "casematch", true, false, true},
          {ShellOption::Equals, 0, "equals", true, false, true},
+         {ShellOption::PrintEightBit, 0, "printeightbit", true, false, true},
          {ShellOption::RcExpandParam, 0, "rcexpandparam", true, false, true},
          {ShellOption::BadPattern, 0, "badpattern", true, false, true},
          {ShellOption::AppendCreate, 0, "appendcreate", true, false, true},

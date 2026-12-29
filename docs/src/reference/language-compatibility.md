@@ -660,6 +660,9 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `${a[(r)pat]}` for the first matching value or `${a[(R)pat]}` for the last.
 - `"${(@)a:#pat}"` removes matching elements and keeps each remaining element as a separate argument.
 - Use `${(q)v}` for backslash quoting, `${(q-)v}` for minimal quoting, `${(qq)v}` for single quotes, or `${(qqq)v}` for double quotes.
+- Use `${(V)v}` to display nonprinting characters.
+  For example, `print -r -- "${(V)key}"` shows a carriage return as `^M` and a tab as `\t`.
+  Set `PRINT_EIGHT_BIT` to keep bytes with the high bit set.
 - Use `${(b)v}` to quote pattern characters. Use `${(qqqq)v}` for ANSI C quoting or `${(q+)v}` to display control characters.
 - `"${(@M)a:#pat}"` keeps only matching elements.
 - Use `${(on)a}` to sort by number or `${(oi)a}` to ignore case. Use `${(Oa)a}` to reverse the index order.

@@ -164,7 +164,7 @@ std::string_view zsh_parameter_flags(std::string_view& expr) {
             end = close + 1;
         } else if (ch == 'q' && end < expr.size() && (expr[end] == '-' || expr[end] == '+')) {
             ++end;
-        } else if (std::string_view("t@kvPuULCoOqfzQpMRSBENbniawW").find(ch) ==
+        } else if (std::string_view("t@kvPuULCoOqfzQVpMRSBENbniawW").find(ch) ==
                    std::string_view::npos) {
             return {};
         }

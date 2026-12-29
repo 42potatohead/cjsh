@@ -30,6 +30,10 @@
 #include <cctype>
 #include <charconv>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <cwchar>
+#include <cwctype>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -172,7 +176,9 @@ std::string apply_zsh_modifier(std::string value, const syntax::ZshModifier& mod
             }
             break;
         case 'q':
-            value = cjsh_env::quote_backslash_value(value);
+            if (!value.empty()) {
+                value = cjsh_env::quote_backslash_value(value);
+            }
             break;
         case 'Q':
             value = unquote_zsh_parameter(value);
@@ -251,6 +257,77 @@ std::string apply_zsh_modifier(std::string value, const syntax::ZshModifier& mod
             throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
     }
     return value;
+}
+
+bool zsh_printable(wint_t ch) {
+#ifdef __APPLE__
+    // System Zsh uses the Unicode 9 width classes for format controls.
+    if (ch == 0xad || ch == 0x70f || (ch >= 0x180b && ch <= 0x180e) ||
+        (ch >= 0x200b && ch <= 0x200f) || (ch >= 0x2028 && ch <= 0x202e) ||
+        (ch >= 0x206a && ch <= 0x206f) || ch == 0xfeff || (ch >= 0xfff9 && ch <= 0xfffb)) {
+        return false;
+    }
+    if (ch >= 0xa0 && std::iswcntrl(ch) != 0) {
+        return true;
+    }
+#endif
+    return std::iswprint(ch) != 0;
+}
+
+std::string visible_zsh_parameter(std::string_view text) {
+    const bool eight_bit = shell->get_shell_option(ShellOption::PrintEightBit);
+    std::string out;
+    out.reserve(text.size());
+    while (!text.empty()) {
+        auto byte = static_cast<unsigned char>(text.front());
+        size_t size = 1;
+        if (byte >= 0x80 && !eight_bit && MB_CUR_MAX > 1) {
+            wchar_t wc = 0;
+            std::mbstate_t state{};
+            const auto length = std::mbrtowc(&wc, text.data(), text.size(), &state);
+            if (length > 0 && length <= text.size()) {
+                if (zsh_printable(static_cast<wint_t>(wc))) {
+                    out.append(text, 0, length);
+                    text.remove_prefix(length);
+                    continue;
+                }
+                if (wc >= 0x100) {
+                    char escape[11];
+                    std::snprintf(escape, sizeof(escape), wc < 0x10000 ? "\\u%04x" : "\\U%08x",
+                                  static_cast<unsigned>(wc));
+                    out += escape;
+                    text.remove_prefix(length);
+                    continue;
+                }
+                byte = static_cast<unsigned char>(wc);
+                size = length;
+            }
+        }
+        text.remove_prefix(size);
+        if (byte >= 0x80) {
+#ifdef __APPLE__
+            // Zsh uses printable Latin-1 bytes in a single-byte locale on macOS.
+            const bool printable = MB_CUR_MAX == 1 && byte >= 0xa0 && byte != 0xad;
+#else
+            const bool printable = std::isprint(byte) != 0;
+#endif
+            if (eight_bit || printable) {
+                out += static_cast<char>(byte);
+                continue;
+            }
+            out += "\\M-";
+            byte &= 0x7f;
+        }
+        if (byte == '\t' || byte == '\n') {
+            out += byte == '\t' ? "\\t" : "\\n";
+        } else if (byte < 0x20 || byte == 0x7f) {
+            out += '^';
+            out += static_cast<char>(byte ^ 0x40);
+        } else {
+            out += static_cast<char>(byte);
+        }
+    }
+    return out;
 }
 
 std::string quote_zsh_parameter(const std::string& value, std::string_view flag) {
@@ -597,6 +674,10 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
             array.words = ch;
         } else if (ch == 'z') {
             array.lex = std::string_view{};
+        } else if (ch == 'P') {
+            array.indirect_value = true;
+        } else if (ch == 'V') {
+            array.visible = true;
         } else if (ch == 'Q') {
             array.unquote = true;
         } else if (ch == 'f') {
@@ -635,6 +716,8 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
             array.case_transform = ch;
         }
     }
+    array.flagged = !flags.empty();
+    array.join_quoted = array.star && !array.preserve_empty && array.flagged;
     if (array.preserve_empty || array.split_enabled || array.lex) {
         array.star = false;
     }
@@ -668,12 +751,11 @@ size_t zsh_word_count(const ArrayFields& array, const std::vector<std::string>& 
 
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values,
                            bool quoted) {
-    if (array.lex) {
-        std::vector<std::string> words;
-        for (const auto& value : values) {
-            lex_zsh_parameter(value, *array.lex, words);
-        }
-        values = std::move(words);
+    if (array.join || (quoted && array.join_quoted)) {
+        const auto separator = array.join
+                                   ? *array.join
+                                   : string_utils::first_character(cjsh_env::get_ifs_delimiters());
+        values.assign(1, string_utils::join_strings(values, separator));
     }
     if (array.split_enabled) {
         std::vector<std::string> split;
@@ -689,9 +771,8 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
             while (begin <= value.size()) {
                 const size_t end = value.find(array.split_separator, begin);
                 const size_t length = end == std::string::npos ? value.size() - begin : end - begin;
-                if (length != 0 || (quoted && (array.preserve_empty ||
-                                               (array.split_separator == "\n" &&
-                                                (begin == 0 || end == std::string::npos))))) {
+                if (length != 0 ||
+                    (quoted && (array.preserve_empty || begin == 0 || end == std::string::npos))) {
                     split.emplace_back(value.substr(begin, length));
                 }
                 if (end == std::string::npos) {
@@ -701,21 +782,6 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
             }
         }
         values = std::move(split);
-    }
-    if (array.unquote) {
-        for (auto& value : values) {
-            value = unquote_zsh_parameter(value);
-        }
-    }
-    if (!array.quote.empty()) {
-        if (quoted && array.star) {
-            values.assign(
-                1, string_utils::join_strings(
-                       values, string_utils::first_character(cjsh_env::get_ifs_delimiters())));
-        }
-        for (auto& value : values) {
-            value = quote_zsh_parameter(value, array.quote);
-        }
     }
     for (auto& value : values) {
         if (array.case_transform == 'U') {
@@ -734,6 +800,28 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
                 }
             }
         }
+    }
+    if (array.unquote) {
+        for (auto& value : values) {
+            value = unquote_zsh_parameter(value);
+        }
+    }
+    if (!array.quote.empty()) {
+        for (auto& value : values) {
+            value = quote_zsh_parameter(value, array.quote);
+        }
+    }
+    if (array.visible) {
+        for (auto& value : values) {
+            value = visible_zsh_parameter(value);
+        }
+    }
+    if (array.lex) {
+        std::vector<std::string> words;
+        for (const auto& value : values) {
+            lex_zsh_parameter(value, *array.lex, words);
+        }
+        values = std::move(words);
     }
     if (array.unique) {
         std::vector<std::string> unique;

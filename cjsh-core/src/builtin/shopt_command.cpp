@@ -228,6 +228,7 @@ constexpr ZshOption zsh_options[] = {
     {"pipefail", ShellOption::Pipefail},
     {"posixaliases", ShellOption::PosixAliases},
     {"posixbuiltins", ShellOption::PosixBuiltins},
+    {"printeightbit", ShellOption::PrintEightBit},
     {"promptbang", ShellOption::PromptBang},
     {"promptpercent", ShellOption::PromptPercent, 0, true},
     {"promptsubst", ShellOption::PromptSubst},
@@ -308,6 +309,7 @@ bool reset_option(ShellOption option, bool all) {
         case ShellOption::Multibyte:
         case ShellOption::Nocaseglob:
         case ShellOption::Notify:
+        case ShellOption::PrintEightBit:
         case ShellOption::PromptBang:
         case ShellOption::PromptPercent:
         case ShellOption::PromptSubst:

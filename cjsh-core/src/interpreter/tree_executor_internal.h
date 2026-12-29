@@ -89,6 +89,9 @@ struct ShellScriptInterpreter::ArrayFields {
     bool parameter_type = false;
     bool implicit_element = false;
     bool unquote = false;
+    bool visible = false;
+    bool flagged = false;
+    bool join_quoted = false;
 };
 
 namespace cjsh::tree_detail {

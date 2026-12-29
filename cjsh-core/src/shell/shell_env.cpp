@@ -899,7 +899,7 @@ std::string quote_backslash_value(std::string_view value) {
             }
             const size_t length = printable_length(value, i);
             if (length == 0) {
-                result += quote_ansi_value(value.substr(i, 1));
+                result += quote_ansi_value(value.substr(i, 1), AnsiQuoteStyle::Zsh);
                 continue;
             }
             if (length > 1) {

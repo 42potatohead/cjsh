@@ -126,6 +126,7 @@ enum class ShellOption : std::uint8_t {
     NumericGlobSort,
     CaseMatch,
     Equals,
+    PrintEightBit,
     RcExpandParam,
     BadPattern,
     AppendCreate,

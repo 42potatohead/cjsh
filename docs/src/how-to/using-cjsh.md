@@ -75,6 +75,9 @@ the buffer is empty, and `Ctrl+L` to clear the screen.
 Press `Tab` to complete commands, paths, variables, options, users, and hostnames. Matching is
 fuzzy and case-insensitive by default, so `gti` can still find `git`.
 
+For a command that starts with `./`, Tab offers directories and files you can execute.
+For a file argument such as `cjsh ./tool`, Tab also offers files without execute permission.
+
 - **One match:** `Tab` completes it immediately.
 - **Several matches:** the first `Tab` opens a single-column menu and selects the first entry. A
   second `Tab` cycles forward (`Shift+Tab` cycles backward).

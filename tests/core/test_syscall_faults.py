@@ -153,7 +153,8 @@ class SyscallFaultTests(unittest.TestCase):
                         self.assertIn(row[7].lower(), errors.lower())
 
     def interactive(self, function: str, skip: int, error: str,
-                    commands: list[tuple[str, str]]) -> tuple[str, str]:
+                    commands: list[tuple[str, str]], *,
+                    arm_command: bytes = b"umask 0123") -> tuple[str, str]:
         with tempfile.TemporaryDirectory(prefix="cjsh-fault-") as directory:
             marker = Path(directory, ".cache/cjsh/.first_boot")
             marker.parent.mkdir(parents=True)
@@ -164,7 +165,7 @@ class SyscallFaultTests(unittest.TestCase):
             try:
                 session.wait_for_prompt(0)
                 begin = len(session.output)
-                session.run_command(b"umask 0123")
+                session.run_command(arm_command)
                 for command, expected in commands:
                     start = session.run_command(command.encode())
                     session.wait_for_normalized(expected.encode(), start)
@@ -182,10 +183,20 @@ class SyscallFaultTests(unittest.TestCase):
                 ("tcsetpgrp", 0, "EIO"), ("tcsetattr", 9, "EIO"), ("fcntl", 6, "EMFILE"),
                 ("getcwd", 1, "EACCES"), ("waitpid", 2, "EINTR"), ("read", 0, "EINTR"),
                 ("read", 2, "EINTR"), ("write", 0, "EINTR"), ("poll", 0, "EINTR"),
-                ("open", 4, "EMFILE"), ("fstat", 1, "EIO")):
+                ("fstat", 1, "EIO")):
             with self.subTest(fault=(function, skip, error)):
                 output, _ = self.interactive(function, skip, error, commands)
                 self.assertNotIn("history storage unavailable", output)
+
+    def test_external_command_does_not_open_the_executable(self) -> None:
+        # The input redirection must receive the first open error before history writes the line.
+        output, history = self.interactive(
+            "open", 0, "EMFILE", [("echo t''wo", "\ntwo\n")],
+            arm_command=b"umask 0123; /bin/echo o''ne; read x < /dev/null")
+        self.assertIn("\none\n", output)
+        self.assertIn("Too many open files", output)
+        self.assertNotIn("history storage unavailable", output)
+        self.assertIn("echo t''wo", history)
 
     def test_history_reports_that_it_stops(self) -> None:
         commands = [("echo o''ne", "\none\n"), ("echo t''wo", "\ntwo\n")]

@@ -28,6 +28,7 @@
 
 #include "cjsh_completions.h"
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <dirent.h>
 #include <algorithm>
@@ -43,7 +44,6 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <ios>
 #include <memory>
 #include <numeric>
 #include <string>
@@ -206,46 +206,12 @@ void determine_directory_target(const std::string& path, bool treat_as_directory
     }
 }
 
-bool has_shebang_line(const std::filesystem::path& path) {
-    // A directory snapshot cannot detect an edit to an existing script.
-    struct CachedShebang {
-        cjsh_filesystem::FileSnapshot snapshot;
-        bool script;
-    };
-    static std::unordered_map<ino_t, CachedShebang> cache;
-    const auto snapshot = cjsh_filesystem::FileSnapshot::read(path);
-    if (snapshot.error != 0 || !S_ISREG(snapshot.info.st_mode) || snapshot.info.st_size < 2) {
-        return false;
-    }
-    const auto inode = snapshot.info.st_ino;
-    const auto found = cache.find(inode);
-    if (found != cache.end() && found->second.snapshot.can_reuse_cached_data(snapshot)) {
-        return found->second.script;
-    }
-
-    std::ifstream file(path, std::ios::in | std::ios::binary);
-    char prefix[2];
-    if (!file.read(prefix, sizeof(prefix))) {
-        return false;
-    }
-    const bool script = prefix[0] == '#' && prefix[1] == '!';
-    if (cache.size() >= 8192 && found == cache.end()) {
-        cache.erase(cache.begin());
-    }
-    cache[inode] = {snapshot, script};
-    return script;
-}
-
 struct CompletionEntry {
     std::string filename;
     std::string sort_key;
     bool directory = false;
     bool runnable = false;
     const char* source = "file";
-
-    int priority() const {
-        return runnable ? 0 : directory ? 1 : 2;
-    }
 };
 
 bool emit_file_completion(ic_completion_env_t* cenv, const CompletionEntry& entry,
@@ -266,14 +232,8 @@ bool emit_file_completion(ic_completion_env_t* cenv, const CompletionEntry& entr
            !ic_stop_completing(cenv);
 }
 
-enum class CompletionInspection : std::uint8_t {
-    TypeOnly,
-    Source,
-    RunnableAndSource
-};
-
 CompletionEntry inspect_completion_entry(const std::filesystem::directory_entry& entry,
-                                         CompletionInspection inspection) {
+                                         bool directories_only) {
     namespace fs = std::filesystem;
     CompletionEntry result;
     std::error_code ec;
@@ -284,16 +244,10 @@ CompletionEntry inspect_completion_entry(const std::filesystem::directory_entry&
     result.directory = fs::is_directory(status);
     if (result.directory) {
         result.source = "directory";
-    } else if (inspection != CompletionInspection::TypeOnly && fs::is_regular_file(status)) {
-        constexpr auto exec_mask =
-            fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec;
-        const bool executable = (status.permissions() & exec_mask) != fs::perms::none;
-        const bool check_runnable = inspection != CompletionInspection::Source;
-        const bool script = (executable || check_runnable) && has_shebang_line(entry.path());
-        result.runnable = executable || script;
-        if (executable) {
-            result.source = script ? "executable script" : "executable binary";
-        }
+    } else if (!directories_only && fs::is_regular_file(status) &&
+               ::access(entry.path().c_str(), X_OK) == 0) {
+        result.runnable = true;
+        result.source = "executable";
     }
     return result;
 }
@@ -418,8 +372,7 @@ const DirectoryListing* list_directory(const std::filesystem::path& dir_path) {
 bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem::path& dir_path,
                                const std::string& match_prefix, const std::string& raw_word,
                                bool directories_only, bool skip_hidden_without_prefix,
-                               bool restrict_to_executables = false,
-                               bool prioritize_runnable_entries = false) {
+                               bool restrict_to_executables = false) {
     namespace fs = std::filesystem;
     const auto* listing = list_directory(dir_path);
     if (listing == nullptr) {
@@ -431,13 +384,9 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
     };
 
     std::vector<CompletionEntry> deferred_entries;
-    if (prioritize_runnable_entries) {
+    if (restrict_to_executables) {
         deferred_entries.reserve(32);
     }
-    const auto inspection = directories_only ? CompletionInspection::TypeOnly
-                            : restrict_to_executables || prioritize_runnable_entries
-                                ? CompletionInspection::RunnableAndSource
-                                : CompletionInspection::Source;
     for (const size_t index : listing->candidates(match_prefix)) {
         const std::string& filename = listing->names[index];
         const unsigned char type = listing->types[index];
@@ -464,14 +413,14 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
             if (ec) {
                 continue;
             }
-            entry = inspect_completion_entry(directory_entry, inspection);
+            entry = inspect_completion_entry(directory_entry, directories_only);
         }
         if ((directories_only && !entry.directory) ||
             (restrict_to_executables && !entry.directory && !entry.runnable)) {
             continue;
         }
         entry.filename = filename;
-        if (prioritize_runnable_entries) {
+        if (restrict_to_executables) {
             entry.sort_key = g_completion_case_sensitive
                                  ? entry.filename
                                  : completion_utils::normalize_for_comparison(entry.filename);
@@ -483,8 +432,8 @@ bool iterate_directory_entries(ic_completion_env_t* cenv, const std::filesystem:
 
     std::sort(deferred_entries.begin(), deferred_entries.end(),
               [](const CompletionEntry& lhs, const CompletionEntry& rhs) {
-                  if (lhs.priority() != rhs.priority()) {
-                      return lhs.priority() < rhs.priority();
+                  if (lhs.runnable != rhs.runnable) {
+                      return lhs.runnable;
                   }
                   return lhs.sort_key == rhs.sort_key ? lhs.filename < rhs.filename
                                                       : lhs.sort_key < rhs.sort_key;
@@ -1959,10 +1908,7 @@ bool history_match_file_completion(const HistoryMatch& match, const std::string&
     const bool restrict_to_executables =
         !has_command_prefix &&
         completion_utils::starts_with_case_sensitive(current_path_text, "./");
-    auto info = inspect_completion_entry(entry, directories_only ? CompletionInspection::TypeOnly
-                                                : restrict_to_executables
-                                                    ? CompletionInspection::RunnableAndSource
-                                                    : CompletionInspection::Source);
+    auto info = inspect_completion_entry(entry, directories_only);
     if ((directories_only && !info.directory) ||
         (restrict_to_executables && !info.directory && !info.runnable)) {
         return false;
@@ -2137,14 +2083,12 @@ void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix,
             if (fs::exists(dir_path) && fs::is_directory(dir_path)) {
                 bool had_completions_before = ic_has_completions(cenv);
                 if (!iterate_directory_entries(cenv, dir_path, "", raw_path_input, directories_only,
-                                               false, restrict_to_executables,
-                                               restrict_to_executables)) {
+                                               false, restrict_to_executables)) {
                     return;
                 }
 
                 if ((directories_only && !ic_has_completions(cenv) && !had_completions_before) &&
                     (!iterate_directory_entries(cenv, dir_path, "", raw_path_input, false, false,
-                                                restrict_to_executables,
                                                 restrict_to_executables))) {
                     return;
                 }
@@ -2168,23 +2112,20 @@ void cjsh_filename_completer(ic_completion_env_t* cenv, const char* prefix,
             if (directories_only) {
                 bool had_completions_before = ic_has_completions(cenv);
                 if (!iterate_directory_entries(cenv, dir_path, match_prefix, raw_path_input, true,
-                                               true, restrict_to_executables,
-                                               restrict_to_executables)) {
+                                               true, restrict_to_executables)) {
                     return;
                 }
 
                 if ((!ic_has_completions(cenv) && !had_completions_before &&
                      match_prefix.empty()) &&
                     (!iterate_directory_entries(cenv, dir_path, "", raw_path_input, false, true,
-                                                restrict_to_executables,
                                                 restrict_to_executables))) {
                     return;
                 }
 
             } else {
                 if (!iterate_directory_entries(cenv, dir_path, match_prefix, raw_path_input, false,
-                                               true, restrict_to_executables,
-                                               restrict_to_executables)) {
+                                               true, restrict_to_executables)) {
                     return;
                 }
             }

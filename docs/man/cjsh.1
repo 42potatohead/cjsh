@@ -52,6 +52,19 @@ It executes commands read from the standard input, from a file, or from the
 .B \-c
 option argument.
 .PP
+To run a script as a command, you need execute permission.
+The system uses the interpreter in the shebang.
+For executable text without a shebang,
+.B cjsh
+uses
+.B /bin/sh
+regardless of the file extension.
+To run a readable script with
+.BR cjsh ,
+use
+.B cjsh
+.IR script .
+.PP
 In interactive sessions,
 .B cjsh
 provides syntax highlighting, tab completion, inline hints, fuzzy history

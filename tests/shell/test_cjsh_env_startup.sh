@@ -210,12 +210,15 @@ case "$OUT" in
     *) fail_test "default prompt path (got '$OUT')" ;;
 esac
 
-OUT=$(HOME="$PROMPT_HOME" PS1="$LEGACY_PS1" "$CJSH_PATH" --no-source -c "$PROMPT_COMMAND_TEST" 2>&1)
-case "$OUT" in
-    *'[color=#5fd7ff]~/D/G/CJsShell[/color]'*)
-        pass_test "inherited legacy default prompt upgrades to an abbreviated path" ;;
-    *) fail_test "inherited legacy default prompt path (got '$OUT')" ;;
-esac
+for PROMPT_MODE in --no-config --minimal --secure; do
+    OUT=$(HOME="$PROMPT_HOME" PS1="$LEGACY_PS1" "$CJSH_PATH" "$PROMPT_MODE" \
+        -c 'printf "%s\n" "$PS1"; printenv PS1' 2>&1)
+    if [ "$OUT" = "$(printf '%s\n%s\n' "$LEGACY_PS1" "$LEGACY_PS1")" ]; then
+        pass_test "$PROMPT_MODE preserves the inherited prompt for the shell and its children"
+    else
+        fail_test "$PROMPT_MODE changed the inherited prompt (got '$OUT')"
+    fi
+done
 
 OUT=$(HOME="$PROMPT_HOME" PS1='custom \W> ' "$CJSH_PATH" --no-source -c "$PROMPT_COMMAND_TEST" 2>&1)
 if [ "$OUT" = 'custom CJsShell> :' ]; then
@@ -232,19 +235,19 @@ else
 fi
 
 for PROMPT_MODE in --minimal --secure; do
-    OUT=$(HOME="$PROMPT_HOME" PS1="$LEGACY_PS1" "$CJSH_PATH" "$PROMPT_MODE" --no-source -c "$PROMPT_COMMAND_TEST" 2>&1)
+    OUT=$(unset PS1; HOME="$PROMPT_HOME" "$CJSH_PATH" "$PROMPT_MODE" --no-source -c "$PROMPT_COMMAND_TEST" 2>&1)
     if [ "$OUT" = 'cjsh> :' ]; then
-        pass_test "$PROMPT_MODE replaces the legacy default with its fixed prompt"
+        pass_test "$PROMPT_MODE supplies a fixed prompt when PS1 is unset"
     else
-        fail_test "$PROMPT_MODE legacy default prompt (got '$OUT')"
+        fail_test "$PROMPT_MODE default prompt (got '$OUT')"
     fi
 done
 
 printf "PS1='%s'\n" "$LEGACY_PS1" > "$PROMPT_HOME/.cjshrc"
-OUT=$(HOME="$PROMPT_HOME" PS1="$LEGACY_PS1" "$CJSH_PATH" -i -c "$PROMPT_COMMAND_TEST" 2>&1)
+OUT=$(HOME="$PROMPT_HOME" PS1="inherited> " "$CJSH_PATH" -i -c "$PROMPT_COMMAND_TEST" 2>&1)
 case "$OUT" in
     *'[color=#5fd7ff]CJsShell[/color]'*)
-        pass_test "explicit prompt in cjshrc overrides the upgraded default" ;;
+        pass_test "explicit prompt in cjshrc overrides the inherited prompt" ;;
     *) fail_test "configured prompt override (got '$OUT')" ;;
 esac
 

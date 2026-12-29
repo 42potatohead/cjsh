@@ -422,12 +422,13 @@ An assignment to a readonly variable also ends a non-interactive POSIX shell wit
 In POSIX mode, `hash` without operands prints one path name on each line. An empty table prints nothing.
 In POSIX mode, `read` gives status 1 only for the end of input. An invalid name or a readonly variable gives status 2.
 
-When you invoke a `.cjsh` script as a command, CJSH passes the command arguments
-to a new shell. The script can exit without ending the caller. The command name must
-contain a `/`, such as `./setup.cjsh`. Like other shells, CJSH does not run a file
-from the current directory for a bare name such as `setup.cjsh`. A script without
-the `.cjsh` extension runs in CJSH only when its `#!` line names `cjsh` as the
-interpreter, directly or through `env`.
+The `.cjsh` extension has no special meaning. To run `./setup.cjsh`, you need execute permission.
+The system uses the interpreter and argument from the shebang.
+For executable text without a shebang, cjsh uses `/bin/sh`.
+For a bare name such as `setup.cjsh`, cjsh searches `PATH`.
+
+Use `cjsh setup.cjsh` to run a readable script in a new cjsh process without execute permission.
+Use `source ./setup.cjsh` to run it in the current shell.
 
 `fc` reads, edits, and replays history only in an interactive shell.
 In non-POSIX modes, its explicit `-c` and `--command` forms remain available in non-interactive shells.

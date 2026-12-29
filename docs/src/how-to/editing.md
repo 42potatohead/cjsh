@@ -338,7 +338,7 @@ cjshopt agent-mode set \
 
 Replace `/path/to/agent-executor` with a command that reads standard input and writes the JSON response.
 
-Type a request with the configured prefix.
+Type a request with the configured prefix. cjsh adds a space after the prefix.
 
 ```text
 ask: find the largest files under this directory

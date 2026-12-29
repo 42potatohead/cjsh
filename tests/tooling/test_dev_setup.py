@@ -617,6 +617,9 @@ class DemoRenderTests(unittest.TestCase):
                 self.assertIn("Created 2024 @ ", svg, "keep the startup lines in the recording")
                 for title in titles:
                     self.assertIn(f"># {title}</text>", svg, "record the scene again")
+                height = int(re.findall(r'<svg x=.* height="(\d+)">', svg)[0])
+                second = int(re.findall(r'<g transform="translate\(0 (\d+)\)">', svg)[1])
+                self.assertGreater(second, height, "leave a gap between the frames")
 
 
 if __name__ == "__main__":

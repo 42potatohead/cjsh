@@ -164,6 +164,8 @@ class ShellScriptInterpreter {
     bool resolves_to_function(const std::string& name) const;
     bool unset_function(const std::string& name);
     std::vector<std::string> get_function_names() const;
+    std::optional<std::string> zsh_function_body(const std::string& name) const;
+    bool set_zsh_function(const std::string& name, const std::string& body);
     std::optional<std::string> get_function_definition_text(const std::string& name) const;
     int invoke_function(const std::vector<std::string>& args);
 

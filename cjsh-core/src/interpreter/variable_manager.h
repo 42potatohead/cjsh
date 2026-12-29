@@ -148,6 +148,7 @@ class VariableManager {
     void restore_tied_prefix(TiedPrefix& backup);
     bool tie_zsh_parameters(const std::string& scalar, const std::string& array, char separator,
                             bool local, const std::optional<std::string>& value, bool array_value);
+    bool has_zsh_parameter_binding(const std::string& name) const;
     std::string zsh_parameter_type(const std::string& name) const;
     bool is_declared_unset(const std::string& name, bool force_global = false) const;
     void set_variable_attribute(const std::string& name, std::uint16_t mask, bool enable,
@@ -352,6 +353,14 @@ class VariableManager {
 
    private:
     // Depth zero denotes the global scope. Local ties stay with their declaring function.
+    bool zsh_association(const std::string& name) const;
+    const AssociativeArray* zsh_table(const std::string& name) const;
+    std::optional<std::string> zsh_table_value(const std::string& name,
+                                               const std::string& key) const;
+    bool write_zsh_table(const std::string& name, const std::string& key,
+                         const std::optional<std::string>& value, bool append = false);
+    mutable AssociativeArrayMap zsh_tables_;
+    static std::vector<std::string> zsh_history_words(const std::vector<std::string>& entries);
     std::vector<ZshTie> zsh_ties_;
     struct ZshSpecialArray {
         IndexedArray values;

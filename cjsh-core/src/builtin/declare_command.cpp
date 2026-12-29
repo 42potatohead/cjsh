@@ -55,6 +55,7 @@
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "zsh_modules.h"
 
 namespace {
 
@@ -1067,13 +1068,19 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
         bool append = false;
         std::string normalized_target = normalize_assignment_target(operand.name, append);
         std::string base_name = assignment_target_base_name(normalized_target);
-        const bool had_existing_value = variable_manager.variable_is_set(base_name);
-        const bool was_current_local = variable_manager.is_current_local_variable(base_name);
         // Zsh -g reuses the nearest binding, even when a caller owns it.
         const bool reuse_local =
             config::is_zsh_mode() && global && variable_manager.is_local_variable(base_name);
         const bool force_global_scope = in_function_scope && global && !reuse_local;
         const bool local_scope = in_function_scope && !force_global_scope;
+        using Kind = ZshModules::Parameter;
+        const auto special = config::is_zsh_mode() && !local_scope &&
+                                     !variable_manager.has_zsh_parameter_binding(base_name)
+                                 ? shell->zsh.modules.parameter(base_name, false)
+                                 : Kind::None;
+        const bool had_existing_value =
+            special == Kind::Autoload || variable_manager.variable_is_set(base_name);
+        const bool was_current_local = variable_manager.is_current_local_variable(base_name);
         const auto fail = [&](const std::string& message) {
             print_error({ErrorType::INVALID_ARGUMENT, command_name, message, {}});
             all_successful = false;
@@ -1104,6 +1111,19 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                   opts.float_action == AttributeAction::Set ||
                                   opts.exponent_action == AttributeAction::Set;
 
+        if (special != Kind::None) {
+            const bool is_map =
+                special == Kind::Association || special == Kind::ReadonlyAssociation;
+            const bool is_array = special == Kind::Array || special == Kind::ReadonlyArray;
+            if ((associative && !is_map) || (indexed && !is_array) || sets_numeric) {
+                throw InterpreterError(
+                    base_name + ": cannot change the type of a special parameter",
+                    InterpreterError::Kind::Parameter);
+            }
+            if (!operand.has_assignment && (associative || indexed)) {
+                continue;
+            }
+        }
         if (has_array && sets_numeric) {
             throw InterpreterError(base_name + ": inconsistent type for assignment",
                                    InterpreterError::Kind::InputAbort);
@@ -1312,7 +1332,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                 } else if (as_text) {
                     assignment_ok = assign_value_for_scope(variable_manager, force_global_scope,
                                                            normalized_target, *as_text, false);
-                } else if (!local_scope) {
+                } else if (!local_scope && special == Kind::None) {
                     variable_manager.declare_global_unset(base_name);
                 }
             } else if (operand.value.size() > 1 && operand.value.front() == '(' &&
@@ -1361,7 +1381,11 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             opts.zeros == AttributeAction::NoChange && !opts.global_scope && !opts.inherit;
         if (config::is_zsh_mode() && plain_declaration && !operand.has_assignment &&
             had_existing_value && !implicit_partner && (!local_scope || was_current_local)) {
-            print_zsh_value(base_name, variable_manager, true);
+            if (special == Kind::Autoload) {
+                std::cout << base_name << '\n';
+            } else {
+                print_zsh_value(base_name, variable_manager, true);
+            }
         }
     }
 

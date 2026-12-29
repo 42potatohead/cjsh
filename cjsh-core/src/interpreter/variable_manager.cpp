@@ -222,6 +222,9 @@ std::string VariableManager::write_target_name(const std::string& target) const 
 // readonly covers every write path (namerefs, declare, loops, arithmetic, builtins),
 // so check it where values are stored.
 bool VariableManager::writable(const std::string& name, const char* command_name) const {
+    if (config::is_zsh_mode() && shell && !is_local_variable(name)) {
+        (void)shell->zsh.modules.parameter(name);
+    }
     if (!readonly_manager_is_declared(name) &&
         (!config::is_readonly_dialect_variable(name) || zsh_hides_special(name))) {
         return true;
@@ -871,6 +874,20 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
 
     const bool local_scope = is_local_variable(parsed.name);
 
+    if (!local_scope && zsh_association(parsed.name)) {
+        if (parsed.has_index) {
+            return write_zsh_table(parsed.name,
+                                   normalize_associative_key(parsed.index, expand_subscript),
+                                   std::nullopt);
+        }
+        shell->zsh.modules.hide_parameter(parsed.name);
+        return true;
+    }
+    if (!local_scope && parsed.name == "dirstack" && is_dynamic_array(parsed.name) &&
+        !parsed.has_index) {
+        shell->zsh.modules.hide_parameter(parsed.name);
+        return true;
+    }
     if (parsed.has_index) {
         const bool declared_unset = is_declared_unset(parsed.name, false);
         set_unassigned_attribute(
@@ -1506,6 +1523,16 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         return indexed_value(tmp);
     }
+    if (zsh_association(key)) {
+        if (indexed && !join) {
+            const auto value = zsh_table_value(key, normalize_associative_key(parsed_index, false));
+            return {include_value && value ? *value : std::string{}, value.has_value()};
+        }
+        if (!include_value) {
+            return {{}, true};
+        }
+        return associative_value(*zsh_table(key));
+    }
     if (indexed) {
         if (const auto* array = get_global_associative_array(key)) {
             return associative_value(*array);
@@ -1687,6 +1714,10 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
                                              bool append, size_t frame) {
     if (!writable(name)) {
         return false;
+    }
+    if (frame == local_variable_stack.size() && zsh_association(name)) {
+        throw InterpreterError(name + ": cannot assign a scalar to a special association",
+                               InterpreterError::Kind::ListAbort);
     }
     if (config::dialect_policy().zsh_dynamic_vars && name == "argv") {
         return assign_array_literal(name, {{value, std::nullopt, false}}, append);

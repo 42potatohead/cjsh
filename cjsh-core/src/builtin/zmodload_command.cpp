@@ -50,8 +50,54 @@ namespace {
 
 using Registry = std::map<std::string_view, std::vector<std::string_view>>;
 
+using Kind = ZshModules::Parameter;
+struct ModuleParameter {
+    std::string_view feature;
+    Kind kind;
+    std::string_view module = "zsh/parameter";
+};
+
+constexpr ModuleParameter parameters[] = {
+    {"p:aliases", Kind::Association},
+    {"p:builtins", Kind::ReadonlyAssociation},
+    {"p:commands", Kind::Association},
+    {"p:dirstack", Kind::Array},
+    {"p:dis_builtins", Kind::ReadonlyAssociation},
+    {"p:funcfiletrace", Kind::ReadonlyArray},
+    {"p:funcsourcetrace", Kind::ReadonlyArray},
+    {"p:funcstack", Kind::ReadonlyArray},
+    {"p:functrace", Kind::ReadonlyArray},
+    {"p:functions", Kind::Association},
+    {"p:functions_source", Kind::ReadonlyAssociation},
+    {"p:galiases", Kind::Association},
+    {"p:history", Kind::ReadonlyAssociation},
+    {"p:historywords", Kind::ReadonlyArray},
+    {"p:jobdirs", Kind::ReadonlyAssociation},
+    {"p:jobstates", Kind::ReadonlyAssociation},
+    {"p:jobtexts", Kind::ReadonlyAssociation},
+    {"p:modules", Kind::ReadonlyAssociation},
+    {"p:options", Kind::Association},
+    {"p:parameters", Kind::ReadonlyAssociation},
+    {"p:saliases", Kind::Association},
+    {"p:keymaps", Kind::ReadonlyArray, "zsh/zleparameter"},
+    {"p:widgets", Kind::ReadonlyAssociation, "zsh/zleparameter"},
+};
+
+std::vector<std::string_view> parameter_features(std::string_view module) {
+    std::vector<std::string_view> result;
+    for (const auto& parameter : parameters) {
+        if (parameter.module == module) {
+            result.push_back(parameter.feature);
+        }
+    }
+    return result;
+}
+
 const Registry& registry() {
     static const Registry modules = {
+        {"zsh/parameter", parameter_features("zsh/parameter")},
+        {"zsh/zle", {}},
+        {"zsh/zleparameter", parameter_features("zsh/zleparameter")},
         {"zsh/main", {}},
         {"zsh/mathfunc", ZshModules::math_features()},
         {"zsh/datetime", {"b:strftime", "p:EPOCHSECONDS", "p:EPOCHREALTIME", "p:epochtime"}},
@@ -159,6 +205,54 @@ bool ZshModules::enabled(std::string_view module, std::string_view feature) cons
     return it != active.end() && it->second.count(feature) != 0;
 }
 
+ZshModules::Parameter ZshModules::parameter(std::string_view name, bool autoload) {
+    for (const auto& entry : parameters) {
+        if (entry.feature.substr(2) != name) {
+            continue;
+        }
+        if (hidden.count(entry.feature) || disabled.count(entry.feature)) {
+            return Parameter::None;
+        }
+        if (!enabled(entry.module, entry.feature)) {
+            if (!autoload) {
+                return Parameter::Autoload;
+            }
+            if (entry.module == "zsh/zleparameter") {
+                (void)active.try_emplace("zsh/zle");
+            }
+            (void)active[entry.module].insert(entry.feature);
+        }
+        return entry.kind;
+    }
+    return Parameter::None;
+}
+
+void ZshModules::hide_parameter(std::string_view name) {
+    for (const auto& entry : parameters) {
+        if (entry.feature.substr(2) == name) {
+            (void)hidden.insert(entry.feature);
+            break;
+        }
+    }
+}
+
+std::vector<std::string_view> ZshModules::module_names() const {
+    std::vector<std::string_view> names;
+    names.reserve(active.size());
+    for (const auto& entry : active) {
+        names.push_back(entry.first);
+    }
+    return names;
+}
+
+std::vector<std::string_view> ZshModules::parameter_names() {
+    std::vector<std::string_view> names;
+    for (const auto& entry : parameters) {
+        names.push_back(entry.feature.substr(2));
+    }
+    return names;
+}
+
 bool ZshModules::provides_time(std::string_view name) const {
     if (name == "EPOCHSECONDS") {
         return enabled("zsh/datetime", "p:EPOCHSECONDS");
@@ -170,7 +264,13 @@ bool ZshModules::provides_time(std::string_view name) const {
 }
 
 bool config::is_readonly_zsh_module_parameter(std::string_view name) {
-    return shell && shell->zsh.modules.provides_time(name) &&
+    if (!shell || !shell->get_interpreter()) {
+        return false;
+    }
+    const auto kind = shell->zsh.modules.parameter(name, false);
+    return (kind == Kind::ReadonlyAssociation || kind == Kind::ReadonlyArray ||
+            (kind == Kind::Autoload && is_zsh_trace_array(name)) ||
+            shell->zsh.modules.provides_time(name)) &&
            !shell->get_interpreter()->get_variable_manager().is_local_variable(std::string(name));
 }
 
@@ -197,13 +297,19 @@ int ZshModules::command(const std::vector<std::string>& args, Shell& owner) {
         if (feature.substr(0, 2) == "p:" && !features.count(feature)) {
             const std::string name(feature.substr(2));
             const auto& variables = owner.get_interpreter()->get_variable_manager();
-            if (variables.variable_is_set(name) || variables.is_declared_unset(name)) {
+            if (variables.has_zsh_parameter_binding(name)) {
                 module_error(name + ": parameter already exists");
                 result = 2;
                 return;
             }
         }
-        (void)features.insert(feature);
+        if (feature == "p:keymaps" || feature == "p:widgets") {
+            (void)active.try_emplace("zsh/zle");
+        }
+        (void)disabled.erase(feature);
+        if (features.insert(feature).second) {
+            (void)hidden.erase(feature);
+        }
     };
     if (!options.features) {
         if (first == args.size()) {
@@ -219,7 +325,13 @@ int ZshModules::command(const std::vector<std::string>& args, Shell& owner) {
                     return 1;
                 }
             } else if (options.unload) {
-                if (!active.erase(name) && !options.ignore) {
+                if (active.erase(name) || name == "zsh/parameter" || name == "zsh/zleparameter" ||
+                    name == "zsh/zle") {
+                    for (const auto feature : registry().at(name)) {
+                        (void)disabled.erase(feature);
+                        (void)hidden.erase(feature);
+                    }
+                } else if (!options.ignore) {
                     result = module_error(name + ": module is not loaded");
                 }
             } else if (const auto module = registry().find(name); module != registry().end()) {
@@ -279,6 +391,8 @@ int ZshModules::command(const std::vector<std::string>& args, Shell& owner) {
             }
         } else if (sign == '-') {
             (void)features.erase(feature);
+            (void)disabled.insert(feature);
+            (void)hidden.erase(feature);
         } else {
             enable(features, feature);
         }

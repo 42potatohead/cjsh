@@ -434,11 +434,25 @@ std::string zsh_option_flags(const Shell& owner) {
     return flags;
 }
 
+std::vector<std::string_view> zsh_option_names() {
+    std::vector<std::string_view> names;
+    for (const auto& option : zsh_options) {
+        names.push_back(option.name);
+    }
+    return names;
+}
+
 std::optional<ZshOption> zsh_option(const std::string& name) {
     auto key = string_utils::to_lower_copy(name);
     key.erase(std::remove(key.begin(), key.end(), '_'), key.end());
     if (key == "dotglob" || key == "nodotglob") {
         key.replace(key.size() - 7, 7, "globdots");
+    }
+    if (key == "login" || key == "nologin") {
+        return ZshOption{"login", ShellOption::LoginShell, 0, false, key == "nologin"};
+    }
+    if (key == "braceexpand" || key == "nobraceexpand") {
+        return ZshOption{"braceexpand", ShellOption::BraceExpand, 0, true, key == "nobraceexpand"};
     }
     for (auto entry : zsh_options) {
         if (key == entry.name) {

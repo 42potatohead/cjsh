@@ -678,9 +678,6 @@ bool ShellScriptInterpreter::try_spawn_substitution(const syntax::List& body,
     if (builtins != nullptr && builtins->is_builtin_or_runtime_command(name) != 0) {
         return false;
     }
-    if (should_interpret_as_cjsh_script(name)) {
-        return false;
-    }
 
     Command prepared_redirs;
     for (const auto& redirect : command.redirections) {

@@ -56,10 +56,10 @@ fi
 
 OUT=$("$CJSH_PATH" "$SCRIPT_PATH")
 if [ "$OUT" != "script executed" ]; then
-    echo "FAIL: executing .cjsh script directly (got '$OUT')"
+    echo "FAIL: explicit cjsh script invocation (got '$OUT')"
     exit 1
 else
-    echo "PASS: executing .cjsh script directly"
+    echo "PASS: explicit cjsh script invocation"
 fi
 
 SOURCE_PARAMS_PATH="$TMP_DIR/source_params.cjsh"
@@ -83,98 +83,51 @@ else
     echo "PASS: dot preserves caller parameters"
 fi
 
+# A filename or shebang cannot grant execute permission.
+printf '#!/usr/bin/env cjsh\necho unexpected\n' > "$TMP_DIR/with_shebang"
+chmod 644 "$SCRIPT_PATH" "$TMP_DIR/with_shebang"
+for FILE in "$SCRIPT_PATH" "$TMP_DIR/with_shebang"; do
+    for COMMAND in "'$FILE'" "exec '$FILE'" "command '$FILE'" "out=\$('$FILE')" ": | '$FILE'"; do
+        "$CJSH_PATH" --no-config -c "$COMMAND" >/dev/null 2>&1
+        STATUS=$?
+        if [ "$STATUS" -ne 126 ]; then
+            echo "FAIL: $COMMAND without execute permission returned $STATUS"
+            exit 1
+        fi
+    done
+done
+echo "PASS: direct commands require execute permission"
+
 COMMAND_SCRIPT_PATH="$TMP_DIR/command_dispatch.cjsh"
-cat <<'EOF' > "$COMMAND_SCRIPT_PATH"
+for FIRST_LINE in '#!/bin/sh' ''; do
+    printf '%s\n' "$FIRST_LINE" > "$COMMAND_SCRIPT_PATH"
+    cat <<'EOF' >> "$COMMAND_SCRIPT_PATH"
+if command -v cjshopt >/dev/null; then
+    echo unexpected-cjsh
+fi
 printf '%s\n' "$0" "$#" "$1" "$2"
 exit 7
 EOF
-
-OUT=$("$CJSH_PATH" -c "\"$COMMAND_SCRIPT_PATH\" 'two words' ''; printf 'caller status: %s\\n' \$?" 2>&1)
-EXPECTED=$(printf '%s\n' "$COMMAND_SCRIPT_PATH" 2 "two words" "" "caller status: 7")
-if [ "$OUT" != "$EXPECTED" ]; then
-    echo "FAIL: executing .cjsh script with arguments (got '$OUT')"
-    exit 1
-else
-    echo "PASS: .cjsh scripts receive arguments and exit independently"
-fi
-
-SHEBANG_SCRIPT_PATH="$TMP_DIR/shebang_dispatch"
-cat <<'EOF' > "$SHEBANG_SCRIPT_PATH"
-#!/usr/bin/env cjsh
-echo "shebang dispatch ok"
-EOF
-
-OUT=$("$CJSH_PATH" -c "\"$SHEBANG_SCRIPT_PATH\"" 2>&1)
-if [ "$OUT" != "shebang dispatch ok" ]; then
-    echo "FAIL: cjsh shebang dispatch inside cjsh (got '$OUT')"
-    exit 1
-else
-    echo "PASS: cjsh shebang dispatch inside cjsh"
-fi
-
-FALSE_POSITIVE_PATH="$TMP_DIR/not_really_cjsh.txt"
-cat <<'EOF' > "$FALSE_POSITIVE_PATH"
-echo "false positive cjsh marker"
-EOF
-
-OUT=$("$CJSH_PATH" -c "\"$FALSE_POSITIVE_PATH\"" 2>&1)
-STATUS=$?
-if [ $STATUS -eq 126 ] && [ "$OUT" != "false positive cjsh marker" ]; then
-    echo "PASS: plain files mentioning cjsh are not misdetected as cjsh scripts"
-else
-    echo "FAIL: plain files mentioning cjsh should not run internally (status=$STATUS, got '$OUT')"
-    exit 1
-fi
-
-# The shebang probe must preserve short/empty and long-first-line behavior.
-for CONTENT in '' '#' '#!' 'x' '#! /bin/sh' 'x#!cjsh'; do
-    printf '%s' "$CONTENT" > "$TMP_DIR/short_probe"
-    "$CJSH_PATH" --no-config -c "\"$TMP_DIR/short_probe\"" >/dev/null 2>&1
-    STATUS=$?
-    if [ "$STATUS" -ne 126 ]; then
-        echo "FAIL: non-cjsh short file should remain non-executable (status=$STATUS)"
+    chmod +x "$COMMAND_SCRIPT_PATH"
+    OUT=$("$CJSH_PATH" --no-config -c "\"$COMMAND_SCRIPT_PATH\" 'two words' ''; printf 'caller status: %s\\n' \$?" 2>&1)
+    EXPECTED=$(printf '%s\n' "$COMMAND_SCRIPT_PATH" 2 "two words" "" "caller status: 7")
+    if [ "$OUT" != "$EXPECTED" ]; then
+        echo "FAIL: .cjsh command with first line '$FIRST_LINE' (got '$OUT')"
         exit 1
     fi
 done
-echo "PASS: empty and short files retain external dispatch"
+echo "PASS: the shebang and /bin/sh fallback preserve arguments and exit status"
 
-printf '#! /usr/bin/env cjsh' > "$TMP_DIR/shebang_only"
-"$CJSH_PATH" --no-config -c "\"$TMP_DIR/shebang_only\"" >/dev/null 2>&1
-if [ "$?" -ne 0 ]; then
-    echo "FAIL: cjsh shebang without a final newline"
-    exit 1
-fi
-echo "PASS: cjsh shebang without a final newline"
-
-{
-    printf '#!'
-    awk 'BEGIN { for (i = 0; i < 20000; ++i) printf " "; print "cjsh" }'
-    printf 'echo long-shebang-ok\n'
-} > "$TMP_DIR/long_shebang"
-OUT=$("$CJSH_PATH" --no-config -c "\"$TMP_DIR/long_shebang\"" 2>&1)
-if [ "$OUT" != "long-shebang-ok" ]; then
-    echo "FAIL: long cjsh shebang retains internal dispatch (got '$OUT')"
-    exit 1
-fi
-echo "PASS: long cjsh shebang retains internal dispatch"
-
-awk 'BEGIN { for (i = 0; i < 100000; ++i) printf "x"; printf "cjsh" }' > "$TMP_DIR/long_plain"
-"$CJSH_PATH" --no-config -c "\"$TMP_DIR/long_plain\"" >/dev/null 2>&1
-if [ "$?" -ne 126 ]; then
-    echo "FAIL: long plain file must not be interpreted as cjsh"
-    exit 1
-fi
-echo "PASS: long non-shebang file retains external dispatch"
-
-PLAIN_SH="$TMP_DIR/no_shebang_cmd"
-printf 'printf "fallback:%%s\\n" "$1"\n' > "$PLAIN_SH"
-chmod +x "$PLAIN_SH"
-OUT=$("$CJSH_PATH" --no-config -c "\"$PLAIN_SH\" arg1" 2>&1)
-if [ "$OUT" != "fallback:arg1" ]; then
-    echo "FAIL: executable script without shebang should fall back to /bin/sh (got '$OUT')"
-    exit 1
-fi
-echo "PASS: executable script without shebang falls back to /bin/sh"
-
-echo "PASS"
-exit 0
+# A short interpreter path keeps the shebang within the system limit.
+ln -s "$CJSH_PATH" "$TMP_DIR/cjsh"
+SCRIPT="$TMP_DIR/dialect"
+printf '#!%s/cjsh --dialect=bash\ncjshopt dialect status\n' "$TMP_DIR" > "$SCRIPT"
+chmod +x "$SCRIPT"
+for COMMAND in "'$SCRIPT'" "exec '$SCRIPT'" "'$SCRIPT' | cat" "echo \$('$SCRIPT')"; do
+    OUT=$("$CJSH_PATH" --no-config -c "$COMMAND" 2>&1)
+    if [ "$OUT" != "bash" ]; then
+        echo "FAIL: $COMMAND discarded the shebang argument (got '$OUT')"
+        exit 1
+    fi
+done
+echo "PASS: a cjsh shebang preserves its dialect argument"

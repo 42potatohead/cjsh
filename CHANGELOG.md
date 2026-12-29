@@ -39,8 +39,16 @@ date where available and the tag date otherwise, in the tag's local time zone.
 
 ## [Unreleased]
 
+### Changed
+
+- Tab completion now checks execute permission for `./` commands. It labels runnable files `executable` without reading their contents.
+- cjsh preserves an inherited `PS1` even when it matches the old default. Unset `PS1` to use the current default.
+
 ### Removed
 
+- cjsh no longer intercepts `.cjsh` commands or cjsh shebangs. The system handles the shebang and its argument.
+  To run `./tool.cjsh` with cjsh, add `#!/usr/bin/env cjsh` and give the file execute permission.
+  You can also use `cjsh tool.cjsh` without execute permission.
 - cjsh no longer selects an interpreter from a `.sh`, `.bash`, or `.zsh` extension.
   Remove `--script-extension-interpreter`, `--no-script-extension-interpreter`, and `cjshopt script-extension-interpreter` from your configuration.
   Add a shebang or specify the shell when you run the script.

@@ -28,12 +28,14 @@
 
 #include "zsh_modules.h"
 
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <ctime>
 #include <iostream>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -51,6 +53,38 @@ namespace {
 int time_error(const std::string& message) {
     print_error({ErrorType::INVALID_ARGUMENT, "strftime", message, {}});
     return 1;
+}
+
+// Some strptime implementations omit %F and %s.
+const char* parse_time(const std::string& input, const std::string& format, std::tm& parsed) {
+    const char* cursor = input.c_str();
+    std::string fields;
+    for (size_t i = 0; i < format.size(); ++i) {
+        if (format[i] != '%' || i + 1 == format.size()) {
+            fields += format[i];
+            continue;
+        }
+        const char specifier = format[++i];
+        if (specifier == 'F') {
+            fields += "%Y-%m-%d";
+        } else if (specifier == 's') {
+            cursor = strptime(cursor, fields.c_str(), &parsed);
+            if (!cursor) {
+                return nullptr;
+            }
+            fields.clear();
+            std::time_t seconds{};
+            const auto result = std::from_chars(cursor, input.data() + input.size(), seconds);
+            if (result.ec != std::errc{} || !localtime_r(&seconds, &parsed)) {
+                return nullptr;
+            }
+            cursor = result.ptr;
+        } else {
+            fields += '%';
+            fields += specifier;
+        }
+    }
+    return strptime(cursor, fields.c_str(), &parsed);
 }
 
 std::string time_format(const std::string& format, long nanoseconds) {
@@ -117,7 +151,7 @@ int strftime_command(const std::vector<std::string>& args, Shell& owner) {
         std::tm parsed{};
         parsed.tm_mday = 1;
         parsed.tm_isdst = -1;
-        const auto* end = strptime(args[first].c_str(), format.c_str(), &parsed);
+        const auto* end = parse_time(args[first], format, parsed);
         if (!end) {
             return time_error("time does not match the format");
         }

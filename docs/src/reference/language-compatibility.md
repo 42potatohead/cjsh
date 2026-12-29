@@ -673,6 +673,19 @@ A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
   Zsh replaces terminal input with `/dev/null` before it applies redirections.
   In a background list with `&&` or `||`, this rule applies to the final pipeline.
 
+Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
+
+- Use `zmodload zsh/datetime` to enable `EPOCHSECONDS`, `EPOCHREALTIME`, `epochtime`, and `strftime`.
+- The array `epochtime` contains whole seconds and the nanoseconds in the current second.
+  Use `now=("${epochtime[@]}")` to read both parts at the same time.
+- Use `strftime '%Y-%m-%d' 0` to format a time in the local time zone.
+  Use `strftime -r '%Y-%m-%d' 2025-01-01` to convert text to seconds.
+- Use `zmodload -F zsh/datetime p:EPOCHSECONDS` to load only the integer clock.
+  Use `zmodload -lF zsh/datetime` to list the available features and their states.
+- If a parameter already exists, `zmodload` keeps it, loads the other features, and returns status 2.
+  A function can use a local variable to hide a clock parameter.
+- Test a module with `zmodload -e zsh/datetime`. Unload it with `zmodload -u zsh/datetime`.
+
 Use `&|` or `&!` to start a background pipeline and disown it immediately.
 The parameter `$!` gives the last process ID. Before the first background job, it gives zero.
 The `jobs` builtin omits disowned jobs. The `wait` builtin returns 127 for a disowned process ID.
@@ -1035,7 +1048,7 @@ that declared the variable. Without a local variable, `readonly` marks the globa
 - The `shopt` registry supports a broad subset of Bash options. Unknown options fail.
 - CJSH bridges `bind -x`, `complete`, and `compgen` to the cjsh editor and completion engine alongside native `cjshopt` and `cjsh-widget`.
 - Native `printf -v NAME` assigns formatted text to a scalar or array element. Native `read -a NAME` assigns fields to an indexed array.
-- The Zsh script dialect does not load Zsh modules or implement the Zsh completion language.
+- Zsh mode provides built-in modules. It does not load external module libraries or implement the Zsh completion language.
 - Scoped dialects share one variable table and one set of global hooks (`PS1`, `DEBUG` trap).
   Two tools that overwrite the same hook still conflict unless composed.
   Passing an array directly between a 0-based (`cjsh` or `bash`) function and a 1-based (`zsh`) function shifts element indexes by one.

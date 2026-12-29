@@ -50,6 +50,7 @@
 #include "parser.h"
 #include "shell_dialect.h"
 #include "signal_handler.h"
+#include "zsh_modules.h"
 
 namespace cjsh_env {
 struct PreparedCommand;
@@ -175,6 +176,7 @@ class ZshTrapScope;
 
 struct ZshState {
     config::ZshOptionState options;
+    ZshModules modules;
     ZshTrapScope* trap_scope = nullptr;
     char* const* process_argv = nullptr;
     void set_job_title(std::string_view title) const;

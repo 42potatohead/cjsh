@@ -58,6 +58,7 @@
 #include "shell_env.h"
 #include "string_utils.h"
 #include "variable_manager_internal.h"
+#include "zsh_modules.h"
 
 using namespace cjsh::variable_detail;
 
@@ -222,7 +223,9 @@ std::string VariableManager::write_target_name(const std::string& target) const 
 // readonly covers every write path (namerefs, declare, loops, arithmetic, builtins),
 // so check it where values are stored.
 bool VariableManager::writable(const std::string& name, const char* command_name) const {
-    if (config::is_zsh_mode() && shell && !is_local_variable(name)) {
+    if (config::is_zsh_mode() && shell &&
+        shell->zsh.modules.parameter(name, false) == ZshModules::Parameter::Autoload &&
+        !is_local_variable(name)) {
         (void)shell->zsh.modules.parameter(name);
     }
     if (!readonly_manager_is_declared(name) &&

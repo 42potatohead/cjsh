@@ -39,6 +39,7 @@
 "float": ["cjsh --dialect zsh -c 'float price=1.25'", "Returns 0 on success. An invalid declaration gives a nonzero status."]
 "generate-completions": ["generate-completions --help", "Returns status 0 when generation succeeds. Returns nonzero on an error."]
 "functions": ["cjsh --dialect zsh -c 'greet() { print hello; }; functions greet'", "Returns 0 on success. Returns nonzero for an unknown function."]
+"getln": ["cjsh --dialect zsh -c 'print -z example; getln name'", "Returns 0 for a nonempty scalar line. An empty line or stack gives status 1. An array read needs a delimiter for status 0."]
 "getopts": ["getopts ab option -a", "Returns 0 for an option, 1 at the end, or 2 for invalid usage or a read-only destination."]
 "hash": ["hash -r", "Returns status 0 when it updates the command hash. Returns nonzero on an error."]
 "help": ["help", "Returns status 0 when it displays help. Returns nonzero on an error."]

@@ -432,7 +432,7 @@ For a bare name such as `setup.cjsh`, cjsh searches `PATH`.
 Use `cjsh setup.cjsh` to run a readable script in a new cjsh process without execute permission.
 Use `source ./setup.cjsh` to run it in the current shell.
 
-`fc` reads, edits, and replays history only in an interactive shell.
+Outside Zsh mode, `fc` reads, edits, and replays history only in an interactive shell.
 In non-POSIX modes, its explicit `-c` and `--command` forms remain available in non-interactive shells.
 POSIX mode rejects `-c` and `--command`.
 A negative history number counts back from the current entry. Use `fc -e -` to replay without an editor.
@@ -685,6 +685,34 @@ Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
 - Use a job number to read `jobstates`, `jobtexts`, and `jobdirs`.
   Use an event number to read `history`.
   The `historywords` array holds words from earlier commands.
+- Use `print -s` to add the arguments as one history event.
+  Use `print -S` to split a command into history words.
+  Use `print -z` to supply the initial text for the next prompt.
+  Use `read -z name` to remove the most recent saved line and assign its fields.
+  Use `getln name` or `read -rz name` to keep backslashes.
+  An empty stack gives status 1. Array reads assign the fields and return 1 unless they reach a delimiter.
+  Use `print -N` to separate and terminate output records with a null byte.
+- Use `history` or `fc -l` to list events.
+  For example, `fc -rl 1` lists the events in reverse order.
+  Add `-n` to omit numbers or `-m pattern` to select events.
+  Use `fc -s old=new 4` to run event 4 with the replacement.
+  Use `fc -e - 2 4` to run events 2 through 4 without an editor.
+  Use `-D` to display durations or `-t format` to select a time format.
+  Use `-i`, `-f`, `-E` or `-d` to select a standard time format.
+- Use `fc -p` to start a separate history list. Use `fc -P` to restore the previous list.
+  In a function, `fc -pa` restores the list when the function returns.
+  The Up key recalls entries from the active list, including commands from `print -s` and `print -S`.
+  Commands in a temporary list stay separate from the primary history file.
+  Use `fc -R file` to read events from a file.
+  In interactive shells, use `fc -W file` to write events or `fc -A file` to append them.
+  Add `-I` to write only new events from this session.
+  `HISTSIZE` limits the number of events in memory.
+- Set `HISTFILE` and a positive `SAVEHIST` to save an interactive Zsh history file.
+  By default, `APPEND_HISTORY` preserves entries from other sessions within the `SAVEHIST` limit.
+  Use `unsetopt APPEND_HISTORY` to replace the file with the active list.
+  Use `INC_APPEND_HISTORY` to append each command before execution.
+  Use `INC_APPEND_HISTORY_TIME` to save its duration after execution in the primary list.
+  Use `EXTENDED_HISTORY` to include timestamps and durations in the file.
 - Use `zmodload zsh/zleparameter` to inspect `keymaps` and `widgets`.
   For example, `${widgets[accept-line]}` reports `builtin`.
 - Use `zle -N widget function` to register a function as a widget.

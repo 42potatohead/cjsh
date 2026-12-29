@@ -6803,6 +6803,18 @@ static bool test_history_visitor_and_edge_cases(void) {
     (void)ic_enable_history_directory(true);
     const char* beta = test_history_get(env->history, 0);
     EXPECT_STREQ(beta, "beta cmd", "a directory-filtered read should return matching entry");
+    const char* view[] = {"first", "second", NULL};
+    EXPECT_TRUE(ic_history_set_view(view, "/beta"), "The editor must accept a temporary history.");
+    EXPECT_STREQ(test_history_get(env->history, 0), "second",
+                 "The newest entry must appear first.");
+    EXPECT_STREQ(test_history_get(env->history, 1), "first",
+                 "The editor must retain the first entry.");
+    EXPECT_TRUE(ic_history_set_view(view + 2, NULL), "The editor must accept an empty history.");
+    EXPECT_TRUE(test_history_count(env->history) == 0,
+                "An empty history must hide earlier entries.");
+    EXPECT_TRUE(ic_history_set_view(NULL, NULL), "The editor must restore the previous history.");
+    EXPECT_STREQ(test_history_get(env->history, 0), "beta cmd",
+                 "The original command must remain.");
     EXPECT_TRUE(test_history_get(env->history, 5) == NULL,
                 "out-of-range directory-filtered read should return NULL");
     EXPECT_TRUE(test_history_get(env->history, -1) == NULL, "a negative index should return NULL");

@@ -182,6 +182,7 @@ constexpr ZshOption zsh_options[] = {
     {"aliasfuncdef", ShellOption::AliasFuncDef},
     {"allexport", ShellOption::Allexport, 'a'},
     {"appendcreate", ShellOption::AppendCreate},
+    {"appendhistory", ShellOption::AppendHistory, 0, true},
     {"autocd", ShellOption::Autocd, 'J'},
     {"autocontinue", ShellOption::AutoContinue},
     {"autolist", ShellOption::AutoList, '9', true},
@@ -202,6 +203,7 @@ constexpr ZshOption zsh_options[] = {
     {"errexit", ShellOption::Errexit, 'e'},
     {"exec", ShellOption::Noexec, 'n', true, true},
     {"extendedglob", ShellOption::Extglob},
+    {"extendedhistory", ShellOption::ExtendedHistory},
     {"functionargzero", ShellOption::FunctionArgZero, 0, true},
     {"glob", ShellOption::Noglob, 'F', true, true},
     {"globalexport", ShellOption::GlobalExport, 0, true},
@@ -211,6 +213,8 @@ constexpr ZshOption zsh_options[] = {
     {"hashdirs", ShellOption::HashDirs, 0, true},
     {"ignorebraces", ShellOption::BraceExpand, 'I', false, true, true},
     {"hup", ShellOption::Huponexit, 0, true},
+    {"incappendhistory", ShellOption::IncAppendHistory},
+    {"incappendhistorytime", ShellOption::IncAppendHistoryTime},
     {"interactive", ShellOption::Interactive},
     {"interactivecomments", ShellOption::InteractiveComments},
     {"ksharrays", ShellOption::KshArrays},
@@ -313,6 +317,9 @@ bool reset_option(ShellOption option, bool all) {
         case ShellOption::HashDirs:
         case ShellOption::InteractiveComments:
         case ShellOption::ListTypes:
+        case ShellOption::AppendHistory:
+        case ShellOption::IncAppendHistory:
+        case ShellOption::IncAppendHistoryTime:
         case ShellOption::Multibyte:
         case ShellOption::Nocaseglob:
         case ShellOption::Notify:
@@ -445,6 +452,9 @@ std::vector<std::string_view> zsh_option_names() {
 std::optional<ZshOption> zsh_option(const std::string& name) {
     auto key = string_utils::to_lower_copy(name);
     key.erase(std::remove(key.begin(), key.end(), '_'), key.end());
+    if (key == "histappend" || key == "nohistappend") {
+        key.replace(key.size() - 10, 10, "appendhistory");
+    }
     if (key == "dotglob" || key == "nodotglob") {
         key.replace(key.size() - 7, 7, "globdots");
     }

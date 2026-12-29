@@ -820,7 +820,7 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
         ((tie && tie->special) || is_dynamic_array(name) || is_dynamic_bash_scalar(name) ||
          is_line_number(name) || config::is_zsh_dimension(name) || config::is_zsh_id(name) ||
          !zsh_prompt_peer(name).empty() || name == "SPROMPT" || name == "USERNAME" ||
-         name == "IFS")) {
+         name == "IFS" || name == "HISTSIZE" || name == "SAVEHIST")) {
         type += "-special";
     }
     return type;

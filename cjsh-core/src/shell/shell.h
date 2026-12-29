@@ -51,6 +51,7 @@
 #include "shell_dialect.h"
 #include "signal_handler.h"
 #include "zsh_editor.h"
+#include "zsh_history.h"
 #include "zsh_modules.h"
 
 namespace cjsh_env {
@@ -132,6 +133,10 @@ enum class ShellOption : std::uint8_t {
     RcExpandParam,
     BadPattern,
     AppendCreate,
+    AppendHistory,
+    ExtendedHistory,
+    IncAppendHistory,
+    IncAppendHistoryTime,
     ClobberEmpty,
     KshArrays,
     KshZeroSubscript,
@@ -178,6 +183,7 @@ class ZshTrapScope;
 struct ZshState {
     config::ZshOptionState options;
     ZshEditor editor;
+    ZshHistory history;
     ZshModules modules;
     ZshTrapScope* trap_scope = nullptr;
     bool explicit_exit = false;

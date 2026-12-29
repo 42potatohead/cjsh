@@ -347,6 +347,22 @@ void ZshEditor::push(std::string line, size_t cursor) {
     lines.push_back({std::move(line), cursor});
 }
 
+std::optional<ZshEditor::SavedLine> ZshEditor::take_line() {
+    if (lines.empty()) {
+        return std::nullopt;
+    }
+    auto saved = std::move(lines.back());
+    lines.pop_back();
+    return saved;
+}
+
+std::optional<std::string> ZshEditor::pop_line() {
+    if (auto saved = take_line()) {
+        return std::move(saved->text);
+    }
+    return std::nullopt;
+}
+
 void ZshEditor::begin(Shell& owner) {
     if (editing) {
         return;
@@ -370,10 +386,8 @@ void ZshEditor::begin(Shell& owner) {
     last_kill = false;
     column.reset();
     argument.reset();
-    if (!lines.empty()) {
-        auto saved = std::move(lines.back());
-        lines.pop_back();
-        replace(saved.text, saved.cursor);
+    if (auto saved = take_line()) {
+        replace(saved->text, saved->cursor);
     }
     if (functions.count("zle-line-init")) {
         (void)invoke("zle-line-init", owner);
@@ -803,15 +817,14 @@ int ZshEditor::run_builtin(const std::string& name, Shell& owner) {
         return 0;
     }
     if (name == "get-line") {
-        if (lines.empty()) {
+        auto saved = pop_line();
+        if (!saved) {
             return 1;
         }
-        auto saved = std::move(lines.back());
-        lines.pop_back();
         std::string text(buffer());
         const auto pos = point();
-        text.insert(pos, saved.text);
-        replace(text, pos + saved.text.size());
+        text.insert(pos, *saved);
+        replace(text, pos + saved->size());
         return 0;
     }
     if (name == "vi-fetch-history") {

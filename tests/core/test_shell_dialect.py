@@ -189,7 +189,7 @@ SCRIPT_CASES = {
          'hi:0\n'),
         ('true; - - echo hi 2>/dev/null; print ":$?"',
          'hi\n:0\n'),
-        ('true; - command print hi 2>/dev/null; print ":$?"',
+        ('PATH=nested; - command print hi 2>/dev/null; print ":$?"',
          ':127\n'),
         ('true; - command -p -v echo 2>/dev/null; print ":$?"',
          ':127\n'),

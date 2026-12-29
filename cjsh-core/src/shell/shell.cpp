@@ -171,6 +171,10 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::RcExpandParam, 0, "rcexpandparam", true, false, true},
          {ShellOption::BadPattern, 0, "badpattern", true, false, true},
          {ShellOption::AppendCreate, 0, "appendcreate", true, false, true},
+         {ShellOption::AppendHistory, 0, "appendhistory", true, false, true},
+         {ShellOption::ExtendedHistory, 0, "extendedhistory", true, false, true},
+         {ShellOption::IncAppendHistory, 0, "incappendhistory", true, false, true},
+         {ShellOption::IncAppendHistoryTime, 0, "incappendhistorytime", true, false, true},
          {ShellOption::ClobberEmpty, 0, "clobberempty", true, false, true},
          {ShellOption::KshArrays, 0, "ksharrays", true, false, true},
          {ShellOption::KshZeroSubscript, 0, "kshzerosubscript", true, false, true},
@@ -1431,6 +1435,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::BadPattern:
             case ShellOption::ShortLoops:
             case ShellOption::PromptPercent:
+            case ShellOption::AppendHistory:
             case ShellOption::Multibyte:
             case ShellOption::Multios:
             case ShellOption::FunctionArgZero:

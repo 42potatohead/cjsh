@@ -64,6 +64,7 @@ class ZshEditor {
     std::optional<std::string> value(std::string_view name) const;
     bool assign(std::string_view name, const std::string& text, bool append);
     void push(std::string line, size_t cursor);
+    std::optional<std::string> pop_line();
 
    private:
     std::map<std::string, Widget> functions;
@@ -93,6 +94,7 @@ class ZshEditor {
         std::string text;
         size_t cursor;
     };
+    std::optional<SavedLine> take_line();
     std::vector<SavedLine> lines;
     Frame* active = nullptr;
     std::string keymap = "main";

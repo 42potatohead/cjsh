@@ -279,7 +279,7 @@ int zsh_functions(Built_ins& state, const std::vector<std::string>& args) {
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 92> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 93> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -407,6 +407,10 @@ constexpr std::array<BuiltinEntry, 92> kBuiltins = {{
         const std::vector<std::string>&
             a) { return ::generate_completions_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagPosixRestricted},
+    {"getln",
+     [](Built_ins& s, const std::vector<std::string>&
+                          a) { return ::read_command(a, BuiltinDispatch::owner_shell(s)); },
+     kFlagZsh},
     {"getopts",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::getopts_command(a, BuiltinDispatch::owner_shell(s)); },

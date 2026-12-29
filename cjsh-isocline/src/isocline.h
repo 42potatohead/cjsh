@@ -633,6 +633,10 @@ void ic_history_add_with_metadata(const char* entry, const ic_history_metadata_t
 /// Keep the command in this editor session without writing it to the history file.
 bool ic_history_add_session(const char* entry, const char* cwd);
 
+/// Show a temporary list of commands from oldest to newest. End the list with NULL.
+/// Pass NULL for entries to restore the editor history. This function leaves the file unchanged.
+bool ic_history_set_view(const char* const* entries, const char* cwd);
+
 /// Add an entry to the history
 void ic_history_add(const char* entry);
 

@@ -100,6 +100,7 @@ struct Command {
     bool subshell_stage = false;
     size_t source_line = 0;
     bool background = false;
+    bool disowned = false;
     bool auto_background_on_stop = false;
     bool auto_background_on_stop_silent = false;
     bool negate_pipeline = false;

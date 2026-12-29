@@ -131,6 +131,13 @@ class WorkflowTests(unittest.TestCase):
             (root / "v86.wasm").unlink()
             self.assertNotEqual(manifest().returncode, 0)
 
+    def test_musl_workspace(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = ci.split("\n  build-linux-musl:\n")[1].split("\n  build-linux-musl-arm64:\n")[0]
+        self.assertIn('-v "$GITHUB_WORKSPACE:/src:ro"', job)
+        self.assertLess(job.index("cp -R /src/. /work/"), job.index("cmake --preset release-static"))
+        self.assertIn("su-exec cjsh-test", job)
+
     def test_musl_build_inputs(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         musl = workflow.split("\n  build-linux-musl:\n")[1].split("\n  assemble:\n")[0]

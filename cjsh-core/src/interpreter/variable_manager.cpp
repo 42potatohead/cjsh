@@ -1033,7 +1033,8 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
 bool VariableManager::unset_global_binding(const std::string& name) {
     bool removed = false;
     if (is_assignable_dynamic_scalar(name) || is_line_number(name) || name == "COMP_WORDBREAKS" ||
-        is_zsh_try_flag(name)) {
+        is_zsh_try_flag(name) ||
+        (config::is_zsh_mode() && (name == "NULLCMD" || name == "READNULLCMD"))) {
         (void)unset_dynamic_scalars_.insert(name);
         removed = true;
     }
@@ -1804,6 +1805,10 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
         value = "-1";
     }
     if (config::is_zsh_mode() && value == nullptr) {
+        if ((name == "NULLCMD" || name == "READNULLCMD") &&
+            unset_dynamic_scalars_.count(name) == 0) {
+            return {name == "NULLCMD" ? "cat" : "more", true};
+        }
         if (const auto tie = zsh_tie(name, local_variable_stack.size());
             tie && tie->special && tie->scalar == name && unset_dynamic_scalars_.count(name) == 0) {
             return {{}, true};

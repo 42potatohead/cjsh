@@ -949,6 +949,19 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         },
                         job, source.substr(stage.span.begin, stage.span.end - stage.span.begin));
                 };
+            } else if (stage.kind == syntax::CommandKind::Simple && stage.words.empty() &&
+                       stage.assignments.empty() && !stage.redirections.empty() &&
+                       config::is_zsh_mode() && !shell->get_shell_option(ShellOption::ShNullCmd)) {
+                auto command = variable_manager.get_variable_if_set("NULLCMD");
+                if (shell->get_shell_option(ShellOption::CshNullCmd) || !command) {
+                    throw InterpreterError("redirection with no command",
+                                           InterpreterError::Kind::InputAbort);
+                }
+                if (stage.redirections.size() == 1 && stage.redirections.front().op == "<") {
+                    command =
+                        variable_manager.get_variable_if_set("READNULLCMD").value_or(*command);
+                }
+                prepared.args.push_back(*command);
             } else if (stage.kind != syntax::CommandKind::Simple || stage.words.empty()) {
                 TreeNode node{&stage, source, stage_line, stage_count, 0};
                 if (stage_count > 1 || !terminator.empty() || !stage.redirections.empty()) {
@@ -1063,6 +1076,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 auto type = tree_redirection_type(redirect);
                 std::string value;
                 const size_t redirection_index = prepared.redirection_order.size();
+                std::vector<std::string> targets;
                 if (redirect.here_document) {
                     value = here_document_body(source, *redirect.here_document);
                 } else if (process_substitution(redirect.target)) {
@@ -1073,6 +1087,14 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     substitution.destination = ProcessSubstitutionDestination::Redirection;
                     substitution.index = redirection_index;
                     prepared.process_substitutions.push_back(std::move(substitution));
+                } else if (config::is_zsh_mode() && shell->get_shell_option(ShellOption::Multios) &&
+                           type != CommandRedirectionType::HereString &&
+                           type != CommandRedirectionType::Duplicate) {
+                    expand_word_fields(redirect.target, source, targets, nullptr, Pathnames::All);
+                    // With no fields, Zsh attempts to open the empty name.
+                    if (!targets.empty()) {
+                        value = std::move(targets.front());
+                    }
                 } else {
                     value = expand_redirection_target(redirect.target, source, redirect.op);
                 }
@@ -1156,6 +1178,12 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     fd = STDIN_FILENO;
                 }
                 prepared.add_redirection(type, std::move(value), fd, target);
+                if (type == CommandRedirectionType::Duplicate && redirect.op == "<&") {
+                    prepared.redirection_order.back().input_duplicate = true;
+                }
+                for (size_t index = 1; index < targets.size(); ++index) {
+                    prepared.add_redirection(type, std::move(targets[index]), fd, target);
+                }
                 if (redirect.op.rfind("&>", 0) == 0 && type != CommandRedirectionType::BothOutput) {
                     prepared.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
                                              fd < 0 ? STDOUT_FILENO : fd);

@@ -149,6 +149,9 @@ enum class ShellOption : std::uint8_t {
     PromptPercent,
     PromptBang,
     Multibyte,
+    Multios,
+    ShNullCmd,
+    CshNullCmd,
     Count
 };
 

@@ -193,6 +193,7 @@ constexpr ZshOption zsh_options[] = {
     {"cdablevars", ShellOption::CdableVars, 'T'},
     {"clobber", ShellOption::Noclobber, 'C', true, true},
     {"clobberempty", ShellOption::ClobberEmpty},
+    {"cshnullcmd", ShellOption::CshNullCmd},
     {"emacs", ShellOption::Emacs},
     {"errexit", ShellOption::Errexit, 'e'},
     {"exec", ShellOption::Noexec, 'n', true, true},
@@ -216,6 +217,7 @@ constexpr ZshOption zsh_options[] = {
     {"localtraps", ShellOption::LocalTraps},
     {"monitor", ShellOption::Monitor, 'm'},
     {"multibyte", ShellOption::Multibyte, 0, true},
+    {"multios", ShellOption::Multios, 0, true},
     {"nomatch", ShellOption::Failglob, '3', true, false, true},
     {"notify", ShellOption::Notify, '5', true},
     {"nullglob", ShellOption::Nullglob, 'G'},
@@ -228,6 +230,7 @@ constexpr ZshOption zsh_options[] = {
     {"pushdsilent", ShellOption::PushdSilent, 'E'},
     {"rcs", ShellOption::Rcs, 'f', true, false, true},
     {"shglob", ShellOption::ShGlob},
+    {"shnullcmd", ShellOption::ShNullCmd},
     {"shortloops", ShellOption::ShortLoops, 0, true},
     {"shortrepeat", ShellOption::ShortRepeat},
     {"shwordsplit", ShellOption::ShWordSplit, 'y'},
@@ -248,8 +251,11 @@ bool emulation_default(const ZshOption& entry, std::string_view mode) {
         case ShellOption::PosixBuiltins:
         case ShellOption::PromptSubst:
         case ShellOption::ShGlob:
+        case ShellOption::ShNullCmd:
         case ShellOption::ShWordSplit:
             return sh;
+        case ShellOption::CshNullCmd:
+            return mode == "csh";
         case ShellOption::BadPattern:
         case ShellOption::BgNice:
         case ShellOption::Failglob:
@@ -268,6 +274,7 @@ bool emulation_default(const ZshOption& entry, std::string_view mode) {
         case ShellOption::LocalTraps:
         case ShellOption::PromptBang:
             return mode == "ksh";
+        case ShellOption::Multios:
         case ShellOption::Notify:
             return mode == "zsh";
         case ShellOption::Nounset:

@@ -35,7 +35,9 @@
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -49,21 +51,25 @@
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exec.h"
+#include "flags.h"
 #include "function_ref.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "numeric_utils.h"
+#include "parameter_utils.h"
 #include "parser.h"
 #include "parser_utils.h"
 #include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
+#include "string_utils.h"
 #include "syntax_parser.h"
 #include "syntax_tree.h"
 #include "trap_command.h"
 #include "tree_executor_internal.h"
+#include "variable_manager.h"
 #include "word_scanner.h"
 
 using namespace cjsh::tree_detail;
@@ -283,6 +289,91 @@ bool operand_may_hold_tilde(std::string_view text) {
 }  // namespace
 
 namespace cjsh::tree_detail {
+
+// False for an operation that tests the parameter: + - = ? with or without a colon.
+bool is_array_transform(std::string_view operation) {
+    if (operation.empty()) {
+        return false;
+    }
+    const size_t symbol = operation.front() == ':' ? 1 : 0;
+    return symbol == operation.size() ||
+           std::string_view("+-=?").find(operation[symbol]) == std::string_view::npos;
+}
+
+// The text of an array where the shell does not split fields, as in an assignment.
+std::string join_array(const std::vector<std::string>& values, const ArrayFields& array,
+                       bool quoted) {
+    const bool positional = array.name == "@" || array.name == "*";
+    bool space = false;
+
+    // Bash puts a space between the values of an @ form, or the first IFS character. Its
+    // choice depends on the operation. Other shells use the IFS character for $@.
+    if (!space && !array.star && !array.prefix_names && (!positional || config::is_bash_mode())) {
+        const bool plain = !array.keys && !is_array_transform(array.operation);
+        const bool by_quotes =
+            array.keys || (!plain && std::string_view("^,~/:").find(array.operation.front()) !=
+                                         std::string_view::npos);
+        space = plain || (by_quotes && !quoted);
+    }
+    const std::string ifs = cjsh_env::get_ifs_delimiters();
+    return string_utils::join_strings(values, space ? " " : string_utils::first_character(ifs));
+}
+
+std::vector<std::string> array_values(const VariableManager& variables, const ArrayFields& array) {
+    if (array.nested || (array.name.empty() && !array.prefix_names)) {
+        return {};
+    }
+    if (!array.operation.empty() && array.operation.front() == '[') {
+        return {};  // A Zsh subscript reads only the selected range.
+    }
+    if (array.parameter_type) {
+        auto type = variables.zsh_parameter_type(array.name.substr(0, array.name.find('[')));
+        return type.empty() ? std::vector<std::string>{}
+                            : std::vector<std::string>{std::move(type)};
+    }
+    if (array.implicit_element) {
+        return {variables.get_variable_value(array.name)};
+    }
+    if (array.prefix_names) {
+        std::vector<std::string> matches;
+        auto names = variables.get_variable_names();
+        for (const std::string_view name : VariableManager::dynamic_names()) {
+            if (std::find(names.begin(), names.end(), name) == names.end()) {
+                names.emplace_back(name);
+            }
+        }
+        for (const auto& candidate : names) {
+            if (candidate.rfind(array.name, 0) == 0 && cjsh_env::is_valid_env_name(candidate) &&
+                (variables.variable_is_set(candidate) || variables.is_indexed_array(candidate) ||
+                 variables.is_associative_array(candidate))) {
+                matches.push_back(candidate);
+            }
+        }
+        std::sort(matches.begin(), matches.end());
+        return matches;
+    }
+    if (array.name == "@" || array.name == "*") {
+        return flags::get_positional_parameters();
+    }
+    if (variables.is_nameref(array.name) &&
+        variables.resolve_nameref_reference(array.name).find('[') != std::string::npos) {
+        return {};  // an element or name[@] has no elements
+    }
+    std::vector<std::string> values;
+    auto entries = variables.get_array_entries(array.name);
+    if (entries.empty() && !variables.is_indexed_array(array.name) &&
+        !variables.is_associative_array(array.name) && variables.variable_is_set(array.name)) {
+        entries.emplace_back("0", variables.get_variable_value(array.name));
+    }
+    values.reserve(entries.size() * (array.key_values ? 2 : 1));
+    for (auto& [key, value] : entries) {
+        if (array.key_values) {
+            values.push_back(std::move(key));
+        }
+        values.push_back(std::move(array.keys ? key : value));
+    }
+    return values;
+}
 
 // Remove leading tabs for <<- and join continued lines in unquoted bodies.
 std::string here_document_body(std::string_view source, const syntax::HereDocument& document) {
@@ -578,6 +669,181 @@ void ShellScriptInterpreter::expand_here_document(std::string& body, std::string
         }
     }
     body = std::move(expanded);
+}
+
+std::string ShellScriptInterpreter::expand_parameter_operand(
+    const syntax::WordPart& part, std::string_view source, bool quoted, syntax::Span span,
+    const std::function<void(const syntax::Word&, const std::optional<std::string>&)>& emit_default,
+    bool pattern, bool unescape_all_backslashes) {
+    const size_t begin = span.begin;
+    const size_t end = span.end;
+    const auto& children = part.parts();
+    auto child = std::find_if(children.begin(), children.end(),
+                              [&](const auto& item) { return item.span.begin >= begin; });
+    const bool mark_patsub_amp = unescape_all_backslashes && !config::is_posix_mode() &&
+                                 shell != nullptr &&
+                                 shell->get_shell_option(ShellOption::PatsubReplacement);
+    const bool command = !quoted && !pattern && !unescape_all_backslashes && begin < end &&
+                         source[begin] == '=' && config::is_zsh_mode() &&
+                         shell->get_shell_option(ShellOption::Equals);
+    if (!emit_default && !mark_patsub_amp && !command &&
+        (child == children.end() || child->span.begin >= end)) {
+        const std::string_view raw = source.substr(begin, end - begin);
+        if (raw.find_first_of("\\'\"~") == std::string_view::npos) {
+            return std::string(raw);
+        }
+    }
+    syntax::Word word;
+    word.span = {begin, end};
+    size_t pos = begin;
+    // Zsh can split a quoted word at the slash between a pattern and its replacement.
+    if (config::is_zsh_mode() && unescape_all_backslashes && child != children.begin() &&
+        begin != 0 && source[begin - 1] == '/') {
+        const auto& quote = *std::prev(child);
+        if (quote.span.end > begin && (quote.kind == syntax::WordPartKind::DoubleQuoted ||
+                                       quote.kind == syntax::WordPartKind::SingleQuoted)) {
+            auto& suffix = word.parts.emplace_back(quote);
+            suffix.span.begin = begin - 1;
+            if (quote.kind == syntax::WordPartKind::SingleQuoted && quoted) {
+                suffix.kind = syntax::WordPartKind::Literal;
+                suffix.span.begin = begin;
+            } else if (auto* parts = std::get_if<syntax::WordPart::Parts>(&suffix.payload)) {
+                parts->erase(parts->begin(),
+                             std::find_if(parts->begin(), parts->end(), [begin](const auto& item) {
+                                 return item.span.begin >= begin;
+                             }));
+            }
+            pos = quote.span.end;
+        }
+    }
+    while (pos < end) {
+        if (child != children.end() && child->span.begin == pos) {
+            if (child->span.end > end) {
+                if (pattern && config::is_zsh_mode() && end < source.size() && source[end] == '/' &&
+                    (child->kind == syntax::WordPartKind::SingleQuoted ||
+                     child->kind == syntax::WordPartKind::DoubleQuoted)) {
+                    word.parts.emplace_back().span = {pos, end};
+                    break;
+                }
+                throw InterpreterError("invalid parameter operand");
+            }
+            word.parts.push_back(*child);
+            if (quoted && (!unescape_all_backslashes || config::is_zsh_mode()) &&
+                child->kind == syntax::WordPartKind::SingleQuoted) {
+                word.parts.back().kind = syntax::WordPartKind::Literal;
+            }
+            pos = child->span.end;
+            ++child;
+            continue;
+        }
+        const size_t limit = child == children.end() ? end : std::min(end, child->span.begin);
+        const size_t start = pos++;
+        syntax::WordPart segment;
+        if (source[start] == '\\' && pos < limit &&
+            (!quoted || unescape_all_backslashes ||
+             std::string_view("$\x60\"\\}\n").find(source[pos]) != std::string_view::npos)) {
+            segment.kind = syntax::WordPartKind::Escape;
+            ++pos;
+        } else {
+            while (pos < limit && source[pos] != '\\') {
+                ++pos;
+            }
+        }
+        segment.span = {start, pos};
+        word.parts.push_back(std::move(segment));
+    }
+    if (command) {
+        return expand_match_word(word, source, false, true);
+    }
+    std::optional<std::string> home;
+    // A replacement expands a tilde prefix and its own quotes, even inside double quotes.
+    if ((!quoted || unescape_all_backslashes) && !word.parts.empty()) {
+        const auto tilde = tilde_prefix(word, source);
+        if (tilde && (tilde->suffix_part == word.parts.size() ||
+                      word.parts[tilde->suffix_part].kind == syntax::WordPartKind::Literal)) {
+            home = tilde_home(*tilde, source);
+            if (home) {
+                word = word_after_tilde_prefix(word, *tilde);
+            }
+        }
+    }
+    if (pattern) {
+        const bool escape_slash = config::is_zsh_mode() && begin && source[begin - 1] == '/';
+        return home.value_or("") + expand_match_word(word, source, true, false, escape_slash);
+    }
+    if (emit_default) {
+        emit_default(word, home);
+        return {};
+    }
+    std::string result = home.value_or("");
+    auto append_marked = [&](std::string_view piece, bool quote_ampersand) {
+        if (!mark_patsub_amp) {
+            result.append(piece);
+            return;
+        }
+        for (size_t i = 0; i < piece.size(); ++i) {
+            // A backslash in the value of an expansion quotes & and itself, as in bash.
+            const bool escaped = !quote_ampersand && piece[i] == '\\' && i + 1 < piece.size() &&
+                                 (piece[i + 1] == '&' || piece[i + 1] == '\\');
+            const char ch = piece[escaped ? ++i : i];
+            if (ch == '\x1F' || ((quote_ampersand || escaped) && ch == '&')) {
+                result.push_back('\x1F');
+            }
+            result.push_back(ch);
+        }
+    };
+    for (const auto& item : word.parts) {
+        const bool part_quoted = quoted && (!unescape_all_backslashes ||
+                                            item.kind != syntax::WordPartKind::DollarSingleQuoted);
+        if (!mark_patsub_amp) {
+            (void)expand_value_part(item, source, part_quoted, result);
+            continue;
+        }
+        std::string piece;
+        (void)expand_value_part(item, source, part_quoted, piece);
+        const bool literal_amp = item.kind == syntax::WordPartKind::Escape ||
+                                 item.kind == syntax::WordPartKind::SingleQuoted ||
+                                 item.kind == syntax::WordPartKind::DoubleQuoted ||
+                                 item.kind == syntax::WordPartKind::DollarSingleQuoted;
+        append_marked(piece, literal_amp);
+    }
+    return result;
+}
+
+// Expand a parameter to one value, without field splitting. EMIT_DEFAULT receives the word
+// that ${parameter-word} or ${parameter+word} selects.
+bool ShellScriptInterpreter::expand_parameter_value(
+    const syntax::WordPart& part, std::string_view source, bool quoted,
+    const std::function<void(const syntax::Word&, const std::optional<std::string>&)>& emit_default,
+    std::string& out) {
+    const std::string_view text = source.substr(part.span.begin, part.span.end - part.span.begin);
+    const auto joined = joined_parameter_source(text);
+    const std::string_view logical_text = joined ? std::string_view(joined->text) : text;
+    const std::string_view name = parameter_name(logical_text);
+    std::optional<IndirectParameter> indirect;
+    const auto array = parameter_array(part, source, logical_text, indirect);
+    const IndirectParameter* parameter = indirect ? &*indirect : nullptr;
+    if (array) {
+        auto values = is_array_slice(array->operation) ? std::vector<std::string>{}
+                                                       : array_values(variable_manager, *array);
+        const auto operand = apply_array_operation(part, source, quoted, *array, parameter, values);
+        out += operand ? expand_parameter_operand(part, source, quoted, *operand, emit_default)
+                       : join_array(values, *array, quoted);
+        return !parameter_expansion_failed();
+    }
+    if ((parameter_open_brace(logical_text) != std::string_view::npos || config::is_zsh_mode()) &&
+        (!is_plain_parameter(name) || !part.parts().empty())) {
+        out += expand_tree_parameter(part, source, quoted, emit_default, nullptr, parameter);
+        return !parameter_expansion_failed();
+    }
+    check_parameter_set(name);
+    if (scalar_special_parameter(name)) {
+        out += parameter_utils::get_special_parameter_value(std::string(name), shell.get());
+        return true;
+    }
+    out += is_dynamic_parameter(name) ? cjsh_env::get_shell_variable_value(std::string(name))
+                                      : expand_parameter_expression(std::string(name));
+    return !parameter_expansion_failed();
 }
 
 bool ShellScriptInterpreter::expand_value_part(const syntax::WordPart& part,

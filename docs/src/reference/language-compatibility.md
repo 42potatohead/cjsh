@@ -790,6 +790,19 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   Use `${=text-one two}` to split the default value too. Use `${==text}` to suppress shell word splitting.
 - Use `${(s.:.)text}` to split on colons. Use `${(s::)text}` to split into characters.
 - Use `${(P)name}` to expand the parameter that `name` identifies.
+  Use `"${(@P)name}"` to keep its array elements separate.
+  Use `${(P)+name}` to test whether it exists or `${(P)#name}` to read its length.
+  In `${(P)names[2]}`, Zsh reads the second name first.
+  In `${${(P)name}[2]}`, Zsh reads the second element from the array that `name` identifies.
+- Apply successive subscripts to select part of an element.
+  For example, `${items[2][1]}` gives the first character of the second element.
+  Use `"${@[2,-1]}"` to keep each argument after the first as a separate word.
+  Use `"${*[2,-1]}"` to join those arguments.
+  `$10` reads the tenth argument. Use `${10[2]}` for its second character.
+- Use `${items:1:-1}` to omit the first and last elements.
+  A negative length sets the end relative to the end of the value.
+  Zsh reports an error if that end precedes the start.
+  Use `"${items[@]:1:2:u}"` to convert the two selected elements to uppercase.
 - Use `set -s` to sort new arguments in ascending order. Use `set +s` for descending order.
 - Use `set -A name` to replace an array. Use `set +A name` to keep trailing elements when you supply fewer values.
 - Use `set +` to list parameter names and clear positional parameters.

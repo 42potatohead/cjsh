@@ -1817,6 +1817,13 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         return finalize_exit(raw_exit);
     }
 
+    if (commands.back().disowned) {
+        auto& manager = JobManager::instance();
+        manager.set_last_background_pid(pids.empty() ? -1 : pids.back());
+        manager.disown_processes(pids);
+        return finalize_exit(0);
+    }
+
     const std::string job_name =
         commands[0].args.empty() ? commands[0].original_text : commands[0].args.front();
     auto job =
@@ -1835,6 +1842,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     for (size_t i = 0; i < commands.size(); ++i) {
         if (i > 0) {
             pipeline_command += " | ";
+            if (config::is_zsh_mode()) {
+                job->stage_offsets.push_back(pipeline_command.size());
+            }
         }
         pipeline_command += job_display_text(commands[i]);
     }
@@ -1850,7 +1860,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     if (job->background) {
         put_job_in_background(job_id);
         if (!job->suppress_notifications && prints_job_notices()) {
-            if (config::dialect_policy().posix_job_notices) {
+            if (config::is_zsh_mode()) {
+                JobManager::instance().notify_zsh_started(*job);
+            } else if (config::dialect_policy().posix_job_notices) {
                 // POSIX: the format is "[%d] %d\n". Like Bash, the process ID is the value of $!.
                 std::cerr << "[" << new_job_id << "] " << (pids.empty() ? pgid : pids.back())
                           << '\n';

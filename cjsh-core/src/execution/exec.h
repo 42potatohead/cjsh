@@ -109,6 +109,10 @@ class Exec {
     Exec();
     ~Exec();
 
+    int terminal_descriptor() const {
+        return shell_terminal;
+    }
+
     int execute_prepared_command_sync(cjsh_env::PreparedCommand command);
     // Do the redirections of CMD and run ACTION with them. CMD then names the descriptors that
     // result, so each file opens one time. The caller closes the descriptors in KEPT after the

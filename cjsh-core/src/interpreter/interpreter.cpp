@@ -906,6 +906,10 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         return evaluator.evaluate(expr);
     }
     ArithmeticEvaluator::FloatingPoint floating;
+    if (shell) {
+        floating.modules = &shell->zsh.modules;
+        floating.variables = &variable_manager;
+    }
     floating.read = [this](std::string_view name, std::optional<double>& number) {
         return read_value(this, name, &number);
     };

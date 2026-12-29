@@ -343,11 +343,9 @@ int print_command(const std::vector<std::string>& args) {
     std::vector<BuiltinParsedShortOption> options;
     if (!builtin_parse_short_options_ex(
             args, first, "print",
-            [](char flag) {
-                return flag == 'n' || flag == 'r' ||
-                       (config::is_zsh_mode() && (flag == 'l' || flag == 'u'));
-            },
-            [](char flag) { return flag == 'u'; }, options)) {
+            [](char flag) { return flag == 'n' || flag == 'r' || flag == 'l' || flag == 'u'; },
+            [](char flag) { return flag == 'u'; }, options, true, false, {},
+            BuiltinOptionEnd::DashOrNumber)) {
         return config::is_zsh_mode() ? 1 : 2;
     }
     for (const auto& option : options) {

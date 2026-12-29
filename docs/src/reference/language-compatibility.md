@@ -675,6 +675,14 @@ A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
 
 Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
 
+- Load `zsh/mathfunc` with `zmodload` to call math functions in arithmetic expressions.
+  Use `int` to truncate a value or `rint` to round it to the nearest integer.
+  Each nested call counts toward the CJsShell limit of 128 arithmetic levels.
+  For example, `(( ms = int(rint(EPOCHREALTIME * 1000)) ))` reads milliseconds when both modules are active.
+- Use `zmodload -F zsh/mathfunc f:sqrt f:floor` to select individual functions.
+  Use `zmodload -lF zsh/mathfunc` to see which functions the shell enabled.
+- Zsh `print` treats an argument that starts with a minus sign and a digit as text.
+  Use `-` or `--` to end the options.
 - Use `zmodload zsh/datetime` to enable `EPOCHSECONDS`, `EPOCHREALTIME`, `epochtime`, and `strftime`.
 - The array `epochtime` contains whole seconds and the nanoseconds in the current second.
   Use `now=("${epochtime[@]}")` to read both parts at the same time.

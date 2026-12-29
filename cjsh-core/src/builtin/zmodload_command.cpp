@@ -53,6 +53,7 @@ using Registry = std::map<std::string_view, std::vector<std::string_view>>;
 const Registry& registry() {
     static const Registry modules = {
         {"zsh/main", {}},
+        {"zsh/mathfunc", ZshModules::math_features()},
         {"zsh/datetime", {"b:strftime", "p:EPOCHSECONDS", "p:EPOCHREALTIME", "p:epochtime"}},
     };
     return modules;

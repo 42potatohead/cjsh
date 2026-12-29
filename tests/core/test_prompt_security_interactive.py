@@ -31,13 +31,12 @@
 
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from pty_support import normalize_terminal_output
+from pty_support import normalize_terminal_output, utf8_locale
 from test_agent_mode_interactive import PROMPT_INPUT_START, Session
 
 DIRTY_MARKER = "✗".encode()
@@ -49,14 +48,6 @@ def git(*args: str | bytes) -> None:
         check=True,
         capture_output=True,
     )
-
-
-def utf8_locale() -> str:
-    # musl has no locale command and accepts C.UTF-8.
-    if not shutil.which("locale"):
-        return "C.UTF-8"
-    names = subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split()
-    return next((name for name in names if name.lower() in ("c.utf-8", "c.utf8", "en_us.utf-8")), "C")
 
 
 def start(binary: str, root: Path, cwd: Path, ps1: str | None) -> Session:

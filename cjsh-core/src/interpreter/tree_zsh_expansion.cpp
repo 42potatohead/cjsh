@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "cjsh_filesystem.h"
+#include "expansion_engine.h"
 #include "grammar_rules.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
@@ -391,43 +392,6 @@ std::string unquote_zsh_parameter(const std::string& value) {
     return result.append(value, pos);
 }
 
-// Compare digit runs by magnitude without converting them to a machine integer.
-bool zsh_sort_less(std::string_view left, std::string_view right, const ArrayFields& array) {
-    const auto number = [](std::string_view& value) {
-        const auto digits = value.substr(0, value.find_first_not_of("0123456789"));
-        value.remove_prefix(digits.size());
-        return digits.substr(std::min(digits.size(), digits.find_first_not_of('0')));
-    };
-    while (!left.empty() && !right.empty()) {
-        const auto a = static_cast<unsigned char>(left.front());
-        const auto b = static_cast<unsigned char>(right.front());
-        if (array.numeric_sort && std::isdigit(a) && std::isdigit(b)) {
-            const auto left_text = left;
-            const auto right_text = right;
-            const auto lhs = number(left);
-            const auto rhs = number(right);
-            if (lhs.size() != rhs.size()) {
-                return lhs.size() < rhs.size();
-            }
-            if (lhs != rhs) {
-                return lhs < rhs;
-            }
-            if (left_text.size() - left.size() != right_text.size() - right.size()) {
-                return left_text < right_text;
-            }
-            continue;
-        }
-        const int lhs = array.ignore_case ? std::tolower(a) : a;
-        const int rhs = array.ignore_case ? std::tolower(b) : b;
-        if (lhs != rhs) {
-            return lhs < rhs;
-        }
-        left.remove_prefix(1);
-        right.remove_prefix(1);
-    }
-    return left.empty() && !right.empty();
-}
-
 }  // namespace
 
 std::string expand_zsh_associative_key(std::string_view source_key, std::string expanded_key) {
@@ -536,10 +500,17 @@ bool is_zsh_modifier(std::string_view operation) {
            (is_valid_identifier_start(operation[1]) || operation[1] == '&');
 }
 
-std::string zsh_modifiers(std::string value, std::string_view modifiers) {
+}  // namespace cjsh::tree_detail
+
+std::string ExpansionEngine::zsh_modifiers(std::string value, std::string_view modifiers,
+                                           ModifierSource source) {
+    using cjsh::tree_detail::apply_zsh_modifier;
     while (!modifiers.empty()) {
         const auto modifier = syntax::zsh_modifier(modifiers);
         if (!modifier.length) {
+            if (source == ModifierSource::Glob) {
+                break;
+            }
             throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
         }
         modifiers.remove_prefix(modifier.length);
@@ -547,7 +518,7 @@ std::string zsh_modifiers(std::string value, std::string_view modifiers) {
         const auto count =
             modifier.count.empty()
                 ? 1LL
-                : shell->get_interpreter()->evaluate_arithmetic_expression(modifier.count);
+                : ::shell->get_interpreter()->evaluate_arithmetic_expression(modifier.count);
         const auto apply = [&](std::string word) {
             for (long long i = 0; modifier.repeat || i < count; ++i) {
                 modifiers = argument;
@@ -590,14 +561,20 @@ std::string zsh_modifiers(std::string value, std::string_view modifiers) {
     return value;
 }
 
+namespace cjsh::tree_detail {
+
 void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associative) {
     bool escapes = false;
     for (size_t i = 0; i < flags.size(); ++i) {
         const char ch = flags[i];
-        if (ch == 's' || ch == 'j' || ch == 'Z') {
+        if (ch == 's' || ch == 'j' || ch == 'Z' || ch == 'I') {
             const auto end = flags.find(flags[i + 1], i + 2);
             const auto argument = flags.substr(i + 2, end - i - 2);
             i = end;
+            if (ch == 'I') {
+                array.occurrence = argument;
+                continue;
+            }
             if (ch == 'Z') {
                 if (argument.find_first_not_of("cnC") != std::string_view::npos) {
                     throw InterpreterError("invalid word splitting flag",
@@ -616,6 +593,8 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
             }
         } else if (ch == 'p') {
             escapes = !escapes;
+        } else if (ch == 'w' || ch == 'W') {
+            array.words = ch;
         } else if (ch == 'z') {
             array.lex = std::string_view{};
         } else if (ch == 'Q') {
@@ -625,8 +604,8 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
             array.split_separator = "\n";
         } else if (ch == '@') {
             array.preserve_empty = true;
-        } else if (ch == 'M') {
-            array.keep_matches = true;
+        } else if (std::string_view("MRSBEN").find(ch) != std::string_view::npos) {
+            array.match.flags.push_back(ch);
         } else if (ch == 'b') {
             array.quote = "b";
         } else if (ch == 'q') {
@@ -659,6 +638,32 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
     if (array.preserve_empty || array.split_enabled || array.lex) {
         array.star = false;
     }
+}
+
+size_t zsh_word_count(const ArrayFields& array, const std::vector<std::string>& values) {
+    const auto ifs = cjsh_env::get_ifs_delimiters();
+    size_t count = 0;
+    for (const auto& value : values) {
+        if (!array.split_enabled && array.words != 'W') {
+            count += split_expansion(value, ifs).size();
+        } else if (array.split_enabled && array.split_separator.empty()) {
+            count += string_utils::character_count(value);
+        } else if (array.split_enabled || !value.empty()) {
+            size_t begin = 0;
+            for (;;) {
+                const auto end = array.split_enabled ? value.find(array.split_separator, begin)
+                                                     : value.find_first_of(ifs, begin);
+                if (array.words == 'W' || begin != end) {
+                    ++count;
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                begin = end + (array.split_enabled ? array.split_separator.size() : 1);
+            }
+        }
+    }
+    return count;
 }
 
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values,
@@ -742,8 +747,10 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
     }
     if (!array.index_order && (array.numeric_sort || array.ignore_case)) {
         std::stable_sort(values.begin(), values.end(), [&](const auto& left, const auto& right) {
-            return array.reverse_sort ? zsh_sort_less(right, left, array)
-                                      : zsh_sort_less(left, right, array);
+            return array.reverse_sort ? ExpansionEngine::zsh_sort_less(
+                                            right, left, array.numeric_sort, array.ignore_case)
+                                      : ExpansionEngine::zsh_sort_less(
+                                            left, right, array.numeric_sort, array.ignore_case);
         });
     } else if (array.sort) {
         if (!array.index_order) {

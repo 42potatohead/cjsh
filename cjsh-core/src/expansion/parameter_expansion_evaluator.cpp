@@ -151,7 +151,8 @@ ParameterExpansionEvaluator::ParameterExpansionEvaluator(
       find_pattern_endpoints(std::move(pattern_endpoints)) {
 }
 
-std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, size_t name_end) {
+std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, size_t name_end,
+                                                const ZshMatchOptions* options) {
     if (param_expr.empty()) {
         return "";
     }
@@ -614,19 +615,19 @@ std::string ParameterExpansionEvaluator::expand(const std::string& param_expr, s
         case ParamOp::Plus:
             return var_is_set() ? expand_operand() : std::string{};
         case ParamOp::PrefixShort:
-            return pattern_match_prefix(var_value, expand_operand(true), false);
         case ParamOp::PrefixLong:
-            return pattern_match_prefix(var_value, expand_operand(true), true);
         case ParamOp::SuffixShort:
-            return pattern_match_suffix(var_value, expand_operand(true), false);
         case ParamOp::SuffixLong:
-            return pattern_match_suffix(var_value, expand_operand(true), true);
+            return remove_pattern(var_value, expand_operand(true),
+                                  op == ParamOp::PrefixShort || op == ParamOp::PrefixLong,
+                                  op == ParamOp::PrefixLong || op == ParamOp::SuffixLong, options);
         case ParamOp::ReplaceFirst:
         case ParamOp::ReplaceAll:
             // An empty value can match, but an unset parameter has no value.
             return var_value.empty() && !var_is_set()
                        ? var_value
-                       : pattern_substitute(var_value, make_operand(), op == ParamOp::ReplaceAll);
+                       : pattern_substitute(var_value, make_operand(), op == ParamOp::ReplaceAll,
+                                            options);
         case ParamOp::UpperFirst:
         case ParamOp::UpperAll:
             return case_convert(var_value, expand_operand(true), CaseChange::Upper,
@@ -770,9 +771,83 @@ std::string ParameterExpansionEvaluator::pattern_match_suffix(const std::string&
     return value;
 }
 
+std::string ParameterExpansionEvaluator::remove_pattern(const std::string& value,
+                                                        const std::string& pattern, bool prefix,
+                                                        bool longest,
+                                                        const ZshMatchOptions* options) {
+    size_t begin = 0;
+    size_t end = 0;
+    if (!options || !options->has('S')) {
+        auto rest = prefix ? pattern_match_prefix(value, pattern, longest)
+                           : pattern_match_suffix(value, pattern, longest);
+        if (!options || options->flags.empty()) {
+            return rest;
+        }
+        if (rest.size() != value.size() || matches_pattern("", pattern)) {
+            begin = prefix ? 0 : rest.size();
+            end = prefix ? value.size() - rest.size() : value.size();
+        }
+    } else {
+        const auto endpoints =
+            find_pattern_endpoints ? find_pattern_endpoints(value, pattern, longest) : std::nullopt;
+        const auto offsets = string_utils::character_offsets(value);
+        auto remaining = options->occurrence;
+        // Both suffix operators search from the right. The operator selects the match length.
+        for (size_t step = 0; step < offsets.size(); ++step) {
+            const size_t i = prefix ? step : offsets.size() - 1 - step;
+            const size_t start = offsets[i];
+            size_t finish = std::string::npos;
+            if (endpoints) {
+                finish = (*endpoints)[start];
+            } else {
+                for (size_t j = i; j < offsets.size(); ++j) {
+                    const size_t stop = offsets[longest ? offsets.size() - 1 - (j - i) : j];
+                    if (matches_pattern(value.substr(start, stop - start), pattern)) {
+                        finish = stop;
+                        break;
+                    }
+                }
+            }
+            if (finish != std::string::npos && --remaining == 0) {
+                begin = start;
+                end = finish;
+                break;
+            }
+        }
+    }
+    if (options->flags.find_first_of("MRBEN") == std::string::npos) {
+        return value.substr(0, begin) + value.substr(end);
+    }
+    std::vector<std::string> fields;
+    if (options->has('M')) {
+        fields.push_back(value.substr(begin, end - begin));
+    }
+    if (options->has('R')) {
+        fields.push_back(value.substr(0, begin) + value.substr(end));
+    }
+    if (options->flags.find_first_of("BEN") != std::string::npos) {
+        const auto start = string_utils::character_count(std::string_view(value).substr(0, begin));
+        const auto length =
+            string_utils::character_count(std::string_view(value).substr(begin, end - begin));
+        if (options->has('B')) {
+            fields.push_back(std::to_string(start + 1));
+        }
+        if (options->has('E')) {
+            fields.push_back(std::to_string(start + length + 1));
+        }
+        if (options->has('N')) {
+            fields.push_back(std::to_string(length));
+        }
+    }
+    return string_utils::join_strings(fields, " ");
+}
+
 std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& value,
                                                             const std::string& replacement_expr,
-                                                            bool global) {
+                                                            bool global,
+                                                            const ZshMatchOptions* options) {
+    const bool longest = !options || !options->has('S');
+    size_t occurrence = options ? options->occurrence : 1;
     if (replacement_expr.empty()) {
         return value;
     }
@@ -885,7 +960,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
 
     bool anchor_prefix = false;
     bool anchor_suffix = false;
-    if (!global && !pattern.empty() && (pattern[0] == '#' || pattern[0] == '%')) {
+    if ((!global || zsh) && !pattern.empty() && (pattern[0] == '#' || pattern[0] == '%')) {
         anchor_prefix = pattern[0] == '#';
         anchor_suffix = pattern[0] == '%';
     }
@@ -929,7 +1004,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     }
 
     if (anchor_prefix) {
-        std::string remainder = pattern_match_prefix(match_value, match_pattern, true);
+        std::string remainder = pattern_match_prefix(match_value, match_pattern, longest);
         if (remainder.length() != match_value.length() || matches_pattern("", match_pattern)) {
             const size_t matched_len = match_value.length() - remainder.length();
             return render_patsub_replacement(replacement,
@@ -941,7 +1016,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     }
 
     if (anchor_suffix) {
-        std::string prefix = pattern_match_suffix(match_value, match_pattern, true);
+        std::string prefix = pattern_match_suffix(match_value, match_pattern, longest);
         if (prefix.length() != match_value.length() || matches_pattern("", match_pattern)) {
             const size_t prefix_len = prefix.length();
             return value.substr(0, prefix_len) +
@@ -954,7 +1029,7 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     // Quoted, escaped and glob patterns still use the matcher. A plain literal
     // has only one possible match length, so there is no need to try substrings.
     if (literal_pattern) {
-        if (!nocasematch && !patsub_enabled && global && pattern.size() == 1) {
+        if (occurrence == 1 && !nocasematch && !patsub_enabled && global && pattern.size() == 1) {
             const char target = pattern[0];
             size_t first = value.find(target);
             if (first == std::string::npos) {
@@ -983,6 +1058,10 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
             }
         }
         size_t pos = match_value.find(match_pattern);
+        while (pos != std::string::npos && occurrence > 1) {
+            --occurrence;
+            pos = match_value.find(match_pattern, pos + (global ? match_pattern.size() : 1));
+        }
         if (pos == std::string::npos) {
             return value;
         }
@@ -1012,12 +1091,12 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     if (find_pattern_endpoints) {
         // Preserve the cheap common case where the first candidate consumes the
         // whole value. Otherwise reuse endpoints across every replacement.
-        if (matches_pattern(match_value, match_pattern)) {
+        if (longest && occurrence == 1 && matches_pattern(match_value, match_pattern)) {
             return render_patsub_replacement(replacement, value, patsub_enabled);
         }
-        endpoints = find_pattern_endpoints(match_value, match_pattern, true);
+        endpoints = find_pattern_endpoints(match_value, match_pattern, longest);
     }
-    auto find_leftmost_longest = [&](size_t search_begin) -> std::optional<MatchSpan> {
+    auto find_match = [&](size_t search_begin) -> std::optional<MatchSpan> {
         if (endpoints) {
             for (size_t begin = search_begin; begin <= match_value.size(); ++begin) {
                 if ((*endpoints)[begin] != std::string::npos) {
@@ -1027,6 +1106,14 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
             return std::nullopt;
         }
         for (size_t begin = search_begin; begin <= match_value.size(); ++begin) {
+            if (!longest) {
+                for (size_t end = begin; end <= match_value.size(); ++end) {
+                    if (matches_pattern(match_value.substr(begin, end - begin), match_pattern)) {
+                        return MatchSpan{begin, end};
+                    }
+                }
+                continue;
+            }
             std::string candidate = match_value.substr(begin);
             for (;;) {
                 if (matches_pattern(candidate, match_pattern)) {
@@ -1046,7 +1133,14 @@ std::string ParameterExpansionEvaluator::pattern_substitute(const std::string& v
     size_t cursor = 0;
 
     for (;;) {
-        auto match = find_leftmost_longest(cursor);
+        auto match = find_match(cursor);
+        while (match && occurrence > 1 && match->begin != match->end) {
+            --occurrence;
+            match = find_match(global ? match->end : match->begin + 1);
+            if (global && match && match->begin == value.size()) {
+                match.reset();
+            }
+        }
         if (!match.has_value()) {
             result.append(value, cursor, std::string::npos);
             break;

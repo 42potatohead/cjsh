@@ -626,6 +626,7 @@ A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
 
 By default, a scalar such as `s="one two"` gives one argument in `print -r -- $s`.
 Unquoted parameter values do not generate filenames unless you enable `GLOB_SUBST`.
+When a filename pattern starts with `%?`, Zsh treats the first question mark as a literal. Later wildcards still match filenames.
 By default, an unmatched pattern or an invalid parameter modifier ends the script with status 1.
 Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to keep them as literal arguments.
 
@@ -672,6 +673,16 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `a[2,4]=(x y)` to replace three elements with two. Use `a[2,4]=()` to remove the three elements.
 - Use `text[2,4]=x` to replace three characters with one.
 - Use `"${(@)a}"` to keep separate arguments. Use `"${(j:,:)a}"` to join the elements with commas.
+- Use `${#text##*.}` to count the characters after prefix removal. Use `${#items:#pat}` to count the remaining array elements.
+- Use `${(w)#text}` to count words. Use `${(W)#text}` to count empty fields as well.
+  The `s` flag sets a separator. For example, `${(s.:.W)#text}` counts fields that a colon separates.
+- Use `${(M)text##pat}` to return the matched prefix. Add `S` to search inside the value.
+  For example, `${(MS)text##[[:graph:]]*}` skips leading spaces and returns the rest of the line.
+- Use `R` for the remaining text, `B` for the first position, `E` for the position after the match, and `N` for its length.
+- Use `${(I:2:)text/old/new}` to replace the second occurrence. Add `S` to select the shortest match.
+- Use `${^a}.txt` to append `.txt` to each array element. `${^a}-${^b}` gives each pair of elements.
+  Use `setopt RC_EXPAND_PARAM` to enable this behavior by default. Use `${^^a}` to disable it for one expansion.
+- Use `${~pattern}` to treat the expanded value as a pattern. Use `${~~pattern}` to keep pattern characters literal.
 - Use `${=text}` to split a scalar on `IFS` for one expansion.
   Use `${=text-one two}` to split the default value too. Use `${==text}` to suppress shell word splitting.
 - Use `${(s.:.)text}` to split on colons. Use `${(s::)text}` to split into characters.

@@ -189,12 +189,15 @@ constexpr ZshOption zsh_options[] = {
     {"badpattern", ShellOption::BadPattern, '2', true, false, true},
     {"beep", ShellOption::Beep, 'B', true, false, true},
     {"bgnice", ShellOption::BgNice, '6', true},
+    {"braceccl", ShellOption::BraceCcl},
     {"caseglob", ShellOption::Nocaseglob, 0, true, true},
+    {"casematch", ShellOption::CaseMatch, 0, true},
     {"cdablevars", ShellOption::CdableVars, 'T'},
     {"clobber", ShellOption::Noclobber, 'C', true, true},
     {"clobberempty", ShellOption::ClobberEmpty},
     {"cshnullcmd", ShellOption::CshNullCmd},
     {"emacs", ShellOption::Emacs},
+    {"equals", ShellOption::Equals, 0, true},
     {"errexit", ShellOption::Errexit, 'e'},
     {"exec", ShellOption::Noexec, 'n', true, true},
     {"extendedglob", ShellOption::Extglob},
@@ -221,6 +224,7 @@ constexpr ZshOption zsh_options[] = {
     {"nomatch", ShellOption::Failglob, '3', true, false, true},
     {"notify", ShellOption::Notify, '5', true},
     {"nullglob", ShellOption::Nullglob, 'G'},
+    {"numericglobsort", ShellOption::NumericGlobSort},
     {"pipefail", ShellOption::Pipefail},
     {"posixaliases", ShellOption::PosixAliases},
     {"posixbuiltins", ShellOption::PosixBuiltins},
@@ -228,6 +232,7 @@ constexpr ZshOption zsh_options[] = {
     {"promptpercent", ShellOption::PromptPercent, 0, true},
     {"promptsubst", ShellOption::PromptSubst},
     {"pushdsilent", ShellOption::PushdSilent, 'E'},
+    {"rcexpandparam", ShellOption::RcExpandParam, 'P'},
     {"rcs", ShellOption::Rcs, 'f', true, false, true},
     {"shglob", ShellOption::ShGlob},
     {"shnullcmd", ShellOption::ShNullCmd},
@@ -263,6 +268,7 @@ bool emulation_default(const ZshOption& entry, std::string_view mode) {
         case ShellOption::FunctionArgZero:
         case ShellOption::PromptPercent:
             return !sh;
+        case ShellOption::Equals:
         case ShellOption::GlobalExport:
             return mode == "zsh";
         case ShellOption::BraceExpand:

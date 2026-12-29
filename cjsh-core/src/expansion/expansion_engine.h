@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_EXPANSION_EXPANSION_ENGINE_H
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,8 +46,16 @@ class ExpansionEngine {
 
     explicit ExpansionEngine(Shell* shell = nullptr);
 
-    static std::optional<size_t> brace_range_size(std::string_view text);
+    std::optional<size_t> brace_range_size(std::string_view text) const;
 
+    static bool zsh_sort_less(std::string_view left, std::string_view right, bool numeric,
+                              bool ignore_case);
+    enum class ModifierSource : std::uint8_t {
+        Parameter,
+        Glob
+    };
+    static std::string zsh_modifiers(std::string value, std::string_view modifiers,
+                                     ModifierSource source = ModifierSource::Parameter);
     std::vector<std::string> expand_braces(const std::string& pattern);
     std::vector<std::string> expand_wildcards(const std::string& pattern);
 

@@ -30,7 +30,9 @@
 #define CJSH_CORE_SRC_PARSING_GRAMMAR_RULES_H
 
 #include <cstddef>
+#include <optional>
 #include <string_view>
+#include <vector>
 
 #include "shell_dialect.h"
 
@@ -107,13 +109,47 @@ struct ZshModifier {
 ZshModifier zsh_modifier(std::string_view text);
 // Read a parenthesized flag list. Leave the parameter name at the start of expr.
 std::string_view zsh_parameter_flags(std::string_view& expr);
-inline size_t zsh_split_prefix(std::string_view expr) {
-    if (expr.size() < 2 || expr.front() != '=') {
-        return 0;
+struct ZshParameterPrefix {
+    size_t size = 0;
+    std::optional<bool> split;
+    std::optional<bool> expand;
+    std::optional<bool> glob;
+};
+
+// A double prefix cancels the corresponding option for one expansion.
+constexpr ZshParameterPrefix zsh_parameter_prefix(std::string_view expr) {
+    ZshParameterPrefix prefix;
+    while (prefix.size + 1 < expr.size()) {
+        const char ch = expr[prefix.size];
+        if (ch != '=' && ch != '^' && ch != '~') {
+            break;
+        }
+        const bool enable = expr[prefix.size + 1] != ch;
+        (ch == '=' ? prefix.split : ch == '^' ? prefix.expand : prefix.glob) = enable;
+        prefix.size += enable ? 1 : 2;
     }
-    return expr[1] == '=' ? 2 : 1;
+    return prefix;
 }
-bool is_zsh_glob_qualifier(std::string_view suffix);
+struct ZshGlobQualifiers {
+    struct Filter {
+        char type;
+        bool invert;
+        bool follow;
+    };
+    std::vector<Filter> filters;
+    std::string_view modifiers;
+    std::optional<bool> numeric;
+    std::optional<bool> dots;
+    std::optional<bool> nullglob;
+    char order = 'n';
+    bool reverse = false;
+    long long first = 1;
+    long long last = -1;
+};
+std::optional<ZshGlobQualifiers> zsh_glob_qualifiers(std::string_view suffix);
+inline bool is_zsh_glob_qualifier(std::string_view suffix) {
+    return zsh_glob_qualifiers(suffix).has_value();
+}
 size_t zsh_number_pattern_size(std::string_view text);
 inline bool may_have_zsh_pattern(std::string_view text) {
     return config::dialect_policy().zsh_globbing &&

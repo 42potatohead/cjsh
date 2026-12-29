@@ -163,6 +163,11 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::ShortRepeat, 0, "shortrepeat", true, false, true},
          {ShellOption::ShWordSplit, 0, "shwordsplit", true, false, true},
          {ShellOption::GlobSubst, 0, "globsubst", true, false, true},
+         {ShellOption::BraceCcl, 0, "braceccl", true, false, true},
+         {ShellOption::NumericGlobSort, 0, "numericglobsort", true, false, true},
+         {ShellOption::CaseMatch, 0, "casematch", true, false, true},
+         {ShellOption::Equals, 0, "equals", true, false, true},
+         {ShellOption::RcExpandParam, 0, "rcexpandparam", true, false, true},
          {ShellOption::BadPattern, 0, "badpattern", true, false, true},
          {ShellOption::AppendCreate, 0, "appendcreate", true, false, true},
          {ShellOption::ClobberEmpty, 0, "clobberempty", true, false, true},
@@ -1356,6 +1361,8 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::Multibyte:
             case ShellOption::Multios:
             case ShellOption::FunctionArgZero:
+            case ShellOption::CaseMatch:
+            case ShellOption::Equals:
             case ShellOption::GlobalExport:
             case ShellOption::BgNice:
             case ShellOption::AutoList:

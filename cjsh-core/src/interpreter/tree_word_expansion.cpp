@@ -153,9 +153,10 @@ class FieldBuilder {
 
     // The result of an unquoted expansion. IFS splits it into fields. Each
     // non-whitespace IFS character and the IFS whitespace next to it end one field.
-    void expansion(std::string_view text, bool split_fields = true) {
+    void expansion(std::string_view text, bool split_fields = true,
+                   std::optional<bool> glob = std::nullopt) {
         const bool protect_globs = config::dialect_policy().zsh_globbing &&
-                                   !shell->get_shell_option(ShellOption::GlobSubst);
+                                   !glob.value_or(shell->get_shell_option(ShellOption::GlobSubst));
         const auto append = [&](std::string_view value) {
             if (!value.empty()) {
                 if (protect_globs) {
@@ -211,6 +212,38 @@ class FieldBuilder {
         field_.glob = true;
     }
 
+    void expand_split_alternatives(std::string_view text, std::string_view ifs, bool quoted_value,
+                                   bool glob) {
+        expand_alternatives(split_expansion(text, ifs), quoted_value, glob);
+    }
+
+    // Keep the unfinished alternatives together. The remaining parts of the word run once.
+    void expand_alternatives(const std::vector<std::string>& values, bool quoted_value, bool glob) {
+        auto previous = std::move(alternatives_);
+        preserve_empty_ =
+            preserve_empty_ || quoted_value || (!previous && started_ && field_.text.empty());
+        if (!previous) {
+            previous.emplace().emplace_back();
+        }
+        alternatives_.emplace();
+        const Field suffix = std::move(field_);
+        for (auto& prefix : *previous) {
+            append_suffix(prefix, suffix);
+            for (const auto& value : values) {
+                field_ = prefix;
+                if (quoted_value || !glob) {
+                    quoted(value);
+                } else {
+                    literal(value);
+                }
+                alternatives_->push_back(std::move(field_));
+            }
+        }
+        field_ = {};
+        started_ = true;
+        pending_ = false;
+    }
+
     // End the field, as between the parameters of $@.
     void field_break() {
         if (started_) {
@@ -243,12 +276,38 @@ class FieldBuilder {
         }
     }
 
+    static void append_suffix(Field& prefix, const Field& suffix) {
+        for (auto substitution : suffix.substitutions) {
+            substitution.byte_offset += prefix.text.size();
+            prefix.substitutions.push_back(std::move(substitution));
+        }
+        prefix.text += suffix.text;
+        prefix.pattern += suffix.pattern;
+        prefix.glob = prefix.glob || suffix.glob;
+        if (prefix.braces == Braces::None) {
+            prefix.braces = suffix.braces;
+        }
+    }
+
     void finish() {
-        fields_.push_back(std::move(field_));
+        if (alternatives_) {
+            for (auto& prefix : *alternatives_) {
+                append_suffix(prefix, field_);
+                if (preserve_empty_ || !prefix.text.empty()) {
+                    fields_.push_back(std::move(prefix));
+                }
+            }
+            alternatives_.reset();
+            preserve_empty_ = false;
+        } else {
+            fields_.push_back(std::move(field_));
+        }
         field_ = {};
         started_ = false;
     }
 
+    std::optional<std::vector<Field>> alternatives_;
+    bool preserve_empty_ = false;
     std::array<bool, 256> ifs_bytes_{};
     std::vector<std::string_view> ifs_characters_;
     std::vector<Field> fields_;
@@ -256,6 +315,41 @@ class FieldBuilder {
     bool started_ = false;  // the field exists, also when it is empty
     bool pending_ = false;  // IFS whitespace ended the last field
 };
+
+// The field pattern keeps the quote on each byte through splitting and brace expansion.
+void expand_array_prefixes(std::string& pattern) {
+    for (size_t pos = 0; pos < pattern.size();) {
+        const bool command = pattern[pos] == '=';
+        if (command || pattern[pos] == '~') {
+            size_t end = pos + 1;
+            while (end < pattern.size()) {
+                const bool quoted = pattern[end] == kQuoteMarker && end + 1 < pattern.size();
+                const auto ch = pattern[end + (quoted ? 1 : 0)];
+                if (ch == ':' || (!command && ch == '/')) {
+                    break;
+                }
+                end += quoted ? 2 : 1;
+            }
+            const auto prefix = remove_escape_markers(pattern.substr(pos, end - pos));
+            const auto path = command
+                                  ? zsh_equals_expansion(prefix, end != pattern.size())
+                                  : tilde_home(prefix, end < pattern.size() && pattern[end] != ':');
+            if (path) {
+                std::string encoded;
+                FieldBuilder::quote(encoded, *path);
+                pattern.replace(pos, end - pos, encoded);
+                pos += encoded.size();
+            } else {
+                pos = end;
+            }
+        }
+        const auto colon = pattern.find(':', pos);
+        if (colon == std::string::npos) {
+            return;
+        }
+        pos = colon + 1;
+    }
+}
 
 // True for a parameter that the field expansion reads by name.
 bool is_field_parameter(std::string_view name) {
@@ -461,7 +555,7 @@ bool mixed_brace_within_limits(const syntax::Word& word, std::string_view source
                         source.substr(finished.open + 1, i - finished.open - 1);
                     if (inner.find("..") != std::string_view::npos &&
                         inner.find(',') == std::string_view::npos) {
-                        range_count = ExpansionEngine::brace_range_size(inner);
+                        range_count = ExpansionEngine(shell.get()).brace_range_size(inner);
                     }
                 }
                 if (range_count) {
@@ -633,7 +727,8 @@ bool append_plain_literal(const syntax::Word& word, std::string_view source,
     const auto& part = word.parts.front();
     const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
     if (part.kind != syntax::WordPartKind::Literal || !part.generated_text().empty() ||
-        text.empty() || text.front() == '~' || syntax::may_have_zsh_pattern(text) ||
+        text.empty() || text.front() == '~' || (text.front() == '=' && config::is_zsh_mode()) ||
+        syntax::may_have_zsh_pattern(text) ||
         (text != "[" && text.find_first_of("{*?[") != std::string_view::npos)) {
         return false;
     }
@@ -642,6 +737,20 @@ bool append_plain_literal(const syntax::Word& word, std::string_view source,
 }
 
 }  // namespace
+
+namespace cjsh::tree_detail {
+
+std::vector<std::string> split_expansion(std::string_view text, std::string_view ifs) {
+    FieldBuilder split(ifs);
+    split.expansion(text, true, false);
+    std::vector<std::string> words;
+    for (auto& field : split.done()) {
+        words.push_back(std::move(field.text));
+    }
+    return words;
+}
+
+}  // namespace cjsh::tree_detail
 
 std::vector<std::string> ShellScriptInterpreter::expand_word_list(std::string text) {
     std::string ifs_storage;
@@ -879,7 +988,8 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
             const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
             const auto joined = joined_parameter_source(text);
             const auto logical_text = joined ? std::string_view(joined->text) : text;
-            if (syntax::zsh_split_prefix(parameter_name(logical_text))) {
+            if (zsh_expansion_prefix(parameter_name(logical_text)).size ||
+                shell->get_shell_option(ShellOption::RcExpandParam)) {
                 return true;
             }
             std::optional<IndirectParameter> indirect;
@@ -898,7 +1008,11 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
                 return has_zsh_split_parameter(has_zsh_split_parameter, part);
             });
     }
-    if (!zsh_split_parameter && word.parts.size() == 1 &&
+    const bool colon_prefix =
+        pathnames == Pathnames::ArrayElement &&
+        source.substr(word.span.begin, word.span.end - word.span.begin).find(':') !=
+            std::string_view::npos;
+    if (!zsh_split_parameter && !colon_prefix && word.parts.size() == 1 &&
         (word.parts.front().kind == syntax::WordPartKind::Literal
              ? append_plain_literal(word, source, out)
              : expand_single_part_word(word, source, out, pathnames))) {
@@ -1129,12 +1243,19 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 const std::string_view logical_text =
                     continued_parameter ? std::string_view(continued_parameter->text) : text;
                 const std::string_view name = parameter_name(logical_text);
-                const auto split_prefix =
-                    config::is_zsh_mode() ? syntax::zsh_split_prefix(name) : 0;
+                const auto prefix = config::is_zsh_mode() ? zsh_expansion_prefix(name)
+                                                          : syntax::ZshParameterPrefix{};
                 const bool split_fields =
-                    split_prefix ? split_prefix == 1
-                                 : config::dialect_policy().default_word_split ||
-                                       shell->get_shell_option(ShellOption::ShWordSplit);
+                    prefix.split.value_or(config::dialect_policy().default_word_split ||
+                                          shell->get_shell_option(ShellOption::ShWordSplit));
+                const bool multiply =
+                    config::is_zsh_mode() &&
+                    prefix.expand.value_or(shell->get_shell_option(ShellOption::RcExpandParam));
+                const bool glob =
+                    config::dialect_policy().zsh_globbing &&
+                    prefix.glob.value_or(shell->get_shell_option(ShellOption::GlobSubst));
+                const bool split_product =
+                    multiply && (prefix.split == true || (split_fields && !quoted));
                 bool emitted = false;
                 const auto emit = [&](const syntax::Word& operand,
                                       const std::optional<std::string>& home) {
@@ -1143,7 +1264,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         fields.quoted(*home);
                     }
                     for (const auto& inner : operand.parts) {
-                        if ((!quoted || split_prefix == 1) &&
+                        if ((!quoted || prefix.split == true) &&
                             inner.kind == syntax::WordPartKind::Literal) {
                             const auto literal =
                                 source.substr(inner.span.begin, inner.span.end - inner.span.begin);
@@ -1151,17 +1272,17 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                                 literal.find('(') != std::string_view::npos) {
                                 fields.mark_glob();
                             }
-                            fields.expansion(literal, split_fields);
+                            fields.expansion(literal, split_fields, prefix.glob);
                         } else {
                             expand_part(inner, quoted);
                         }
                     }
                 };
-                if (split_prefix) {
+                if (prefix.split.has_value() && !multiply) {
                     const auto value = expand_tree_parameter(part, source, quoted, emit);
                     if (!emitted) {
                         if (split_fields) {
-                            fields.expansion(value, true);
+                            fields.expansion(value, true, prefix.glob);
                         } else {
                             fields.quoted(value);
                         }
@@ -1189,6 +1310,14 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         (void)expand_parameter_operand(part, source, quoted, *operand, emit);
                         break;
                     }
+                    if (split_product) {
+                        fields.expand_split_alternatives(joined(values), ifs, quoted, glob);
+                        break;
+                    }
+                    if (multiply && (!quoted || !array->star)) {
+                        fields.expand_alternatives(values, quoted, glob);
+                        break;
+                    }
                     if (quoted && array->star) {
                         fields.quoted(joined(values));
                         break;
@@ -1206,7 +1335,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     const bool positional = array->name == "@" || array->name == "*";
 
                     if (!quoted && split_fields && !ifs.empty()) {
-                        fields.expansion(joined(values));
+                        fields.expansion(joined(values), true, prefix.glob);
                         break;
                     }
                     for (size_t i = 0; i < values.size(); ++i) {
@@ -1216,7 +1345,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         if (quoted) {
                             fields.quoted(values[i]);
                         } else {
-                            fields.expansion(values[i], split_fields);
+                            fields.expansion(values[i], split_fields, prefix.glob);
                         }
                     }
                     break;
@@ -1227,10 +1356,12 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     const std::string result =
                         expand_tree_parameter(part, source, quoted, emit, nullptr, parameter);
                     if (!emitted) {
-                        if (quoted) {
+                        if (split_product) {
+                            fields.expand_split_alternatives(result, ifs, quoted, glob);
+                        } else if (quoted) {
                             fields.quoted(result);
                         } else {
-                            fields.expansion(result, split_fields);
+                            fields.expansion(result, split_fields, prefix.glob);
                         }
                     }
                     break;
@@ -1328,8 +1459,22 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
         const size_t start = out.size();
         const bool glob = field.glob && pathnames != Pathnames::Off &&
                           !shell->get_shell_option(ShellOption::Noglob);
-        const auto emit = [&](const std::string& pattern, std::string text) {
+        const auto emit = [&](std::string pattern, std::string text) {
+            if (pathnames == Pathnames::ArrayElement && pattern.find(':') != std::string::npos) {
+                expand_array_prefixes(pattern);
+                text = remove_escape_markers(pattern);
+            } else if (!pattern.empty() && pattern.front() == '=') {
+                if (auto path = zsh_equals_expansion(text)) {
+                    out.push_back(std::move(*path));
+                    return;
+                }
+            }
             if (glob) {
+                // A leading %? names a Zsh job. Later wildcards still match filenames.
+                const size_t prefix = !pattern.empty() && pattern.front() == kQuoteMarker ? 1 : 0;
+                if (config::is_zsh_mode() && pattern.compare(prefix, 2, "%?") == 0) {
+                    pattern.insert(prefix + 1, 1, kQuoteMarker);
+                }
                 auto matches = engine.expand_wildcards(pattern);
                 if (pathnames != Pathnames::OneMatch || matches.size() <= 1) {
                     for (auto& match : matches) {
@@ -1355,7 +1500,7 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 emit(pattern, remove_escape_markers(pattern));
             }
         } else {
-            emit(field.pattern, std::move(field.text));
+            emit(std::move(field.pattern), std::move(field.text));
         }
         if (substitutions) {
             for (size_t index = start; index < out.size(); ++index) {

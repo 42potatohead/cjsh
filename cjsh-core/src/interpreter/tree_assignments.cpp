@@ -636,7 +636,8 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
         const auto key = pairs ? std::nullopt : syntax::array_element_key(word, source);
         if (!key && (!associative || config::is_zsh_mode())) {
             fields.clear();
-            expand_word_fields(word, source, fields);
+            expand_word_fields(word, source, fields, nullptr,
+                               config::is_zsh_mode() ? Pathnames::ArrayElement : Pathnames::All);
             for (auto& field : fields) {
                 out.push_back({std::move(field), std::nullopt, false});
             }

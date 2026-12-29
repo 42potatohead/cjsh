@@ -65,8 +65,8 @@ Run `cjsh` after you install the package. See the [installation guide](how-to/in
 
 ## Start here
 
-- [Five-minute quick start](how-to/quick-start.md) Try a prompt and save your first settings.
 - [Playground](playground.md) Run cjsh in your browser.
+- [Five-minute quick start](how-to/quick-start.md) Try a prompt and save your first settings.
 - [Using cjsh](how-to/using-cjsh.md) Complete commands, search history, and navigate directories.
 - [Line editing](how-to/editing.md) Edit multiline commands and assign keys to actions.
 - [Configuration](how-to/configuring.md) Customize your prompt, colors, and startup files.

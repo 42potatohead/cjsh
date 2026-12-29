@@ -65,19 +65,19 @@ for (const width of [1440, 390]) {
         await page.evaluate(y => window.scrollTo({ top: y, behavior: 'instant' }), y)
         await expect(top).toBeVisible({ visible: y >= 850 })
       }
-      await expect(top).toHaveCSS('background-color', 'rgb(23, 28, 58)')
-      await expect(top).toHaveCSS('color', 'rgb(244, 245, 255)')
-      await expect(top).toHaveCSS('border-top-color', 'rgb(47, 55, 107)')
+      await expect(top).toHaveCSS('background-color', 'rgb(24, 27, 36)')
+      await expect(top).toHaveCSS('color', 'rgb(236, 238, 244)')
+      await expect(top).toHaveCSS('border-top-color', 'rgb(42, 47, 60)')
       await page.locator('.md-header__option label:visible').click()
       await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'default')
-      await expect(top).toHaveCSS('background-color', 'rgb(229, 232, 245)')
-      await expect(top).toHaveCSS('color', 'rgb(18, 22, 47)')
-      await expect(top).toHaveCSS('border-top-color', 'rgb(191, 197, 224)')
+      await expect(top).toHaveCSS('background-color', 'rgb(237, 238, 241)')
+      await expect(top).toHaveCSS('color', 'rgb(27, 30, 39)')
+      await expect(top).toHaveCSS('border-top-color', 'rgb(214, 217, 224)')
       await page.locator('.md-header__option label:visible').click()
       await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'slate')
-      await expect(top).toHaveCSS('background-color', 'rgb(23, 28, 58)')
-      await expect(top).toHaveCSS('color', 'rgb(244, 245, 255)')
-      await expect(top).toHaveCSS('border-top-color', 'rgb(47, 55, 107)')
+      await expect(top).toHaveCSS('background-color', 'rgb(24, 27, 36)')
+      await expect(top).toHaveCSS('color', 'rgb(236, 238, 244)')
+      await expect(top).toHaveCSS('border-top-color', 'rgb(42, 47, 60)')
       await top.click()
       await expect(top).toBeHidden()
       await expect(page.locator('.wordmark')).toBeFocused()
@@ -157,6 +157,7 @@ test('playground runs pipelines, executables and interactive commands, then star
   async function expectPrompt() {
     await expect(status).toContainText('cjsh runs in this page', { timeout: 30_000 })
     await expect(screen).toContainText('Created 2024 @ Abilene Christian University')
+    await expect(screen).toContainText(/Started in \d/)
     await expect(screen).toContainText('help: f1')
     await expect(screen).not.toContainText('give us a star')
     await expect(screen).not.toContainText('firstboot')
@@ -242,6 +243,62 @@ test('playground runs pipelines, executables and interactive commands, then star
   await expect(previous).toBeDisabled()
 })
 
+// The 3D view comes from docs/crt-playground. It must show the session of the playground page.
+test('a change between the 3D and the flat playground keeps the session', async ({ browserName, page }) => {
+  test.skip(browserName === 'firefox', 'Firefox has no WebGL in the test image.')
+  test.slow() // The browser draws the 3D view without a graphics processor.
+  await page.goto('how-to/quick-start/')
+  await expect(page.locator('.menu a')).toHaveText(['Playground', 'Quick start', 'Install'])
+  await page.locator('.menu').getByRole('link', { name: 'Playground' }).click()
+  await expect(page).toHaveURL(/playground\/#3d$/)
+  const monitor = page.frameLocator('.crt iframe')
+  const flat = page.locator('.playground .xterm-rows')
+  await expect(monitor.locator('.xterm-rows')).toContainText('help: f1', { timeout: 60_000 })
+  await monitor.locator('.screen textarea').focus()
+  await page.keyboard.type('name=carried; echo "3d-$((40 + 2))"')
+  await page.keyboard.press('Enter')
+  await expect(monitor.locator('.xterm-rows')).toContainText('3d-42')
+  await page.keyboard.type('echo "flat-$name')
+  await expect(monitor.locator('.xterm-rows')).toContainText('flat-$name')
+
+  // The click removes the frame, so it must occur after this call ends.
+  await monitor.getByRole('button', { name: 'Flat view' }).evaluate(button => { setTimeout(() => button.click()) })
+  await expect(page).toHaveURL(/playground\/$/)
+  await expect(page.locator('.crt')).toBeHidden()
+  await expect(flat).toContainText('3d-42')
+  await page.keyboard.type('-$((1 + 1))"')
+  await page.keyboard.press('Enter')
+  await expect(flat).toContainText('flat-carried-2')
+  await expect(flat).toContainText('help: f1')
+
+  await page.getByRole('link', { name: '3D view' }).click()
+  await expect(monitor.locator('.xterm-rows')).toContainText('flat-carried-2')
+  await page.goBack()
+  await expect(flat).toContainText('flat-carried-2')
+})
+
+test('a browser without WebGL shows the flat playground', async ({ page }) => {
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (type, ...options) {
+      return type.startsWith('webgl') ? null : getContext.call(this, type, ...options)
+    }
+  })
+  await page.goto('playground/3d/')
+  await expect(page).toHaveURL(/playground\/$/)
+  await expect(page.locator('.crt')).toBeHidden()
+  await expect(page.locator('.playground .xterm-rows')).toBeVisible()
+})
+
+test('a small screen shows the flat playground', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('playground/#3d')
+  await expect(page.locator('.playground output')).toBeVisible()
+  await expect(page.locator('.playground .xterm-rows')).toBeVisible()
+  await expect(page.locator('.crt iframe')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '3D view' })).toBeHidden()
+})
+
 async function expectRecording(page, filename, state) {
   await expect.poll(() => page.locator('.terminal').evaluate(element => {
     const doc = element.contentDocument
@@ -249,22 +306,40 @@ async function expectRecording(page, filename, state) {
   })).toEqual([filename, state])
 }
 
-test('all nine recordings load and update their captions and guide links', async ({ page }) => {
+// The choices must look like the controls of the terminal, so they share its frame.
+for (const width of [320, 390, 1240, 1440]) {
+  test(`${width}px › the recording choices are visible inside the terminal frame`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('./')
+    const box = locator => locator.evaluate(el => el.getBoundingClientRect().toJSON())
+    const frame = await box(page.locator('.demo-frame'))
+    const screen = await box(page.locator('.demo-screen'))
+    await expect(page.getByRole('heading', { name: 'Choose a demo' })).toBeVisible()
+    expect((await box(page.locator('.demo-controls'))).top - screen.bottom).toBeLessThan(8)
+    for (const choice of await page.locator('.demo-controls :is(label, h2, button)').all()) {
+      const { left, right, top, bottom } = await box(choice)
+      expect(left).toBeGreaterThanOrEqual(frame.left)
+      expect(right).toBeLessThanOrEqual(frame.right)
+      expect(top).toBeGreaterThan(screen.bottom)
+      expect(bottom).toBeLessThanOrEqual(frame.bottom)
+      expect(await choice.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      // Each name stays on one line.
+      expect(bottom - top).toBeLessThan(45)
+    }
+  })
+}
+
+test('all ten recordings load and update their captions and guide links', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('./')
-  await page.getByRole('button', { name: 'Show more demos' }).click()
-  const previous = page.getByRole('button', { name: 'Show earlier demos' })
-  await previous.click()
-  await expect(previous).toBeDisabled()
   const choices = page.locator('.demo-controls input')
-  await expect(choices).toHaveCount(9)
+  await expect(choices).toHaveCount(10)
   for (const choice of await choices.all()) {
     const { recording, guide, description } = await choice.evaluate(el => ({ ...el.dataset }))
     await choice.locator('..').click()
     await expect(choice).toBeChecked()
     await expectRecording(page, recording.split('/').pop(), 'paused')
-    await expect(page.locator('.demo-frame figcaption')).toHaveText((await choice.locator('..').innerText()).trim())
-    await expect(page.locator('.demo-info p span')).toHaveText(description)
+    await expect(page.locator('.demo-info span')).toHaveText(description)
     await expect(page.locator('.demo-info a')).toHaveAttribute('href', guide)
   }
 })
@@ -277,7 +352,7 @@ test('keyboard selection and playback survive the enlarged view', async ({ page 
   await expectRecording(page, 'highlighting.svg', 'running')
   const enlarge = page.getByRole('button', { name: 'Enlarge recording' })
   await enlarge.click()
-  const dialog = page.getByRole('dialog', { name: 'Syntax highlighting' })
+  const dialog = page.getByRole('dialog', { name: 'Highlighting' })
   await expect(dialog).toBeVisible()
   await expectRecording(page, 'highlighting.svg', 'running')
   await dialog.getByRole('button', { name: 'Pause' }).click()
@@ -289,34 +364,192 @@ test('keyboard selection and playback survive the enlarged view', async ({ page 
   await enlarge.click()
   await dialog.getByRole('button', { name: 'Close demo' }).click()
   await expect(dialog).toBeHidden()
+  await expect(page.locator('.demo-bar button')).toHaveText(['Pause Play', ''])
 })
 
-test('number keys select a recording while the key bar has focus', async ({ page }) => {
+test('a click on a recording offers the playground for a short time', async ({ page }) => {
+  await page.clock.install()
   await page.goto('./')
-  await page.keyboard.press('3')
-  await expectRecording(page, 'completions.svg', 'paused')
-  await page.getByRole('radio', { name: 'Completions' }).press('3')
-  await expect(page.getByRole('radio', { name: 'Multiline editing' })).toBeFocused()
-  await expectRecording(page, 'multiline.svg', 'paused')
-  await page.keyboard.press('0')
-  await expectRecording(page, 'multiline.svg', 'paused')
+  const hint = page.locator('.demo-hint')
+  await expect(hint).toBeHidden()
+  await page.locator('.demo-screen').click()
+  await expect(hint).toBeVisible()
+  await page.clock.fastForward(5000)
+  await expect(hint).toBeHidden()
+  await page.locator('.demo-screen').click()
+  await hint.hover()
+  await page.clock.fastForward(5000)
+  await expect(hint).toBeVisible()
+  await page.locator('.demo-controls label').last().click()
+  await expect(hint).toBeHidden()
+  await page.getByRole('button', { name: 'Enlarge recording' }).click()
+  await page.locator('.full-recording').click()
+  await hint.getByRole('link', { name: 'Try cjsh in the playground' }).click()
+  await expect(page).toHaveURL(/playground\/#3d$/)
+})
+
+test('the header shows the number of stars next to the GitHub logo', async ({ page }) => {
+  await page.route('https://api.github.com/**', route => route.fulfill({
+    json: { tag_name: 'v9', stargazers_count: 51, forks_count: 7 },
+    headers: { 'access-control-allow-origin': '*' },
+  }))
+  await page.goto('./')
+  const link = page.getByRole('link', { name: 'cjsh on GitHub' })
+  await expect(link.locator('svg')).toBeVisible()
+  await expect.poll(() => link.innerText()).toBe('51')
+  await link.hover()
+  await expect(link).toHaveCSS('color', 'rgb(146, 152, 170)')
+  await expect(link.locator('.md-source__facts')).toHaveCSS('color', 'rgb(146, 152, 170)')
+})
+
+for (const width of [390, 1440]) {
+  test(`${width}px › the parts of each page line up`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const gutter = width === 390 ? 20 : 40
+    const box = selector => page.locator(selector).first().evaluate(el => el.getBoundingClientRect().toJSON())
+    const middle = ({ top, bottom }) => (top + bottom) / 2
+    for (const path of ['./', 'how-to/quick-start/', '404.html']) {
+      await page.goto(path)
+      await page.evaluate(() => document.fonts.ready)
+      expect((await box('.md-copyright')).left).toBe(gutter)
+      if (width === 1440) {
+        const icon = await box('.md-social a:last-child svg')
+        expect(icon.right).toBeCloseTo(width - gutter, 0)
+        expect(Math.abs(middle(icon) - middle(await box('.md-copyright')))).toBeLessThan(1)
+      }
+      if (path === '404.html') {
+        // The page has no previous or next link, so the footer needs only one line.
+        await expect(page.locator('.md-footer-meta')).toHaveCSS('border-top-width', '0px')
+        continue
+      }
+      const title = page.locator('.md-footer__link--next .md-ellipsis')
+      expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await page.locator('pre').first().hover()
+      const line = await page.locator('pre > code').first().evaluate(code => {
+        const range = document.createRange()
+        range.selectNodeContents(code)
+        return range.getClientRects()[0].toJSON()
+      })
+      expect(Math.abs(middle(await box('.md-code__button')) - middle(line))).toBeLessThan(1.5)
+    }
+    // The button to go to the top must not cover the links in the footer.
+    await page.goto('how-to/editing/')
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+    await expect(page.locator('.back-to-top')).toBeVisible()
+    expect((await box('.back-to-top')).bottom).toBeLessThanOrEqual((await box('.md-footer')).top)
+    await page.goto('./')
+    expect((await box('.about h3 + p')).top - (await box('.about h3')).bottom).toBeCloseTo(10, 0)
+  })
+}
+
+test('fast clicks on the theme button change the theme each time and select no text', async ({ page }) => {
+  await page.goto('./')
+  await page.locator('.md-header__option label:visible').dblclick()
+  await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'slate')
+  expect(await page.evaluate(() => getSelection().toString())).toBe('')
+  await page.locator('.md-header__option label:visible').click()
+  await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'default')
 })
 
 test('search text has contrast with the field in the light theme', async ({ page }) => {
   await page.goto('./')
   await page.locator('.md-header__option label:visible').click()
   await page.keyboard.press('/')
-  await expect(page.locator('.md-search__form')).toHaveCSS('background-color', 'rgb(26, 40, 171)')
-  await expect(page.locator('.md-search__input')).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(page.locator('.md-search__form')).toHaveCSS('background-color', 'rgb(237, 238, 241)')
+  await expect(page.locator('.md-search__input')).toHaveCSS('color', 'rgb(27, 30, 39)')
+})
+
+// A saturated color behind a full page is hard on the eyes. Use strong colors only on small parts.
+test('large surfaces use quiet colors in both themes', async ({ page }) => {
+  for (const path of ['./', 'how-to/quick-start/', 'playground/']) {
+    await page.goto(path)
+    for (const scheme of ['slate', 'default']) {
+      await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', scheme)
+      const loud = await page.evaluate(() => [...document.querySelectorAll('body, body *')].flatMap(element => {
+        const { width, height } = element.getBoundingClientRect()
+        const [red, green, blue, alpha = 1] = getComputedStyle(element).backgroundColor.match(/[\d.]+/g).map(Number)
+        const range = Math.max(red, green, blue) - Math.min(red, green, blue)
+        return width * height > innerWidth * innerHeight / 8 && alpha && range > 16 ? [`${element.className}: ${red}, ${green}, ${blue}`] : []
+      }))
+      expect(loud).toEqual([])
+      await page.locator('.md-header__option label:visible').click()
+    }
+  }
 })
 
 test.describe('normal motion', () => {
   test.use({ reducedMotion: 'no-preference' })
-  test('autoplay and animated theme change', async ({ page }) => {
+  test('recordings play in order until the reader selects one, which then repeats', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('./')
+    const finish = () => page.locator('.terminal').evaluate(element => {
+      const [animation] = element.contentDocument.getAnimations()
+      animation.currentTime = animation.effect.getTiming().duration - 100
+    })
+    const iteration = () => page.locator('.terminal').evaluate(element =>
+      element.contentDocument.getAnimations()[0]?.effect.getComputedTiming().currentIteration)
+    const choices = page.locator('.demo-controls input')
+    for (const index of [1, 2]) {
+      await expectRecording(page, (await choices.nth(index - 1).getAttribute('data-recording')).split('/').pop(), 'running')
+      await finish()
+      await expect(choices.nth(index)).toBeChecked()
+      await expect(page.locator('.demo-info span')).toHaveText(await choices.nth(index).getAttribute('data-description'))
+      await expect(page.locator('label:has(:checked) .progress')).toHaveCount(1)
+    }
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    await expectRecording(page, 'highlighting.svg', 'running')
+    // A click on the recording that plays already also selects it.
+    await choices.nth(2).locator('..').click()
+    await finish()
+    await expect.poll(iteration).toBe(1)
+    await expect(choices.nth(2)).toBeChecked()
+    await choices.nth(2).press('ArrowLeft')
     await expectRecording(page, 'completions.svg', 'running')
-    await expect(page.locator('body')).toHaveCSS('transition-property', /background-color/)
-    await page.locator('.md-header__option label:visible').click()
-    await expect(page.locator('body')).toHaveAttribute('data-md-color-scheme', 'default')
+    await finish()
+    await expect.poll(iteration).toBe(1)
+    await expect(choices.nth(1)).toBeChecked()
+  })
+
+  test('the line below the selected name follows the recording', async ({ page }) => {
+    await page.goto('./')
+    await expectRecording(page, 'cjsh_recording.svg', 'running')
+    await expect.poll(() => page.locator('.showcase').evaluate(showcase => {
+      const [recording, line] = [showcase.querySelector('.terminal').contentDocument, showcase.querySelector('.progress')]
+        .map(source => source.getAnimations()[0].currentTime)
+      return Math.abs(recording - line)
+    })).toBeLessThan(100)
+  })
+
+  test('all parts of the page fade together when the theme changes', async ({ page }) => {
+    for (const path of ['./', 'how-to/quick-start/', 'changelog/']) {
+      await page.goto(path)
+      await page.evaluate(() => document.fonts.ready)
+      const { changed, others } = await page.evaluate(() => {
+        const visible = [...document.querySelectorAll('body, .md-container *')].filter(element => element.checkVisibility())
+        const colors = () => visible.map(element => {
+          const { color, backgroundColor, borderTopColor, borderBottomColor, fill } = getComputedStyle(element)
+          return [element.className, color, backgroundColor, borderTopColor, borderBottomColor, fill].join()
+        })
+        const before = colors()
+        document.querySelector('.md-header__option label:not([hidden])').click()
+        const fades = document.body.getAnimations()
+        for (const fade of fades) {
+          fade.pause()
+          fade.currentTime = 0
+        }
+        // At the start of the fade, each part must still have its old colors.
+        const after = colors()
+        const others = document.getAnimations().filter(animation => animation instanceof CSSTransition && animation.effect.target !== document.body)
+        for (const fade of fades) fade.play()
+        return { changed: after.filter((color, index) => color !== before[index]), others: others.length }
+      })
+      expect(changed).toEqual([])
+      expect(others).toBe(0)
+      await expect(page.locator('body')).not.toHaveAttribute('data-fading')
+      await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(247, 247, 248)')
+      // Browsers use the first element. Material adds a second one.
+      await expect(page.locator('meta[name="theme-color"]').first()).toHaveAttribute('content', 'rgb(247, 247, 248)')
+      await page.evaluate(() => localStorage.clear())
+    }
   })
 })

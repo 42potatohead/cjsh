@@ -27,9 +27,10 @@ release_url = base + "changelog/#" + latest["id"]
 
 for path, page in pages.items():
     page_url = base + path.relative_to(root).as_posix()
-    links = page.select("header a.release[href]")
-    assert len(links) == 1 and links[0].text.strip() == version, (path, version)
-    assert urljoin(page_url, links[0]["href"]) == release_url, (path, release_url)
+    if path != root / "playground/3d/index.html":
+        links = page.select("header a.release[href]")
+        assert len(links) == 1 and links[0].text.strip() == version, (path, version)
+        assert urljoin(page_url, links[0]["href"]) == release_url, (path, release_url)
     for tag in page.select("[href], [src], object[data], [data-recording], [data-guide], [data-module]"):
         for attr in ("href", "src", "data", "data-recording", "data-guide", "data-module"):
             if not tag.has_attr(attr):
@@ -51,8 +52,12 @@ assert pages[root / "how-to/editing/index.html"].find("a", href=isocline_url)
 home = pages[root / "index.html"]
 assert home.select_one('link[rel="canonical"]')["href"] == base
 recordings = {Path(tag["data-recording"]).name for tag in home.select("[data-recording]")}
-assets = {path.name for path in Path("docs/src/demos").glob("*.svg")}
+tour = "cjsh_recording.svg"
+assets = {tour} | {path.name for path in Path("docs/src/demos").glob("*.svg")}
 assert recordings == assets, recordings ^ assets
+# The first recording on the home page is the tour at the top of the README.
+assert Path(home.select_one(".terminal")["data"]).name == tour
+assert f"](docs/src/{tour})" in Path("README.md").read_text(encoding="utf-8")
 
 
 def pass_rate(score):

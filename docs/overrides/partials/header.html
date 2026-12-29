@@ -12,16 +12,17 @@
     <a class="release" href="{{ 'changelog/' | url }}#{{ config.extra.release_anchor }}"
        aria-label="Release notes for v{{ config.extra.release }}">v{{ config.extra.release }}</a>
     <ul class="menu">
-      {% for title, path in [("Install", "how-to/install/"), ("Quick start", "how-to/quick-start/"), ("Playground", "playground/"), ("Builtins", "reference/builtins/")] %}
-        <li><a href="{{ path | url }}" {% if page.url == path %}aria-current="page"{% endif %}>{{ title }}</a></li>
+      {% for title, path in [("Playground", "playground/#3d"), ("Quick start", "how-to/quick-start/"), ("Install", "how-to/install/")] %}
+        <li><a href="{{ path | url }}" {% if page.url == path.split('#')[0] %}aria-current="page"{% endif %}>{{ title }}</a></li>
       {% endfor %}
     </ul>
     <button class="md-header__button md-icon" data-toggle="__search" aria-label="Search documentation">
       {% include ".icons/octicons/search-16.svg" %}
     </button>
     {% include "partials/search.html" %}
-    <a href="{{ config.repo_url }}" class="repository md-icon" aria-label="cjsh on GitHub">
-      {% include ".icons/octicons/mark-github-16.svg" %}<span>GitHub</span>
+    {# Material adds the number of stars to the last element. #}
+    <a href="{{ config.repo_url }}" class="repository md-icon" aria-label="cjsh on GitHub" data-md-component="source">
+      {% include ".icons/octicons/mark-github-16.svg" %}<span></span>
     </a>
     {% include "partials/palette.html" %}
     {% include "partials/javascripts/palette.html" %}

@@ -1,59 +1,58 @@
+{# Keep each name to 14 characters, so that ten choices fit below the terminal. #}
 {% set demos = {
+  "tour": ("Tour", "See the main features in one minute.", 9000, "how-to/quick-start/"),
   "completions": ("Completions", "Press Tab to complete Git commands, options, and file paths.", 2500, "how-to/using-cjsh/#tab-completion"),
-  "highlighting": ("Syntax highlighting", "Spot syntax errors and unknown commands as you type.", 15000, "how-to/editing/#syntax-highlighting"),
-  "multiline": ("Multiline editing", "Write a function with automatic indentation and line numbers.", 10500, "how-to/editing/#multiline-editing"),
-  "history": ("History search", "Press Ctrl+R to search previous commands and reuse their arguments.", 2200, "how-to/using-cjsh/#history"),
+  "highlighting": ("Highlighting", "Spot syntax errors and unknown commands as you type.", 15000, "how-to/editing/#syntax-highlighting"),
+  "multiline": ("Multiline", "Write a function with automatic indentation and line numbers.", 10500, "how-to/editing/#multiline-editing"),
+  "history": ("History", "Press Ctrl+R to search previous commands and reuse their arguments.", 2200, "how-to/using-cjsh/#history"),
   "abbreviations": ("Abbreviations", "Expand a Git shortcut and accept a file path hint.", 9000, "how-to/using-cjsh/#abbreviations"),
-  "palette": ("Command palette", "Press Alt+P to find editor actions by name. Press F1 to see key bindings.", 15500, "how-to/using-cjsh/#the-command-palette"),
+  "palette": ("Palette", "Press Alt+P to find editor actions by name. Press F1 to see key bindings.", 15500, "how-to/using-cjsh/#the-command-palette"),
   "agent": ("Agent mode", "Ask your configured agent for a command and review it before you run it.", 30500, "how-to/editing/#agent-assisted-command-writing"),
-  "prompt": ("Prompt styling", "Customize your prompt with Git status, colors, and a clock.", 17600, "how-to/configuring/#prompts"),
-  "dialects": ("Shell dialects", "Run native cjsh, POSIX, Bash, and Zsh commands in one shell.", 30000, "how-to/scripting/#select-a-script-dialect")
+  "prompt": ("Prompt", "Customize your prompt with Git status, colors, and a clock.", 17600, "how-to/configuring/#prompts"),
+  "dialects": ("Dialects", "Run native cjsh, POSIX, Bash, and Zsh commands in one shell.", 30000, "how-to/scripting/#select-a-script-dialect")
 } %}
 <div class="demo">
-  <figure class="demo-frame">
-    <figcaption>{{ demos.completions[0] }}</figcaption>
-    <object class="terminal" type="image/svg+xml" role="img" tabindex="-1"
-            aria-label="{{ demos.completions[1] }}" data="{{ 'demos/completions.svg' | url }}">
-      Your browser cannot display this recording.
-    </object>
-  </figure>
-  <div class="demo-info">
-    <p aria-live="polite">
-      <span>{{ demos.completions[1] }}</span>
-      <a href="{{ demos.completions[3] | url }}">Read guide</a>
-    </p>
-    <div class="demo-actions">
-      <button type="button" class="md-icon playback">
-        <span>{% include ".icons/octicons/pause-16.svg" %} Pause</span>
-        <span hidden>{% include ".icons/octicons/play-16.svg" %} Play</span>
-      </button>
-      <button type="button" class="md-icon expand" aria-label="Enlarge recording" title="Enlarge recording">
-        {% include ".icons/octicons/screen-full-16.svg" %}
-      </button>
+  <div class="demo-frame">
+    <div class="demo-screen">
+      <object class="terminal" type="image/svg+xml" role="img" tabindex="-1"
+              aria-label="{{ demos.tour[1] }}" data="{{ 'cjsh_recording.svg' | url }}">
+        Your browser cannot display this recording.
+      </object>
+      <p class="demo-hint" hidden>This is a recording. <a href="{{ 'playground/' | url }}#3d">Try cjsh in the playground</a></p>
+    </div>
+    <div class="demo-controls">
+      <div class="demo-bar">
+        <h2 id="demo-choice">Choose a demo</h2>
+        <button type="button" class="md-icon playback">
+          <span>{% include ".icons/octicons/pause-16.svg" %} Pause</span>
+          <span hidden>{% include ".icons/octicons/play-16.svg" %} Play</span>
+        </button>
+        <button type="button" class="md-icon expand" aria-label="Enlarge recording" title="Enlarge recording">
+          {% include ".icons/octicons/screen-full-16.svg" %}
+        </button>
+      </div>
+      <div role="radiogroup" aria-labelledby="demo-choice">
+        {% for key, (name, description, poster, guide) in demos.items() %}
+          <label>
+            <input type="radio" name="example" autocomplete="off" value="{{ key }}" data-description="{{ description }}"
+              data-guide="{{ guide | url }}" data-poster="{{ poster }}"
+              data-recording="{{ ('cjsh_recording.svg' if loop.first else 'demos/' ~ key ~ '.svg') | url }}"
+              {% if loop.first %}checked{% endif %}>
+            {{ name }}
+            {% if loop.first %}<span class="progress"></span>{% endif %}
+          </label>
+        {% endfor %}
+      </div>
     </div>
   </div>
-</div>
-<div class="demo-controls">
-  <button type="button" class="md-icon scroll-left" aria-label="Show earlier demos" disabled>
-    {% include ".icons/octicons/chevron-left-16.svg" %}
-  </button>
-  <div role="radiogroup" aria-label="Choose a recording">
-    {% for key, (name, description, poster, guide) in demos.items() %}
-      <label>
-        <input type="radio" name="example" value="{{ key }}" data-description="{{ description }}"
-          data-guide="{{ guide | url }}" data-poster="{{ poster }}" data-recording="{{ ('demos/' ~ key ~ '.svg') | url }}"
-          {% if loop.first %}checked{% endif %}>
-        {{ name }}
-      </label>
-    {% endfor %}
-  </div>
-  <button type="button" class="md-icon scroll-right" aria-label="Show more demos">
-    {% include ".icons/octicons/chevron-right-16.svg" %}
-  </button>
+  <p class="demo-info" aria-live="off">
+    <span>{{ demos.tour[1] }}</span>
+    <a href="{{ demos.tour[3] | url }}">Read guide</a>
+  </p>
 </div>
 <dialog aria-labelledby="demo-title">
   <form method="dialog">
-    <span id="demo-title"></span>
+    <span id="demo-title">{{ demos.tour[0] }}</span>
     <button class="md-icon" aria-label="Close demo">{% include ".icons/octicons/x-16.svg" %}</button>
   </form>
   <div class="full-recording"></div>

@@ -1,3 +1,7 @@
+---
+template: playground.html
+---
+
 # Playground
 
 Try cjsh in a temporary Linux session. Select **↑ Previous** for an example or type your own command in the terminal.
@@ -9,6 +13,7 @@ Try cjsh in a temporary Linux session. Select **↑ Previous** for an example or
     <output>Starting Linux and cjsh…</output>
     <button class="previous" type="button" aria-label="Previous command" disabled>↑ Previous</button>
     <button class="restart" type="button">Restart</button>
+    <a class="crt-link" href="#3d">3D view</a>
   </div>
 </div>
 <script type="module" src="../assets/playground.js"></script>
@@ -55,6 +60,7 @@ Use `help` to list the shell [builtins](reference/builtins.md). Run `busybox --l
 ## How it works
 
 The [v86 emulator](https://github.com/copy/v86) runs Linux, cjsh and BusyBox in your browser.
+[three.js](https://threejs.org) draws the monitor in the 3D view. A change of view keeps your session.
 The playground uses the development branch of cjsh. It can differ from the latest release.
 
 - The guest has no network connection or access to your computer's files.
@@ -74,3 +80,4 @@ See the [build instructions](https://github.com/cjshell/cjsh/tree/master/.github
   <a href="../assets/playground/runtime/seabios.config" download>configuration</a>
 - v86 — <a href="../assets/playground/runtime/v86-LICENSE" download>BSD license</a>,
   <a href="../assets/playground/runtime/v86-MIT" download>MIT notices</a>
+- three.js — <a href="3d/vendor/three/LICENSE" download>MIT license</a>

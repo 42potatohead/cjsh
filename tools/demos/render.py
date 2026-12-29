@@ -35,9 +35,9 @@ from xml.sax.saxutils import escape
 
 FONT, CW, LH, BASE = 14, 8.4, 18, 13.5
 PAD = 16
-BG, FG = "#12162f", "#dfe3f5"
-ANSI = ["#3a4170", "#ff6f7d", "#6fdc8c", "#ffd84d", "#7d95ff", "#d58bff", "#6fdde3", "#dfe3f5",
-        "#6d76a8", "#ff8f9a", "#9af0ae", "#ffe88a", "#a3b4ff", "#e3b0ff", "#9deef2", "#ffffff"]
+BG, FG = "#151821", "#d9dde8"
+ANSI = ["#3a4052", "#ec8088", "#8ccf9b", "#ebc76a", "#8fa3ee", "#c79bea", "#82cbd2", "#d9dde8",
+        "#7b839a", "#f39ba1", "#a9dfb5", "#f2d891", "#abb9f5", "#d8b6f2", "#a5dfe4", "#ffffff"]
 
 
 def xterm256(n):

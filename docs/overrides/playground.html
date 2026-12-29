@@ -1,0 +1,10 @@
+{% extends "main.html" %}
+{% block extrahead %}
+  {{ super() }}
+  {# Select the view before the browser paints the page. #}
+  <script>if (location.hash === "#3d" && innerWidth > 820) document.documentElement.dataset.view = "3d"</script>
+{% endblock %}
+{% block scripts %}
+  <div class="crt" id="3d"></div>
+  {{ super() }}
+{% endblock %}

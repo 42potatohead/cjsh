@@ -81,7 +81,7 @@ def run(shell, prefix, script, source="command", extra=(), argv0=None, arguments
             elif source == "source":
                 argv += ["-c", ". ./script; cjshopt dialect status"]
             else:
-                argv += ["-c", "./script.cjsh" + ("; :" if source == "cjsh_compound" else "")]
+                argv += ["-c", "./script.cjsh" + ("; exit $?" if source == "cjsh_compound" else "")]
         # The dialect cases supply the script and flags for the selected binary.
         # nosemgrep: dangerous-subprocess-use-tainted-env-args
         proc = subprocess.Popen(argv, executable=shell, cwd=tmp, env=env, stdin=subprocess.PIPE,
@@ -5791,12 +5791,16 @@ g'''
             check(start + " to " + target, switched, direct)
     for dialect in dialects:
         for shebang in ("#!/bin/bash", "#!/usr/bin/env bash", "#!/usr/bin/env -S bash -e"):
-            sources = ("file", "source", "cjsh", "cjsh_compound") if dialect == "cjsh" else ("file", "source")
-            for source in sources:
+            for source in ("file", "source", "cjsh", "cjsh_compound"):
                 result = run(cjsh, ["--no-config", "--dialect", dialect],
                              shebang + "\ncjshopt dialect status\n", source)
-                expected = (dialects[dialect] + "\n") * (2 if source == "source" else 1)
-                check(dialect + " " + shebang + " " + source, result[:2], (0, expected))
+                label = dialect + " " + shebang + " " + source
+                if source.startswith("cjsh"):
+                    # Direct commands need execute permission even with a .cjsh extension.
+                    check(label, result[:2], (126, ""))
+                else:
+                    expected = (dialects[dialect] + "\n") * (2 if source == "source" else 1)
+                    check(label, result[:2], (0, expected))
 
     # Compatibility audit regression checks across dialects (Waves 1-5).
     native("posix rejects --posix -E", ":", "", 2, ("--posix", "-E"))

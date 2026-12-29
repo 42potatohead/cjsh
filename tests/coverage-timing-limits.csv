@@ -11,6 +11,12 @@ PatternMatcher::match_end_positions,cached_glob,280
 PatternMatcher::matches_pattern,character_class_glob,300
 PatternMatcher::matches_pattern,full_glob_match,65
 PatternMatcher::matches_pattern,negated_class_glob,320
+Shell::execute,arithmetic,80000
+Shell::execute,branching,120000
+Shell::execute,function_calls,185000
+Shell::execute,indexed_array,200000
+Shell::execute,parameter_expansion,130000
+Shell::execute,printf_v,70000
 ShellScriptInterpreter::validate_script_syntax,clean_multiline_script,16000
 ShellScriptInterpreter::validate_variable_usage,undefined_variable,18000
 VariableManager::assign_numeric_variable,global_counter_update,300

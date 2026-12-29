@@ -144,6 +144,7 @@ enum class ShellOption : std::uint8_t {
     BgNice,
     ListTypes,
     HashDirs,
+    PathDirs,
     PushdSilent,
     Interactive,
     Zle,

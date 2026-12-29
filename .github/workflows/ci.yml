@@ -475,12 +475,20 @@ jobs:
           grep '^CJSH_METRIC,' build/release-artifact/Testing/Temporary/LastTest.log |
             cut -d, -f2- | LC_ALL=C sort >> function-timings.csv
 
-      - name: Preserve function timings
+      - name: Check release CPU timings
         if: env.EXPECTED_MACHINE == 'x86_64'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}
+        run: python3 tests/release_timing_ratchet.py --jobs 4 --output release-timings.csv
+
+      - name: Preserve function and release timings
+        if: always() && env.EXPECTED_MACHINE == 'x86_64'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: function-timings-linux-gnu-x86_64
-          path: function-timings.csv
+          path: |
+            function-timings.csv
+            release-timings.csv
 
       - name: Verify glibc ELF binary
         run: |

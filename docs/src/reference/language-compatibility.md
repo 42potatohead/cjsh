@@ -626,7 +626,7 @@ source --dialect posix ./helpers.sh
 ```
 
 Only native mode uses `--dialect` to change the dialect of `eval` or `source`.
-In Zsh mode, `eval` skips one leading `--`. It evaluates other operands that start with `-`, including alias names.
+In Zsh mode, `eval` skips one leading `--`. It evaluates other operands that start with `-`, including aliases and `--help`.
 
 Functions, traps, `bind -x` commands, `complete` specifications, and string hooks keep the dialect of their scope or sticky switch.
 Prompt variables (`PS0`, `PS1`, `PS2`, `RPROMPT`, `RPS1`, `PROMPT`, `PROMPT2`, and `PROMPT_COMMAND`) assigned there also keep that sticky dialect.
@@ -712,6 +712,10 @@ When a filename pattern starts with `%?`, Zsh treats the first question mark as 
 By default, an unmatched pattern or an invalid parameter modifier ends the script with status 1.
 Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to keep them as literal arguments.
 
+- Prefix a command with `-` to add a leading dash to the name that an external program receives.
+  After this prefix, `command` and `exec` treat an option such as `-v` as the name of a program.
+  Set `ARGV0` in the command environment to supply the entire name.
+  The shell removes `ARGV0` from the program environment.
 - Use `source file` to search the current directory first and then `PATH`.
   Use `. file` to search only `PATH`. Both commands accept `--` before the filename.
   Arguments after the filename replace the positional parameters until the file returns.
@@ -786,6 +790,19 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   Use `${=text-one two}` to split the default value too. Use `${==text}` to suppress shell word splitting.
 - Use `${(s.:.)text}` to split on colons. Use `${(s::)text}` to split into characters.
 - Use `${(P)name}` to expand the parameter that `name` identifies.
+  Use `"${(@P)name}"` to keep its array elements separate.
+  Use `${(P)+name}` to test whether it exists or `${(P)#name}` to read its length.
+  In `${(P)names[2]}`, Zsh reads the second name first.
+  In `${${(P)name}[2]}`, Zsh reads the second element from the array that `name` identifies.
+- Apply successive subscripts to select part of an element.
+  For example, `${items[2][1]}` gives the first character of the second element.
+  Use `"${@[2,-1]}"` to keep each argument after the first as a separate word.
+  Use `"${*[2,-1]}"` to join those arguments.
+  `$10` reads the tenth argument. Use `${10[2]}` for its second character.
+- Use `${items:1:-1}` to omit the first and last elements.
+  A negative length sets the end relative to the end of the value.
+  Zsh reports an error if that end precedes the start.
+  Use `"${items[@]:1:2:u}"` to convert the two selected elements to uppercase.
 - Use `set -s` to sort new arguments in ascending order. Use `set +s` for descending order.
 - Use `set -A name` to replace an array. Use `set +A name` to keep trailing elements when you supply fewer values.
 - Use `set +` to list parameter names and clear positional parameters.

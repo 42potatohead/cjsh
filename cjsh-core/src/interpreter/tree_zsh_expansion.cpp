@@ -425,16 +425,19 @@ std::string_view zsh_search_flags(std::string_view key) {
 
 std::vector<std::string> zsh_search(const VariableManager& variables, const PatternMatcher& matcher,
                                     const ArrayFields& array, std::string_view key,
-                                    std::optional<size_t>* position) {
+                                    std::optional<size_t>* position,
+                                    const std::vector<std::string>* nested, bool nested_array) {
     const auto flags = zsh_search_flags(key);
     const bool index = flags.front() == 'i' || flags.front() == 'I';
     const bool reverse = flags.front() == 'I' || flags.front() == 'R';
-    const bool associative = variables.is_associative_array(array.name);
+    const bool associative = !nested && variables.is_associative_array(array.name);
     const bool literal = flags.size() == 2;
     const std::string pattern(key.substr(flags.size() + 2));
     const size_t base = shell->get_shell_option(ShellOption::KshArrays) ? 0 : 1;
-    if (!associative && !variables.is_indexed_array(array.name)) {
-        const auto scalar = variables.get_variable_if_set(array.name);
+    if (!associative && !nested_array && (nested || !variables.is_indexed_array(array.name))) {
+        const auto scalar = nested == nullptr ? variables.get_variable_if_set(array.name)
+                            : nested->empty() ? std::nullopt
+                                              : std::optional(nested->front());
         if (!scalar) {
             return {};
         }
@@ -465,7 +468,15 @@ std::vector<std::string> zsh_search(const VariableManager& variables, const Patt
         }
         return {};
     }
-    const auto entries = variables.get_array_entries(array.name);
+    std::vector<std::pair<std::string, std::string>> entries;
+    if (!nested) {
+        entries = variables.get_array_entries(array.name);
+    } else {
+        entries.reserve(nested->size());
+        for (const auto& value : *nested) {
+            entries.emplace_back("", value);
+        }
+    }
     std::vector<std::string> result;
     for (size_t n = 0; n < entries.size(); ++n) {
         const size_t i = reverse && !associative ? entries.size() - 1 - n : n;
@@ -604,7 +615,7 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
         } else if (ch == 'z') {
             array.lex = std::string_view{};
         } else if (ch == 'P') {
-            array.indirect_value = true;
+            array.indirect_flags = flags;
         } else if (ch == 'V') {
             array.visible = true;
         } else if (ch == 'Q') {
@@ -753,6 +764,10 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
             lex_zsh_parameter(value, *array.lex, words);
         }
         values = std::move(words);
+    }
+    // In quotes, Zsh sorts and removes duplicates only from separate fields.
+    if (quoted && array.star) {
+        return;
     }
     if (array.unique) {
         std::vector<std::string> unique;

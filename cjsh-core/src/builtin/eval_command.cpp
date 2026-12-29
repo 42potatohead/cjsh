@@ -68,7 +68,8 @@ int eval_strings_in_dialect(config::ShellDialect dialect, const std::vector<std:
 }
 
 int eval_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(
+    if (!config::is_zsh_mode() &&
+        builtin_handle_help(
             args,
             {"Usage: eval [--dialect NAME] [--] STRING [STRING ...]",
              "Join STRING operands with spaces and evaluate them in the current shell.",

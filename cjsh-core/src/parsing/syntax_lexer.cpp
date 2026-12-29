@@ -1167,21 +1167,35 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
     size_t name = after;
     if (rules_.dialect == config::ShellDialect::Zsh) {
         name += zsh_parameter_prefix(source_.substr(after)).size;
-        if (name < source_.size() && (source_[name] == '#' || source_[name] == '+') &&
-            name + 1 < source_.size() && is_valid_identifier_start(source_[name + 1])) {
+        if (name + 1 < source_.size() && (source_[name] == '#' || source_[name] == '+') &&
+            (is_valid_identifier_char(source_[name + 1]) ||
+             (source_[name] == '#' &&
+              std::string_view("@*?-").find(source_[name + 1]) != std::string_view::npos))) {
             ++name;
         }
     }
     if (name >= source_.size()) {
         return std::nullopt;
     }
-    if (is_valid_identifier_start(source_[name])) {
-        pos_ = name + 1;
+    const bool named = is_valid_identifier_start(source_[name]);
+    const bool digit = is_digit(source_[name]);
+    if (!named && !digit &&
+        std::string_view("@*#?-$!").find(source_[name]) == std::string_view::npos) {
+        return std::nullopt;
+    }
+    pos_ = name + 1;
+    if (named) {
         while (pos_ < source_.size() && is_valid_identifier_char(source_[pos_])) {
             ++pos_;
         }
-        if (rules_.dialect == config::ShellDialect::Zsh && pos_ < source_.size() &&
-            source_[pos_] == '[') {
+    }
+    if (rules_.dialect == config::ShellDialect::Zsh) {
+        // A bare positional number includes every digit. Its subscript needs braces.
+        if (digit) {
+            while (pos_ < source_.size() && is_digit(source_[pos_])) {
+                ++pos_;
+            }
+        } else if (pos_ < source_.size() && source_[pos_] == '[') {
             if (const auto close = find_subscript_close(pos_, true)) {
                 auto& parts = std::get<WordPart::Parts>(part.payload);
                 ++pos_;
@@ -1191,13 +1205,6 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
                 pos_ = *close + 1;
             }
         }
-    } else if (is_digit(source_[name]) ||
-               std::string_view("@*#?-$!").find(source_[name]) != std::string_view::npos) {
-        pos_ = name + 1;
-    } else {
-        return std::nullopt;
-    }
-    if (rules_.dialect == config::ShellDialect::Zsh) {
         while (pos_ + 1 < source_.size() && source_[pos_] == ':') {
             const auto modifier = zsh_modifier(source_.substr(pos_));
             if (!modifier.length) {
@@ -1276,8 +1283,8 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         }
         op += zsh_parameter_prefix(rest).size;
         if (op + 1 < source_.size() && source_[op] == '#' &&
-            (is_valid_identifier_char(source_[op + 1]) || source_[op + 1] == '@' ||
-             source_[op + 1] == '*')) {
+            (is_valid_identifier_char(source_[op + 1]) ||
+             std::string_view("@*?-").find(source_[op + 1]) != std::string_view::npos)) {
             ++op;
         }
     }

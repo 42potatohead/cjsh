@@ -624,6 +624,9 @@ int ShellScriptInterpreter::handle_env_assignment(const std::vector<std::string>
 }
 
 int ShellScriptInterpreter::dispatch_arguments(Command command) {
+    if (command.login_name) {
+        return run_pipeline({std::move(command)});
+    }
     if (command.zsh_trace && !command.traced) {
         shell->trace_command(command);
         command.traced = true;

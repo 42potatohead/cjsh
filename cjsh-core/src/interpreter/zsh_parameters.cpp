@@ -83,46 +83,6 @@ std::string job_state(const JobControlJob& job, JobManager& manager) {
     return text;
 }
 
-void list_widgets(AssociativeArray& table) {
-    constexpr const char* names[] = {"accept-line",
-                                     "backward-char",
-                                     "backward-delete-char",
-                                     "beginning-of-line",
-                                     "bracketed-paste",
-                                     "clear-screen",
-                                     "complete-word",
-                                     "delete-char",
-                                     "down-line",
-                                     "down-line-or-history",
-                                     "end-of-line",
-                                     "execute-named-cmd",
-                                     "expand-or-complete",
-                                     "forward-char",
-                                     "history-incremental-search-backward",
-                                     "history-search-backward",
-                                     "kill-line",
-                                     "list-choices",
-                                     "magic-space",
-                                     "push-line",
-                                     "quoted-insert",
-                                     "recursive-edit",
-                                     "redisplay",
-                                     "reset-prompt",
-                                     "self-insert",
-                                     "send-break",
-                                     "undefined-key",
-                                     "up-history",
-                                     "up-line",
-                                     "up-line-or-history",
-                                     "vi-cmd-mode",
-                                     "vi-fetch-history",
-                                     "vi-insert"};
-    for (const auto* name : names) {
-        table[name] = "builtin";
-        table[std::string(".") + name] = "builtin";
-    }
-}
-
 }  // namespace
 
 bool VariableManager::has_zsh_parameter_binding(const std::string& name) const {
@@ -230,7 +190,9 @@ const AssociativeArray* VariableManager::zsh_table(const std::string& name) cons
             table[std::to_string(++index)] = entry;
         }
     } else if (name == "widgets") {
-        list_widgets(table);
+        for (const auto& [key, widget] : shell->zsh.editor.widgets()) {
+            table[key] = widget.describe();
+        }
     } else if (name == "modules") {
         for (const auto key : shell->zsh.modules.module_names()) {
             table[std::string(key)] = "loaded";

@@ -687,6 +687,18 @@ Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
   The `historywords` array holds words from earlier commands.
 - Use `zmodload zsh/zleparameter` to inspect `keymaps` and `widgets`.
   For example, `${widgets[accept-line]}` reports `builtin`.
+- Use `zle -N widget function` to register a function as a widget.
+  Use `zle -C widget builtin function` to register a completion widget.
+  Use `zle -A widget alias` to copy a widget or `zle -D widget` to remove one.
+  List user widgets with `zle -l`. Add `-a` to include built-in widgets.
+- Use `bindkey -M emacs '^R' search` to bind Ctrl+R to the `search` widget.
+  Use `bindkey -M emacs` to list the bindings or `bindkey -M emacs -r '^R'` to remove one.
+  Use `bindkey -p '^X'` to list longer sequences that start with Ctrl+X.
+  Use `bindkey -rp '^X'` to remove those sequences and keep the exact Ctrl+X binding.
+  Use `bindkey -m` to add Meta bindings to unbound keys and keys that insert themselves.
+  Use `bindkey -lL` or `zle -lL` to print reusable commands for keymaps or widgets.
+  The `main` keymap selects `emacs` after `bindkey -e` and `viins` after `bindkey -v`.
+  The `vicmd` keymap holds Vi command bindings.
 - Load `zsh/mathfunc` with `zmodload` to call math functions in arithmetic expressions.
   Use `int` to truncate a value or `rint` to round it to the nearest integer.
   Each nested call counts toward the CJsShell limit of 128 arithmetic levels.

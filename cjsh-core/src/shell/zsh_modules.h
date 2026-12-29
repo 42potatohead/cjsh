@@ -29,7 +29,9 @@
 #ifndef CJSH_CORE_SRC_SHELL_ZSH_MODULES_H
 #define CJSH_CORE_SRC_SHELL_ZSH_MODULES_H
 
+#include <array>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -40,6 +42,11 @@ class Shell;
 class ZshModules {
    public:
     using Features = std::set<std::string_view>;
+    static std::vector<std::string_view> math_features();
+    struct MathState {
+        int gamma_sign = 0;
+        std::optional<std::array<unsigned short, 3>> random_seed;
+    } math;
     bool loaded(std::string_view module) const;
     bool enabled(std::string_view module, std::string_view feature) const;
     bool provides_time(std::string_view name) const;

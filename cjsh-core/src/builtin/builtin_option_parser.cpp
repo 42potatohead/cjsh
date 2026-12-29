@@ -43,14 +43,14 @@ bool builtin_parse_short_options_ex(const std::vector<std::string>& args, size_t
                                     const std::function<bool(char)>& is_valid_option,
                                     const std::function<bool(char)>& option_requires_value,
                                     std::vector<BuiltinParsedShortOption>& parsed_options, bool,
-                                    bool passthrough_long_options,
-                                    std::string_view optional_counts) {
+                                    bool passthrough_long_options, std::string_view optional_counts,
+                                    BuiltinOptionEnd end) {
     start_index = 1;
     parsed_options.clear();
 
     for (size_t i = 1; i < args.size(); ++i) {
         const std::string& option = args[i];
-        if (option == "--") {
+        if (option == "--" || (option == "-" && end == BuiltinOptionEnd::DashOrNumber)) {
             start_index = i + 1;
             break;
         }
@@ -69,7 +69,8 @@ bool builtin_parse_short_options_ex(const std::vector<std::string>& args, size_t
         }
 
         if (option.size() == 1 ||
-            (!optional_counts.empty() && option[1] >= '0' && option[1] <= '9')) {
+            ((!optional_counts.empty() || end == BuiltinOptionEnd::DashOrNumber) &&
+             option[1] >= '0' && option[1] <= '9')) {
             break;
         }
 

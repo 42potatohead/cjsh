@@ -88,6 +88,7 @@ class ShellScriptInterpreter {
     bool failure_stops_shell(int status);
     // Expand shell substitutions without word splitting or pathname expansion.
     std::string expand_substitutions(std::string text);
+    std::string expand_zsh_prompt(std::string text);
     std::string expand_subscript(std::string_view text, bool quoted);
     // Expand LINE as one word, as the Readline function shell-expand-line does in bash.
     // Characters outside quotes and expansions stay literal, so the commands and

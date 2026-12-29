@@ -150,6 +150,7 @@ class VariableManager {
                             bool local, const std::optional<std::string>& value, bool array_value);
     bool has_zsh_parameter_binding(const std::string& name) const;
     std::string zsh_parameter_type(const std::string& name) const;
+    static std::string_view zsh_prompt_peer(std::string_view name);
     bool is_declared_unset(const std::string& name, bool force_global = false) const;
     void set_variable_attribute(const std::string& name, std::uint16_t mask, bool enable,
                                 bool local_scope, bool force_global);
@@ -441,6 +442,16 @@ class VariableManager {
     std::string bash_command_;
     mutable std::uint32_t last_random_ = 0;
     bool pipestatus_from_executor_ = true;
+    struct SavedPrompt {
+        size_t depth;
+        std::string name;
+        std::string value;
+        config::StickyDialectPtr dialect;
+    };
+    std::vector<SavedPrompt> saved_zsh_prompts_;
+    void sync_zsh_prompt(const std::string& name, const std::string& value, bool created = false);
+    void write_prompt_peer(const std::string& name, const std::string& value,
+                           config::StickyDialectPtr dialect);
     std::unordered_map<std::string, config::StickyDialectPtr> prompt_var_dialects_;
 
     void record_global_variable_write(std::string_view name);

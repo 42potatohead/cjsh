@@ -745,6 +745,18 @@ When a filename pattern starts with `%?`, Zsh treats the first question mark as 
 By default, an unmatched pattern or an invalid parameter modifier ends the script with status 1.
 Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to keep them as literal arguments.
 
+- Use `PROMPT` or `PS1` for the primary prompt and `PROMPT2` or `PS2` for continuation lines.
+  Use `RPROMPT` or `RPS1` for the right prompt.
+  A local prompt name changes the shared text until the function returns.
+- Use `print -P` to expand prompt text. The `PROMPT_PERCENT` option enables percent escapes.
+  The `PROMPT_SUBST` option expands parameters, commands, and arithmetic before percent escapes.
+  The `PROMPT_BANG` option expands `!` to the history number. Use `!!` for a literal exclamation mark.
+- Use `%~` for the current directory, `%n` for the user, and `%m` for the host.
+  Use `%#` for the privilege marker. Use `%?` for the last status.
+  For example, `%(?.ok.error)` prints `ok` after success and `error` after failure.
+- Use `%F{red}` and `%f` for text color. Use `%K{blue}` and `%k` for background color.
+  Use `%B` and `%b` for bold text. Enclose nonprinting sequences in `%{` and `%}`.
+- Use `${(%)text}` for percent escapes alone. Use `${(%%)text}` to apply the prompt options.
 - Prefix a command with `-` to add a leading dash to the name that an external program receives.
   After this prefix, `command` and `exec` treat an option such as `-v` as the name of a program.
   Set `ARGV0` in the command environment to supply the entire name.

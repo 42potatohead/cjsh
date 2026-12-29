@@ -841,6 +841,9 @@ int handle_print_mode(const std::vector<std::string>& args, size_t operand_start
               variables.is_indexed_array(name) || variables.is_associative_array(name) ||
               std::getenv(name.c_str()) != nullptr));
         if (!exists) {
+            if (config::is_zsh_mode() && !VariableManager::zsh_prompt_peer(name).empty()) {
+                continue;
+            }
             print_error({ErrorType::INVALID_ARGUMENT, command_name, name + ": not found", {}});
             success = false;
             continue;

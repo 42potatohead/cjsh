@@ -44,6 +44,7 @@
 #include "interpreter_error.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
+#include "prompt.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -620,6 +621,8 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
             }
         } else if (ch == 'p') {
             escapes = !escapes;
+        } else if (ch == '%') {
+            ++array.prompt_percent;
         } else if (ch == 'w' || ch == 'W') {
             array.words = ch;
         } else if (ch == 'z') {
@@ -734,6 +737,11 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
             }
         }
         values = std::move(split);
+    }
+    if (array.prompt_percent != 0) {
+        for (auto& value : values) {
+            value = prompt::decode_zsh_prompt(std::move(value), array.prompt_percent > 1);
+        }
     }
     for (auto& value : values) {
         if (array.case_transform == 'U') {

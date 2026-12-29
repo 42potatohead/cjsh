@@ -969,6 +969,11 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
     while (pos_ < text_.size() && is_valid_identifier_char(text_[pos_])) {
         ++pos_;
     }
+    if (floating_ && pos_ < text_.size() && text_[pos_] == '(') {
+        const auto name = text_.substr(start, pos_ - start);
+        ++pos_;
+        return zsh_function(depth, name);
+    }
     // a[expr] names an element. Resolve non-associative subscripts once so compound
     // assignments and increments do not re-evaluate subscript side effects.
     bool has_subscript = false;

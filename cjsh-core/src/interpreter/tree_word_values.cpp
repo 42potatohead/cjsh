@@ -551,6 +551,18 @@ std::string ShellScriptInterpreter::expand_substitutions(std::string text) {
     return text;
 }
 
+std::string ShellScriptInterpreter::expand_zsh_prompt(std::string text) {
+    const auto saved = pending_assignment_exit_status;
+    const pipeline_status_utils::ScopedStatus status;
+    try {
+        expand_here_document(text);
+    } catch (const std::runtime_error&) {
+        // Keep incomplete syntax visible while the user corrects the prompt.
+    }
+    pending_assignment_exit_status = saved;
+    return text;
+}
+
 std::optional<std::string> ShellScriptInterpreter::expand_line_as_word(std::string_view line) {
     std::string source;
     syntax::List list;

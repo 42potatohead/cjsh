@@ -1263,6 +1263,45 @@ static bool test_history_metadata_header_recovery(void) {
     return true;
 }
 
+static bool test_session_history(void) {
+    history_t* history = history_new(test_allocator());
+    EXPECT_TRUE(history != NULL, "Create the history");
+    const char* path = "./isocline_session_history.log";
+    (void)remove(path);
+    history_load_from(history, path, 2);
+    EXPECT_FALSE(history_push_session(history, "", NULL), "Reject an empty command");
+    EXPECT_TRUE(history_push_session(history, "first", NULL), "Store the first command");
+    EXPECT_TRUE(history_push(history, "saved"), "Write a command to disk");
+    EXPECT_TRUE(test_history_find(history, "first", true) == 1, "Keep the session order");
+    EXPECT_TRUE(history_push_session(history, "last", NULL), "Store the last command");
+    EXPECT_TRUE(test_history_find(history, "first", true) == -1, "Enforce the history limit");
+    history_load_from(history, path, 2);
+    EXPECT_TRUE(test_history_find(history, "last", true) == 0, "Keep the line on reload");
+    history_load_from(history, "./isocline_other_history.log", 2);
+    EXPECT_TRUE(test_history_find(history, "last", true) == -1, "Isolate different files");
+    history_load_from(history, path, 2);
+    EXPECT_TRUE(test_history_find(history, "last", true) == -1, "Exclude session lines from disk");
+    EXPECT_TRUE(test_history_find(history, "saved", true) == 0, "Keep the saved command");
+
+    char directory[] = "./history-XXXXXX";
+    EXPECT_TRUE(mkdtemp(directory) != NULL, "Create a second directory");
+    char other[128];
+    (void)snprintf(other, sizeof(other), "%s/%s", directory, path);
+    EXPECT_TRUE(history_push_session(history, "private", NULL), "Store a private command");
+    history_load_from(history, other, 2);
+    EXPECT_TRUE(test_history_find(history, "private", true) == -1, "Isolate different directories");
+    history_free(history);
+    (void)remove(other);
+    (void)snprintf(other, sizeof(other), "%s/%s.lock", directory, path);
+    (void)remove(other);
+    (void)rmdir(directory);
+    (void)remove(path);
+    (void)remove("./isocline_session_history.log.lock");
+    (void)remove("./isocline_other_history.log");
+    (void)remove("./isocline_other_history.log.lock");
+    return true;
+}
+
 static bool test_history_snapshot_search_consistency(void) {
     alloc_t* mem = test_allocator();
     EXPECT_TRUE(mem != NULL, "history test allocator should exist");
@@ -6832,6 +6871,7 @@ static const test_case_t kTests[] = {
     {"history_visitor_and_edge_cases", test_history_visitor_and_edge_cases},
     {"history_leading_hash_entry_persistence", test_history_leading_hash_entry_persistence},
     {"history_metadata_header_recovery", test_history_metadata_header_recovery},
+    {"session_history", test_session_history},
     {"history_snapshot_search_consistency", test_history_snapshot_search_consistency},
     {"history_directory_scope", test_history_directory_scope},
     {"fuzzy_search_tokens", test_fuzzy_search_tokens},

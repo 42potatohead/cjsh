@@ -45,6 +45,7 @@
 #include "arithmetic_evaluator.h"
 #include "error_out.h"
 #include "expansion_engine.h"
+#include "history_command.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "numeric_utils.h"
@@ -72,7 +73,7 @@ bool VariableManager::is_global_indexed_array(const std::string& name) const {
 }
 
 bool VariableManager::is_global_associative_array(const std::string& name) const {
-    return global_associative_array_variables.count(name) != 0;
+    return global_associative_array_variables.count(name) != 0 || zsh_association(name);
 }
 
 void VariableManager::set_pipeline_status_array(const std::vector<int>& statuses) {
@@ -168,8 +169,25 @@ bool VariableManager::assign_array_literal(const std::string& name,
                                InterpreterError::Kind::Parameter);
     }
     set_unassigned_attribute(name, frame, false);
-    if (auto* array =
-            local_scope ? get_local_associative_array(name) : get_global_associative_array(name)) {
+    if (!local_scope && name == "dirstack" && is_dynamic_array(name)) {
+        auto& stack = shell->get_directory_stack();
+        if (!append) {
+            stack.clear();
+        }
+        std::vector<std::string> added;
+        added.reserve(elements.size());
+        for (auto it = elements.rbegin(); it != elements.rend(); ++it) {
+            added.push_back(it->value);
+        }
+        stack.insert(stack.begin(), added.begin(), added.end());
+        return true;
+    }
+    const bool special = !local_scope && zsh_association(name);
+    AssociativeArray changes;
+    auto* array = special       ? &changes
+                  : local_scope ? get_local_associative_array(name)
+                                : get_global_associative_array(name);
+    if (array) {
         if (config::is_zsh_mode() && !elements.empty() && !elements.front().key &&
             elements.size() % 2 != 0) {
             // A new Zsh declaration keeps status zero even when an incomplete pair stops the input.
@@ -180,6 +198,18 @@ bool VariableManager::assign_array_literal(const std::string& name,
             array->clear();
         }
         assign_associative_elements(name, frame, *array, elements);
+        if (special) {
+            if (!append && (name == "aliases" || name == "galiases" || name == "saliases")) {
+                const auto previous = zsh_table(name)->entries();
+                for (const auto& entry : previous) {
+                    (void)write_zsh_table(name, entry.first, std::nullopt);
+                }
+            }
+            const auto entries = changes.entries();
+            return std::all_of(entries.begin(), entries.end(), [&](const auto& entry) {
+                return write_zsh_table(name, entry.first, entry.second);
+            });
+        }
         record_array_write(name, frame);
         return true;
     }
@@ -444,16 +474,16 @@ bool VariableManager::is_indexed_array(const std::string& name) const {
 }
 
 bool VariableManager::is_associative_array(const std::string& name) const {
-    return get_associative_array(name) != nullptr;
+    const auto resolved = resolve_nameref_reference(name);
+    return is_local_variable(resolved) ? get_local_associative_array(resolved) != nullptr
+                                       : is_global_associative_array(resolved);
 }
 
 const AssociativeArray* VariableManager::get_associative_array(const std::string& name) const {
     const std::string resolved = resolve_nameref_reference(name);
     const size_t frame = find_local_frame(resolved);
-    const auto& arrays = frame < local_variable_stack.size() ? local_associative_array_stack[frame]
-                                                             : global_associative_array_variables;
-    const auto it = arrays.find(resolved);
-    return it == arrays.end() ? nullptr : &it->second;
+    return frame < local_variable_stack.size() ? get_local_associative_array(resolved)
+                                               : get_global_associative_array(resolved);
 }
 
 std::string VariableManager::quote_associative_subscript(std::string reference) const {
@@ -473,6 +503,15 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     std::string resolved = resolve_nameref_reference(name);
     const std::string& array_name = resolved.empty() ? name : resolved;
 
+    if (array_name == "history" && zsh_association(array_name)) {
+        auto history = history_command_get_entries();
+        std::vector<std::pair<std::string, std::string>> entries;
+        entries.reserve(history.size());
+        for (size_t i = history.size(); i > 0; --i) {
+            entries.emplace_back(std::to_string(i), std::move(history[i - 1]));
+        }
+        return entries;
+    }
     if (is_dynamic_array(array_name)) {
         const auto dyn = read_dynamic_array(array_name);
         std::vector<std::pair<std::string, std::string>> entries;
@@ -1040,7 +1079,10 @@ VariableManager::AssociativeArray* VariableManager::get_global_associative_array
 
 const VariableManager::AssociativeArray* VariableManager::get_global_associative_array(
     const std::string& name) const {
-    return find_array_binding(global_associative_array_variables, name);
+    if (const auto* stored = find_array_binding(global_associative_array_variables, name)) {
+        return stored;
+    }
+    return zsh_association(name) ? zsh_table(name) : nullptr;
 }
 
 VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std::string& name,
@@ -1117,6 +1159,13 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         return InterpreterError(name + "[" + index_expr + "]: bad array subscript",
                                 InterpreterError::Kind::ListAbort);
     };
+    if (!local_scope && zsh_association(name)) {
+        const auto key = normalize_associative_key(index_expr, expand_subscript);
+        if (key.empty()) {
+            throw bad_subscript();
+        }
+        return write_zsh_table(name, key, value, append);
+    }
     if (name == "DIRSTACK" && is_dynamic_array(name)) {
         // An assignment changes an existing entry. Only cd changes entry 0.
         const auto entries = read_dynamic_array(name);

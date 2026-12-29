@@ -1332,6 +1332,20 @@ static std::optional<std::string> bash_prompt_callback(const std::string& text) 
     return std::nullopt;
 }
 
+static std::string zsh_editor_prompt(const std::string& text) {
+    const auto expanded = decode_zsh_prompt(text);
+    std::string result;
+    result.reserve(expanded.size());
+    for (size_t i = 0; i < expanded.size(); ++i) {
+        // The editor accepts ANSI sequences directly. Escape its own markup.
+        if (expanded[i] == '\\' || (expanded[i] == '[' && (i == 0 || expanded[i - 1] != '\x1b'))) {
+            result += '\\';
+        }
+        result += expanded[i];
+    }
+    return result;
+}
+
 static std::string render_primary_template() {
     if (g_primary_callback) {
         return *g_primary_callback;
@@ -1349,6 +1363,10 @@ std::string render_primary_prompt() {
         }
     }
     g_primary_template = primary_prompt_template();
+    if (config::is_zsh_mode()) {
+        g_primary_callback = zsh_editor_prompt(g_primary_template);
+        return *g_primary_callback;
+    }
     g_primary_callback = bash_prompt_callback(g_primary_template);
     g_primary_expansions.clear();
     if (!config::is_bash_mode() && !config::secure_mode &&
@@ -1410,6 +1428,9 @@ std::string render_prompt_eol_mark() {
 }
 
 std::string render_trace_prompt() {
+    if (config::is_zsh_mode()) {
+        return decode_zsh_prompt(get_ps("PS4", ""), false);
+    }
     std::string text = expand_prompt_string(get_ps("PS4", ""), PromptContext::Trace);
     const size_t depth = config::is_bash_mode() && shell && shell->get_interpreter()
                              ? shell->get_interpreter()->trace_indirection_depth()
@@ -1448,39 +1469,26 @@ void write_trace_line(std::string_view text) {
 }
 
 std::string render_right_prompt() {
-    if (cjsh_env::shell_variable_is_set("RPROMPT")) {
-        std::optional<config::ScopedDialect> dialect_scope;
-        if (shell && shell->get_interpreter()) {
-            if (auto sticky =
-                    shell->get_interpreter()->get_variable_manager().get_prompt_variable_dialect(
-                        "RPROMPT")) {
-                dialect_scope.emplace(std::move(sticky), true);
-            }
-        }
-        std::string rprompt = cjsh_env::get_shell_variable_value("RPROMPT");
-        if (rprompt.empty()) {
-            return {};
-        }
-        return expand_prompt_string(rprompt, PromptContext::Right);
-    }
-
-    if (!cjsh_env::shell_variable_is_set("RPS1")) {
+    const std::string name = cjsh_env::shell_variable_is_set("RPROMPT") ? "RPROMPT" : "RPS1";
+    if (!cjsh_env::shell_variable_is_set(name)) {
         return {};
     }
-
     std::optional<config::ScopedDialect> dialect_scope;
     if (shell && shell->get_interpreter()) {
         if (auto sticky =
                 shell->get_interpreter()->get_variable_manager().get_prompt_variable_dialect(
-                    "RPS1")) {
+                    name)) {
             dialect_scope.emplace(std::move(sticky), true);
         }
     }
-    std::string rps1 = cjsh_env::get_shell_variable_value("RPS1");
-    if (rps1.empty()) {
+    const auto text = cjsh_env::get_shell_variable_value(name);
+    if (text.empty()) {
         return {};
     }
-    return expand_prompt_string(rps1, PromptContext::Right);
+    if (config::is_zsh_mode()) {
+        return g_live_render ? g_live_right_slots[g_live_right_slot] : zsh_editor_prompt(text);
+    }
+    return expand_prompt_string(text, PromptContext::Right);
 }
 
 std::string render_secondary_prompt() {
@@ -1501,6 +1509,9 @@ std::string render_secondary_prompt() {
     std::string ps2 = cjsh_env::get_shell_variable_value("PS2");
     if (ps2.empty()) {
         return {};
+    }
+    if (config::is_zsh_mode()) {
+        return zsh_editor_prompt(ps2);
     }
     if (auto callback = bash_prompt_callback(ps2)) {
         return *callback;

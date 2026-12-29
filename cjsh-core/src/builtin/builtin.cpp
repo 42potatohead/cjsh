@@ -65,6 +65,7 @@
 #include "help_command.h"
 #include "history_command.h"
 #include "hook_command.h"
+#include "interpreter.h"
 #include "job_control_commands.h"
 #include "local_command.h"
 #include "loop_control_commands.h"
@@ -89,6 +90,7 @@
 #include "umask_command.h"
 #include "version_command.h"
 #include "widget_command.h"
+#include "zsh_modules.h"
 
 namespace {
 
@@ -131,8 +133,13 @@ constexpr unsigned kFlagNoSpecialAbort = 1U << 4U;
 constexpr unsigned kFlagPosixCustomReject = 1U << 5U;
 constexpr unsigned kFlagZsh = 1U << 6U;
 constexpr unsigned kFlagNoZsh = 1U << 7U;
+constexpr unsigned kFlagDatetime = 1U << 8U;
 
 bool available_in_dialect(unsigned flags) {
+    if ((flags & kFlagDatetime) != 0) {
+        return config::is_zsh_mode() && shell &&
+               shell->zsh.modules.enabled("zsh/datetime", "b:strftime");
+    }
     if ((flags & kFlagNoZsh) != 0) {
         return !config::is_zsh_mode();
     }
@@ -255,8 +262,24 @@ int invoke_help_builtin(Built_ins& self, const std::vector<std::string>& args) {
     return ::help_command(args, &self);
 }
 
+int zsh_functions(Built_ins& state, const std::vector<std::string>& args) {
+    if ((args.front() == "autoload" &&
+         builtin_handle_help(args, {"Usage: autoload [-Uzk] [+X] FUNCTION ...",
+                                    "Load a function from fpath on its first call.",
+                                    "Use +X to load the definition now."})) ||
+        (args.front() == "functions" &&
+         builtin_handle_help(args, {"Usage: functions [-m] [FUNCTION ...]",
+                                    "List function definitions. Use -m to match patterns."})) ||
+        (args.front() == "unfunction" &&
+         builtin_handle_help(args, {"Usage: unfunction [-m] FUNCTION ...",
+                                    "Remove functions. Use -m to match patterns."}))) {
+        return 0;
+    }
+    return BuiltinDispatch::owner_shell(state)->get_interpreter()->zsh_functions_command(args);
+}
+
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 90> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -278,6 +301,7 @@ constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
      },
      kFlagNone},
     {"approot", &BuiltinDispatch::invoke_approot, kFlagPosixRestricted},
+    {"autoload", &zsh_functions, kFlagZsh},
     {"bg", [](Built_ins&, const std::vector<std::string>& a) { return ::bg_command(a); },
      kFlagNone},
     {"bind",
@@ -368,6 +392,7 @@ constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::declare_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagZsh},
+    {"functions", &zsh_functions, kFlagZsh},
     {"generate-completions",
      [](Built_ins& s,
         const std::vector<std::string>&
@@ -453,6 +478,7 @@ constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
      kFlagPosixRestricted | kFlagNoZsh},
     {"source", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixCustomReject},
+    {"strftime", [](Built_ins& s, const std::vector<std::string>& a) { return ::strftime_command(a, *BuiltinDispatch::owner_shell(s)); }, kFlagZsh | kFlagDatetime},
     {"suspend", [](Built_ins&, const std::vector<std::string>& a) { return ::suspend_command(a); },
      kFlagPosixRestricted},
     {"test", [](Built_ins&, const std::vector<std::string>& a) { return ::test_command(a); },
@@ -486,6 +512,7 @@ constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::unalias_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagNone},
+    {"unfunction", &zsh_functions, kFlagZsh},
     {"unset",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::unset_command(a, BuiltinDispatch::owner_shell(s)); },
@@ -506,6 +533,10 @@ constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::which_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagPosixRestricted},
+    {"zmodload", [](Built_ins& s, const std::vector<std::string>& a) {
+        auto& owner = *BuiltinDispatch::owner_shell(s);
+        return owner.zsh.modules.command(a, owner);
+    }, kFlagZsh},
 }};
 
 static_assert(

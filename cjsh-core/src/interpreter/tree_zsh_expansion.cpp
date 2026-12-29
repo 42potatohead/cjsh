@@ -44,6 +44,7 @@
 #include "interpreter_error.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
+#include "prompt.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
@@ -515,6 +516,16 @@ bool is_zsh_modifier(std::string_view operation) {
 
 }  // namespace cjsh::tree_detail
 
+std::vector<std::string> VariableManager::zsh_history_words(
+    const std::vector<std::string>& entries) {
+    std::vector<std::string> words;
+    for (const auto& entry : entries) {
+        cjsh::tree_detail::lex_zsh_parameter(entry, "n", words);
+    }
+    std::reverse(words.begin(), words.end());
+    return words;
+}
+
 std::string ExpansionEngine::zsh_modifiers(std::string value, std::string_view modifiers,
                                            ModifierSource source) {
     using cjsh::tree_detail::apply_zsh_modifier;
@@ -610,6 +621,8 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
             }
         } else if (ch == 'p') {
             escapes = !escapes;
+        } else if (ch == '%') {
+            ++array.prompt_percent;
         } else if (ch == 'w' || ch == 'W') {
             array.words = ch;
         } else if (ch == 'z') {
@@ -724,6 +737,11 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
             }
         }
         values = std::move(split);
+    }
+    if (array.prompt_percent != 0) {
+        for (auto& value : values) {
+            value = prompt::decode_zsh_prompt(std::move(value), array.prompt_percent > 1);
+        }
     }
     for (auto& value : values) {
         if (array.case_transform == 'U') {

@@ -113,15 +113,43 @@ void Shell::clear_hooks(HookType hook_type) {
     hooks[to_index(hook_type)].clear();
 }
 
+int Shell::execute_zsh_hooks(const std::string& event, const std::vector<std::string>& arguments) {
+    if (!config::is_zsh_mode() || !interpreter) {
+        return 0;
+    }
+    const pipeline_status_utils::ScopedStatus saved_status;
+    int result = 0;
+    const auto invoke = [&](const std::string& name) {
+        if (!interpreter->has_function(name)) {
+            return;
+        }
+        saved_status.restore();
+        std::vector<std::string> args{name};
+        args.insert(args.end(), arguments.begin(), arguments.end());
+        const int status = interpreter->invoke_function(args);
+        if (result == 0) {
+            result = status;
+        }
+    };
+    invoke(event);
+    // The direct hook can change the array. Later callbacks use the same snapshot.
+    const auto& variables = interpreter->get_variable_manager();
+    const auto array = event + "_functions";
+    if (variables.is_indexed_array(array)) {
+        for (const auto& entry : variables.get_array_entries(array)) {
+            invoke(entry.second);
+        }
+    }
+    return result;
+}
+
 // hook return values must not replace the command status seen by the next hook
 // or prompt. other shell side effects, including exit requests, are not rolled back.
 void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& arguments) {
     // a hook may add or remove hooks, so iterate over a copy.
     auto hook_list = hooks[to_index(hook_type)];
-    if (config::is_zsh_mode() && hook_type == HookType::Chpwd && interpreter &&
-        interpreter->has_function("chpwd")) {
-        hook_list.insert(hook_list.begin(),
-                         HookEntry{"chpwd", config::sticky_dialect_for_definitions()});
+    if (config::is_zsh_mode() && hook_type != HookType::Idle) {
+        (void)execute_zsh_hooks(kHookTypeDescriptors[to_index(hook_type)].name, arguments);
     }
     if (hook_list.empty()) {
         return;

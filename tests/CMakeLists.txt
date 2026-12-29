@@ -360,6 +360,14 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(bash.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
     endforeach()
     if(UNIX)
+        cjsh_add_test(NAME zsh.prompts
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_prompts.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.prompts PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+        cjsh_add_test(NAME zsh.hooks
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_hooks.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.hooks PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
         cjsh_add_test(NAME bash.readline_interactive
             COMMAND "${Python3_EXECUTABLE}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_readline_interactive.py"

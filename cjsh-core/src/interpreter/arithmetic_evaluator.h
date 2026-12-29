@@ -39,6 +39,9 @@
 
 #include "interpreter_error.h"
 
+class ZshModules;
+class VariableManager;
+
 // An invalid arithmetic expression. It ends the command that expands the expression, but
 // not the shell.
 class ArithmeticError : public InterpreterError {
@@ -73,6 +76,8 @@ class ArithmeticEvaluator {
     ArithmeticEvaluator(void* context, FastVariableReader var_reader, FastVariableWriter var_writer,
                         FastTargetResolver target_resolver = nullptr);
     struct FloatingPoint {
+        ZshModules* modules = nullptr;
+        VariableManager* variables = nullptr;
         std::function<long long(std::string_view, std::optional<double>&)> read;
         std::function<void(std::string_view, double)> write;
         std::optional<double> result;
@@ -185,6 +190,7 @@ class ArithmeticEvaluator {
     Value unary(unsigned depth);
     Value postfix(unsigned depth);
     Value primary(unsigned depth, Op prefix = Op::None);
+    Value zsh_function(unsigned depth, std::string_view name);
     long long number_literal();
 };
 

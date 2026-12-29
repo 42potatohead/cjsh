@@ -40,7 +40,9 @@ namespace syntax {
 std::string print_function(const std::string& name, const Command& body, std::string_view source,
                            bool traced = false);
 
-std::string print_list(const List& list, std::string_view source);
+std::string print_function_body(const Command& body, std::string_view source);
+
+std::string print_list(const List& list, std::string_view source, bool inline_text = false);
 
 // A command as BASH_COMMAND gives it.
 std::string print_command(const Command& command, std::string_view source);

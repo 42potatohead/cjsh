@@ -89,6 +89,7 @@
 #include "status_line.h"
 #include "string_utils.h"
 #include "syntax_parser.h"
+#include "syntax_printer.h"
 #include "trap_command.h"
 #include "version_command.h"
 
@@ -225,7 +226,9 @@ bool ignore_history_command(std::string_view submitted, const std::string& expan
 }
 
 CommandProcessResult process_command_line(const std::string& command) {
-    // an empty submission should not run hooks or advance exit-warning tracking.
+    const bool zsh = config::is_zsh_mode();
+    const int history_status =
+        zsh ? shell->execute_zsh_hooks("zshaddhistory", {command + "\n"}) : 0;
     if (command.empty()) {
         return {cjsh_env::exit_requested(), 0};
     }
@@ -278,7 +281,8 @@ CommandProcessResult process_command_line(const std::string& command) {
         }
     }
 
-    if (line_has_command(expanded_command)) {
+    const bool has_command = line_has_command(expanded_command);
+    if (has_command) {
         consecutive_eof_count = 0;
     }
 
@@ -305,7 +309,17 @@ CommandProcessResult process_command_line(const std::string& command) {
             }
         }
     }
-    if (!config::is_posix_mode()) {
+    if (zsh && has_command) {
+        const auto text = parser ? parser->expand_aliases(expanded_command) : expanded_command;
+        try {
+            const auto tree = syntax::parse_program(text, syntax::current_grammar_rules());
+            shell->execute_hooks(HookType::Preexec,
+                                 {expanded_command, syntax::print_list(tree, text, true),
+                                  syntax::print_list(tree, text)});
+        } catch (const syntax::SyntaxError&) {
+            // The interpreter reports the syntax error when it evaluates the command.
+        }
+    } else if (!zsh && !config::is_posix_mode()) {
         shell->execute_hooks(HookType::Preexec, {expanded_command});
     }
 
@@ -332,7 +346,8 @@ CommandProcessResult process_command_line(const std::string& command) {
     if (config::history_enabled) {
         completion_history::apply_environment_history_limits();
     }
-    if (config::history_enabled && !ignore_history_command(command, expanded_command)) {
+    if (config::history_enabled && (history_status == 0 || history_status == 2) &&
+        !ignore_history_command(command, expanded_command)) {
         const std::string exit_code_str = std::to_string(exit_code);
         const std::string elapsed_ms_str = std::to_string(static_cast<long long>(elapsed_ms));
         const ic_history_metadata_t metadata[] = {
@@ -343,8 +358,12 @@ CommandProcessResult process_command_line(const std::string& command) {
             {"cwd", command_directory.c_str()},
         };
         history_command_record_entry(expanded_command);
-        ic_history_add_with_metadata(expanded_command.c_str(), metadata,
-                                     sizeof(metadata) / sizeof(metadata[0]));
+        if (history_status == 2) {
+            (void)ic_history_add_session(expanded_command.c_str(), command_directory.c_str());
+        } else {
+            ic_history_add_with_metadata(expanded_command.c_str(), metadata,
+                                         sizeof(metadata) / sizeof(metadata[0]));
+        }
     }
     // amortize allocator maintenance across commands instead of trimming after each builtin.
     static auto last_memory_cleanup = command_end_time;

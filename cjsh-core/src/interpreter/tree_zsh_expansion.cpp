@@ -515,6 +515,16 @@ bool is_zsh_modifier(std::string_view operation) {
 
 }  // namespace cjsh::tree_detail
 
+std::vector<std::string> VariableManager::zsh_history_words(
+    const std::vector<std::string>& entries) {
+    std::vector<std::string> words;
+    for (const auto& entry : entries) {
+        cjsh::tree_detail::lex_zsh_parameter(entry, "n", words);
+    }
+    std::reverse(words.begin(), words.end());
+    return words;
+}
+
 std::string ExpansionEngine::zsh_modifiers(std::string value, std::string_view modifiers,
                                            ModifierSource source) {
     using cjsh::tree_detail::apply_zsh_modifier;

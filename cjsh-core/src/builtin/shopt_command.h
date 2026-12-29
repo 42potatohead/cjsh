@@ -46,6 +46,7 @@ struct ZshOption {
 };
 std::optional<ZshOption> zsh_option(const std::string& name);
 std::optional<ZshOption> zsh_option(char flag);
+std::vector<std::string_view> zsh_option_names();
 std::string zsh_option_flags(const Shell& owner);
 void print_zsh_options(const Shell& owner, bool reusable);
 bool zsh_option_enabled(const std::string& name, Shell* shell);

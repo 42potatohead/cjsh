@@ -630,8 +630,7 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
                     name.find_first_not_of("0123456789") != std::string::npos) {
                     throw InterpreterError("bad substitution", InterpreterError::Kind::Parameter);
                 }
-                return array || name == "functions" || variable_manager.variable_is_set(name) ? "1"
-                                                                                              : "0";
+                return array || variable_manager.variable_is_set(name) ? "1" : "0";
             }
             const auto subscript = parameter_subscript(part, source);
             if (subscript && !name.empty() &&
@@ -643,14 +642,11 @@ std::string ShellScriptInterpreter::expand_tree_parameter(
             }
             auto key = expand_parameter_operand(part, source, true, *subscript, {});
             const auto raw_key = source.substr(subscript->begin, subscript->end - subscript->begin);
-            if (variable_manager.is_associative_array(name) || name == "functions") {
+            if (variable_manager.is_associative_array(name)) {
                 key = expand_zsh_associative_key(raw_key, std::move(key));
             }
             if (key == "@" || key == "*") {
                 return array || variable_manager.variable_is_set(name) ? "1" : "0";
-            }
-            if (name == "functions") {
-                return has_function(key) ? "1" : "0";
             }
             if (!zsh_search_flags(raw_key).empty() && !zsh_search_flags(key).empty()) {
                 return zsh_search(variable_manager, pattern_matcher,

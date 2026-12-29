@@ -48,6 +48,7 @@
 #include "error_out.h"
 #include "exec.h"
 #include "flags.h"
+#include "history_command.h"
 #include "interpreter.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
@@ -145,8 +146,17 @@ bool VariableManager::is_dynamic_array(std::string_view name) const {
             return is_local_variable("argv") ? !is_declared_unset("argv")
                                              : unset_dynamic_scalars_.count("argv") == 0;
         }
-        return name == "pipestatus" || config::is_zsh_trace_array(name) ||
-               name == "zsh_eval_context";
+        if (name == "pipestatus" || name == "zsh_eval_context") {
+            return true;
+        }
+        if (!shell ||
+            (!config::is_zsh_trace_array(name) && name != "keymaps" && name != "historywords" &&
+             name != "dirstack") ||
+            is_local_variable(std::string(name))) {
+            return false;
+        }
+        const auto kind = shell->zsh.modules.parameter(name);
+        return kind == ZshModules::Parameter::Array || kind == ZshModules::Parameter::ReadonlyArray;
     }
     return (name == "DIRSTACK" || name == "FUNCNAME" || name == "BASH_SOURCE" ||
             name == "BASH_LINENO" || name == "BASH_VERSINFO") &&
@@ -282,6 +292,17 @@ std::vector<std::string> VariableManager::read_dynamic_array(std::string_view na
     }
     if (name == "argv") {
         return flags::get_positional_parameters();
+    }
+    if (name == "keymaps") {
+        return {"visual", "viopp",   "command", ".safe", "vicmd",
+                "main",   "isearch", "viins",   "emacs"};
+    }
+    if (name == "dirstack") {
+        const auto& stack = shell->get_directory_stack();
+        return {stack.rbegin(), stack.rend()};
+    }
+    if (name == "historywords") {
+        return zsh_history_words(history_command_get_entries());
     }
     if (config::is_zsh_trace_array(name)) {
         std::vector<std::string> result;

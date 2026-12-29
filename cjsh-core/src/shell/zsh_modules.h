@@ -30,6 +30,7 @@
 #define CJSH_CORE_SRC_SHELL_ZSH_MODULES_H
 
 #include <array>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -49,10 +50,24 @@ class ZshModules {
     } math;
     bool loaded(std::string_view module) const;
     bool enabled(std::string_view module, std::string_view feature) const;
+    enum class Parameter : std::uint8_t {
+        None,
+        Autoload,
+        Association,
+        ReadonlyAssociation,
+        Array,
+        ReadonlyArray
+    };
+    Parameter parameter(std::string_view name, bool autoload = true);
+    void hide_parameter(std::string_view name);
+    std::vector<std::string_view> module_names() const;
+    static std::vector<std::string_view> parameter_names();
     bool provides_time(std::string_view name) const;
     int command(const std::vector<std::string>& args, Shell& owner);
 
    private:
+    Features disabled;
+    Features hidden;
     // Only the immutable registry supplies the names in this table.
     std::map<std::string_view, Features> active{{"zsh/main", {}}};
 };

@@ -675,6 +675,18 @@ A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
 
 Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
 
+- Use `zmodload zsh/parameter` to inspect shell state.
+  Reading a special parameter also loads that feature.
+  For example, `${+functions[compdef]}` tests whether the function exists.
+  Assign a function body to `functions[name]` or remove it with `unset 'functions[name]'`.
+- Use `options[extendedglob]=on` to enable an option.
+  Read or update aliases and command paths through `aliases`, `galiases`, `saliases`, and `commands`.
+  A local declaration can hide a special parameter inside a function.
+- Use a job number to read `jobstates`, `jobtexts`, and `jobdirs`.
+  Use an event number to read `history`.
+  The `historywords` array holds words from earlier commands.
+- Use `zmodload zsh/zleparameter` to inspect `keymaps` and `widgets`.
+  For example, `${widgets[accept-line]}` reports `builtin`.
 - Load `zsh/mathfunc` with `zmodload` to call math functions in arithmetic expressions.
   Use `int` to truncate a value or `rint` to round it to the nearest integer.
   Each nested call counts toward the CJsShell limit of 128 arithmetic levels.

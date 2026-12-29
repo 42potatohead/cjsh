@@ -63,6 +63,7 @@
 #include "flags.h"
 #include "function_evaluator.h"
 #include "function_ref.h"
+#include "grammar_rules.h"
 #include "interpreter_error.h"
 #include "interpreter_utils.h"
 #include "parameter_expansion_evaluator.h"
@@ -77,6 +78,7 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "string_utils.h"
+#include "syntax_parser.h"
 #include "syntax_printer.h"
 #include "syntax_tree.h"
 #include "trap_command.h"
@@ -1295,6 +1297,34 @@ std::string ShellScriptInterpreter::function_location(const std::string& name) c
                : std::to_string(it->second->tree_line + 1) + ' ' + it->second->defined_source;
 }
 
+bool ShellScriptInterpreter::set_zsh_function(const std::string& name, const std::string& body) {
+    // Parse a definition without evaluating text outside the function body.
+    const std::string source = "fn() {\n" + body + "\n}";
+    try {
+        auto list = syntax::parse_program(source, syntax::current_grammar_rules());
+        if (list.items.size() == 1 && list.items.front().and_or.pipelines.size() == 1 &&
+            list.items.front().and_or.pipelines.front().commands.size() == 1) {
+            auto& definition = list.items.front().and_or.pipelines.front().commands.front();
+            if (!name.empty() && definition.kind == syntax::CommandKind::Function &&
+                definition.children.size() == 1 && definition.children.front().lists.size() == 1 &&
+                definition.children.front().redirections.empty()) {
+                definition.name = name;
+                definition.words.clear();
+                if (execute_compound(definition, source, 0) != 0) {
+                    return false;
+                }
+                functions.at(name)->defined_source.clear();
+                return true;
+            }
+        }
+    } catch (const syntax::SyntaxError& error) {
+        print_error({ErrorType::SYNTAX_ERROR, name, error.what(), {}});
+        return false;
+    }
+    print_error({ErrorType::SYNTAX_ERROR, name, "invalid function body", {}});
+    return false;
+}
+
 std::string ShellScriptInterpreter::function_source(const std::string& name) const {
     const auto it = functions.find(name);
     return it == functions.end() ? std::string{} : it->second->defined_source;
@@ -1370,6 +1400,17 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
     return syntax::print_function(
         config::is_zsh_mode() ? cjsh_env::quote_reusable_value(name) : name, body.front(),
         *it->second->tree_source, it->second->traced);
+}
+
+std::optional<std::string> ShellScriptInterpreter::zsh_function_body(
+    const std::string& name) const {
+    const auto it = functions.find(name);
+    if (it == functions.end() || !it->second || !it->second->tree_source) {
+        return std::nullopt;
+    }
+    const auto& body =
+        it->second->tree_list->items.front().and_or.pipelines.front().commands.front();
+    return syntax::print_function_body(body, *it->second->tree_source);
 }
 
 bool ShellScriptInterpreter::is_local_variable(const std::string& name) const {

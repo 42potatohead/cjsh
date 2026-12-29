@@ -64,6 +64,16 @@ class Printer {
             indent();
             out_ += "{ \n";
         }
+        function_body(body, traced);
+        end_block("}");
+        if (body.kind == CommandKind::Group && body.lists.size() == 1) {
+            redirections(body);
+        }
+        after_document_ = false;
+        inline_ = was_inline;
+    }
+
+    void function_body(const Command& body, bool traced = false) {
         indent_ += kIndentWidth;
         indent();
         if (zsh_ && traced) {
@@ -77,12 +87,6 @@ class Printer {
             command(body);
         }
         flush_documents();
-        end_block("}");
-        if (plain_group) {
-            redirections(body);
-        }
-        after_document_ = false;
-        inline_ = was_inline;
     }
 
     void list(const List& commands) {
@@ -676,6 +680,12 @@ std::string print_function(const std::string& name, const Command& body, std::st
                            bool traced) {
     Printer printer(source, false);
     printer.function(name, body, traced);
+    return printer.finish();
+}
+
+std::string print_function_body(const Command& body, std::string_view source) {
+    Printer printer(source, false);
+    printer.function_body(body);
     return printer.finish();
 }
 

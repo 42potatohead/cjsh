@@ -671,8 +671,21 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
                                                         : "float";
         return kind + "-readonly-hide-hideval-special";
     }
-    if (config::is_zsh_trace_array(name)) {
-        return "array-readonly-hide-hideval-special";
+    if (shell && !is_local_variable(name) && !has_zsh_parameter_binding(name)) {
+        using Kind = ZshModules::Parameter;
+        switch (shell->zsh.modules.parameter(name)) {
+            case Kind::Association:
+                return "association-hide-hideval-special";
+            case Kind::ReadonlyAssociation:
+                return "association-readonly-hide-hideval-special";
+            case Kind::Array:
+                return "array-hide-hideval-special";
+            case Kind::ReadonlyArray:
+                return "array-readonly-hide-hideval-special";
+            case Kind::Autoload:
+            case Kind::None:
+                break;
+        }
     }
     if (name == "zsh_eval_context" || name == "ZSH_EVAL_CONTEXT") {
         return name == "zsh_eval_context" ? "array-readonly-tied-special"

@@ -225,7 +225,8 @@ void history_command_record_entry(const std::string& entry) {
 }
 
 std::vector<std::string> history_command_get_entries() {
-    return session_history().entries;
+    const auto& state = session_history();
+    return config::is_zsh_mode() ? state.native_added : state.entries;
 }
 
 int history_command(const std::vector<std::string>& args) {

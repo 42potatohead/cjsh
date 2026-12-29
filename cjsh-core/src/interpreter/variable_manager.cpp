@@ -1034,7 +1034,8 @@ bool VariableManager::unset_global_binding(const std::string& name) {
     bool removed = false;
     if (is_assignable_dynamic_scalar(name) || is_line_number(name) || name == "COMP_WORDBREAKS" ||
         is_zsh_try_flag(name) ||
-        (config::is_zsh_mode() && (name == "NULLCMD" || name == "READNULLCMD"))) {
+        (config::is_zsh_mode() &&
+         (name == "NULLCMD" || name == "READNULLCMD" || name == "ZSH_VERSION"))) {
         (void)unset_dynamic_scalars_.insert(name);
         removed = true;
     }
@@ -1590,7 +1591,7 @@ std::vector<std::string> VariableManager::get_variable_names() const {
     std::unordered_set<std::string> name_set;
     if (config::dialect_policy().zsh_dynamic_vars) {
         for (const auto* name :
-             {"argv", "ARGC", "status", "zsh_eval_context", "ZSH_EVAL_CONTEXT"}) {
+             {"argv", "ARGC", "status", "zsh_eval_context", "ZSH_EVAL_CONTEXT", "ZSH_VERSION"}) {
             if (variable_is_set(name)) {
                 (void)name_set.insert(name);
             }
@@ -1807,6 +1808,9 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
         value = "-1";
     }
     if (config::is_zsh_mode() && value == nullptr) {
+        if (name == "ZSH_VERSION" && unset_dynamic_scalars_.count(name) == 0) {
+            return {"5.9", true};
+        }
         if ((name == "NULLCMD" || name == "READNULLCMD") &&
             unset_dynamic_scalars_.count(name) == 0) {
             return {name == "NULLCMD" ? "cat" : "more", true};

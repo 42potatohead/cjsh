@@ -44,6 +44,7 @@
 #include "expansion_engine.h"
 #include "flags.h"
 #include "readonly_command.h"
+#include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
@@ -663,6 +664,12 @@ std::string VariableManager::zsh_parameter_type(const std::string& name) const {
     }
     if (name == "?" || name == "#" || name == "status" || name == "ARGC") {
         return "integer-readonly-special";
+    }
+    if (shell && shell->zsh.modules.provides_time(name) && !is_local_variable(name)) {
+        const std::string kind = name == "EPOCHSECONDS" ? "integer"
+                                 : name == "epochtime"  ? "array"
+                                                        : "float";
+        return kind + "-readonly-hide-hideval-special";
     }
     if (config::is_zsh_trace_array(name)) {
         return "array-readonly-hide-hideval-special";

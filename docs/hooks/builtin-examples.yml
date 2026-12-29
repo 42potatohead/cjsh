@@ -65,6 +65,7 @@
 "shift": ["shift", "Returns status 0 when it shifts positional parameters. Returns nonzero when too few parameters remain."]
 "shopt": ["shopt -q extglob", "A query returns 0 if all named options are on. A disabled or unknown option returns 1."]
 "source": ["source ./setup.sh", "Returns the sourced file's status. Returns nonzero if the file cannot be read."]
+"strftime": ["cjsh --dialect zsh -c 'zmodload zsh/datetime && strftime %Y 0'", "Returns 0 on success. Returns 1 if it cannot read or format the time."]
 "suspend": ["suspend --help", "Returns status 0 when the command succeeds. Returns nonzero if it cannot suspend the shell."]
 "test": ["test -n \"$HOME\"", "Returns 0 for true, 1 for false, or 2 for invalid syntax."]
 "times": ["times", "Returns status 0 when it displays process times. Returns nonzero on an error."]
@@ -83,3 +84,4 @@
 "wait": ["wait", "With no operands, returns 0 after all jobs finish. With a job ID, returns that job's status."]
 "whence": ["cjsh --dialect zsh -c 'whence -v print'", "Returns 0 if the shell finds all names. A missing name gives status 1."]
 "which": ["which cd", "Returns status 0 when it finds the command. Returns nonzero when it is not found."]
+"zmodload": ["cjsh --dialect zsh -c 'zmodload zsh/datetime'", "Returns 0 on success. Returns 1 if the requested module or feature is unavailable. Returns 2 if a parameter already exists."]

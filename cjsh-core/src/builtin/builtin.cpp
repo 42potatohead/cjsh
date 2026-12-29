@@ -89,6 +89,7 @@
 #include "umask_command.h"
 #include "version_command.h"
 #include "widget_command.h"
+#include "zsh_modules.h"
 
 namespace {
 
@@ -131,8 +132,13 @@ constexpr unsigned kFlagNoSpecialAbort = 1U << 4U;
 constexpr unsigned kFlagPosixCustomReject = 1U << 5U;
 constexpr unsigned kFlagZsh = 1U << 6U;
 constexpr unsigned kFlagNoZsh = 1U << 7U;
+constexpr unsigned kFlagDatetime = 1U << 8U;
 
 bool available_in_dialect(unsigned flags) {
+    if ((flags & kFlagDatetime) != 0) {
+        return config::is_zsh_mode() && shell &&
+               shell->zsh.modules.enabled("zsh/datetime", "b:strftime");
+    }
     if ((flags & kFlagNoZsh) != 0) {
         return !config::is_zsh_mode();
     }
@@ -256,7 +262,7 @@ int invoke_help_builtin(Built_ins& self, const std::vector<std::string>& args) {
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -453,6 +459,7 @@ constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
      kFlagPosixRestricted | kFlagNoZsh},
     {"source", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixCustomReject},
+    {"strftime", [](Built_ins& s, const std::vector<std::string>& a) { return ::strftime_command(a, *BuiltinDispatch::owner_shell(s)); }, kFlagZsh | kFlagDatetime},
     {"suspend", [](Built_ins&, const std::vector<std::string>& a) { return ::suspend_command(a); },
      kFlagPosixRestricted},
     {"test", [](Built_ins&, const std::vector<std::string>& a) { return ::test_command(a); },
@@ -506,6 +513,10 @@ constexpr std::array<BuiltinEntry, 85> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::which_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagPosixRestricted},
+    {"zmodload", [](Built_ins& s, const std::vector<std::string>& a) {
+        auto& owner = *BuiltinDispatch::owner_shell(s);
+        return owner.zsh.modules.command(a, owner);
+    }, kFlagZsh},
 }};
 
 static_assert(

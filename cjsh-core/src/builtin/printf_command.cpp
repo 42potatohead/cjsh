@@ -739,24 +739,7 @@ static int print_formatted(const std::string& format, int argc, const std::strin
                         epoch = static_cast<std::time_t>(raw_val);
                     }
                 }
-                tzset();
-                std::tm local_tm{};
-                std::string formatted;
-                if (localtime_r(&epoch, &local_tm) != nullptr) {
-                    // Guard against empty strftime output so a valid empty format does not loop.
-                    const std::string guarded_fmt = time_fmt + "\x01";
-                    size_t cap = std::max<size_t>(64, guarded_fmt.size() * 4);
-                    for (int attempt = 0; attempt < 8; ++attempt) {
-                        std::string buf(cap, '\0');
-                        const size_t n =
-                            std::strftime(buf.data(), buf.size(), guarded_fmt.c_str(), &local_tm);
-                        if (n > 0) {
-                            formatted.assign(buf.data(), n - 1);
-                            break;
-                        }
-                        cap *= 2;
-                    }
-                }
+                auto formatted = format_local_time(epoch, time_fmt).value_or("");
                 print_direc(flags, 's', field_width, precision, &formatted);
                 continue;
             }
@@ -821,6 +804,28 @@ static int print_formatted(const std::string& format, int argc, const std::strin
 }
 
 }  // namespace
+
+std::optional<std::string> format_local_time(std::time_t epoch, const std::string& format) {
+    tzset();
+    std::tm local_tm{};
+    if (localtime_r(&epoch, &local_tm) == nullptr) {
+        return std::nullopt;
+    }
+    // The sentinel distinguishes an empty result from a short buffer.
+    const std::string guarded = format + '\x01';
+    size_t capacity = std::max<size_t>(64, guarded.size() * 4);
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        std::string result(capacity, '\0');
+        const auto written =
+            std::strftime(result.data(), result.size(), guarded.c_str(), &local_tm);
+        if (written != 0) {
+            result.resize(written - 1);
+            return result;
+        }
+        capacity *= 2;
+    }
+    return std::nullopt;
+}
 
 int printf_command(const std::vector<std::string>& args) {
     if (builtin_handle_help(

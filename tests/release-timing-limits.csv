@@ -24,8 +24,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 workload,cpu_ms
-arithmetic,10
-branching,16
-function_calls,30
-loop,35
-parameter_expansion,12
+arithmetic,4.5
+branching,8.5
+function_calls,12
+loop,15
+parameter_expansion,5.5

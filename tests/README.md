@@ -51,6 +51,7 @@ repository root after configuring and building a preset. See
 | `tooling/` | Lint-driver behavior and release/archive/install license-notice checks |
 | `lint.py` | C/C++ formatting and static-analysis driver; its own behavior is tested in `tooling/` |
 | `coverage.py` | Line coverage and function timing checks for the `coverage` preset |
+| `release_timing_ratchet.py` | Child CPU time checks for the `release-artifact` preset |
 | `test_history_expansion.cpp` | Focused history-expansion tests |
 
 ### Check scoped dialects
@@ -138,6 +139,61 @@ Runner load can affect the measurements.
 For another function, check its result before timing it. Pass a stable function name, workload name, and callable to `test_support::report_function_time`.
 Use names without commas. Prepare inputs outside the callable and consume the result inside it.
 Give new unit suites the `unit` label. Register timing suites with CTest's `RUN_SERIAL` property.
+
+### Interpreter workloads
+
+`executor_tests` measures six `Shell::execute` workloads in the coverage and release builds.
+Each workload runs a complete script in the same shell process.
+The scripts reset their variables and run no external commands.
+The suite checks the exit status and the exact result before and after timing.
+
+| Workload | Script |
+| --- | --- |
+| `arithmetic` | Sum the integers from 1 to 32 in a `while` loop. |
+| `branching` | Count multiples of three and other even numbers with `if` and `elif`. |
+| `function_calls` | Pass two arguments to a function that adds local variables. |
+| `indexed_array` | Read numeric subscripts and sum two-element slices. |
+| `parameter_expansion` | Remove a directory and suffix, replace text, and expand a default value. |
+| `printf_v` | Format a number and a string directly into a variable. |
+
+The suite also compares single-element slices from 1,024 and 32,768 values.
+It tests indexed arrays and positional parameters separately.
+The suite prepares the values before timing and rejects a CPU cost increase of four times or more.
+The `shell.test_printf_comprehensive` suite checks `printf -v` with a read-only temporary directory and with no free file descriptors.
+
+### Release CPU timing ratchet
+
+The GNU Linux job on Ubuntu 22.04 x86-64 checks the optimized `release-artifact` binary.
+It uses the native commands and expected output from [time_test_binaries.py](time_test_binaries.py).
+Each workload includes shell startup and runs no external commands.
+The job measures `arithmetic`, `branching`, `function_calls`, `loop`, and `parameter_expansion`.
+
+1. The script checks the output and exit status.
+2. It discards one warmup run.
+3. It adds the user and system CPU times from `os.wait4` for each of three runs.
+4. It compares the lowest sum in milliseconds with [release-timing-limits.csv](release-timing-limits.csv).
+
+Both [timing ratchets](#function-timing-ratchet) reject missing measurements, missing ceilings, and increases to previous ceilings.
+New workloads and tighter ceilings must pass directly.
+If a workload exceeds an unchanged ceiling, the script builds the base commit in a temporary Git worktree on the same runner.
+It alternates the run order for five pairs.
+It divides the current CPU time by the base CPU time for each pair.
+The check fails if the median ratio exceeds 1.25.
+
+Run these commands on an idle machine.
+
+```sh
+cmake --preset release-artifact
+cmake --build --preset release-artifact --target cjsh --parallel 2
+BASE_SHA=origin/master python3 tests/release_timing_ratchet.py
+```
+
+Omit `BASE_SHA` to check only the absolute ceilings.
+Both scripts use `origin/master` when `BASE_SHA` contains only zeros.
+Use `--binary`, `--limits`, and `--output` to select local paths.
+Use `--self-test` to check the rules without a build.
+The script writes `build/release-artifact/release-timings.csv` by default.
+CI includes the times in the job summary and saves both CSV files in `function-timings-linux-gnu-x86_64`.
 
 ## Common commands
 

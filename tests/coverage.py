@@ -29,14 +29,18 @@
 """Check line coverage and function timings in the macOS build of cjsh."""
 
 from collections.abc import Iterable
-from statistics import median
+from functools import partial
 import json
 import math
 import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
+
+from timing_ratchet import (
+    MAX_RETRY_RATIO, RETRY_SAMPLES, base_revision, base_worktree, median_paired_ratio,
+    read_base_limits, retry_keys, timing_errors as check_limits,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build" / "coverage"
@@ -47,6 +51,7 @@ METRIC_PREFIX = "CJSH_METRIC,"
 TIMING_SUITES = (
     "arithmetic_expansion_tests",
     "builtin_option_tests",
+    "executor_tests",
     "parameter_expansion_tests",
     "pattern_endpoint_tests",
     "syntax_parser_tests",
@@ -54,8 +59,7 @@ TIMING_SUITES = (
     "validation_token_tests",
     "variable_lookup_tests",
 )
-MAX_RETRY_RATIO = 1.25
-RETRY_SAMPLES = 5
+timing_errors = partial(check_limits, unit="ns", limits_path=TIMING_LIMITS)
 
 
 def coverage_error(covered: int, count: int, floor: int) -> str:
@@ -92,42 +96,6 @@ def parse_limits(contents: str) -> dict[tuple[str, str], float]:
     return parse_timings(rows)
 
 
-def timing_errors(
-    measured: dict[tuple[str, str], float],
-    limits: dict[tuple[str, str], float],
-    base_limits: dict[tuple[str, str], float],
-    retry_ratios: dict[tuple[str, str], float] | None = None,
-) -> list[str]:
-    errors = []
-    for key, previous in sorted(base_limits.items()):
-        label = " / ".join(key)
-        if key not in limits:
-            errors.append(f"{label} lost its timing limit.")
-        elif limits[key] > previous:
-            errors.append(f"{label} limit increased from {previous:g} to {limits[key]:g} ns.")
-    for key, limit in sorted(limits.items()):
-        label = " / ".join(key)
-        if key not in measured:
-            errors.append(f"{label} has no measurement.")
-        elif measured[key] > limit:
-            ratio = (retry_ratios or {}).get(key)
-            if ratio is None:
-                errors.append(f"{label} took {measured[key]:g} ns (limit {limit:g} ns).")
-            elif ratio > MAX_RETRY_RATIO:
-                errors.append(f"{label} took {ratio:.3f} times the base time "
-                              f"(limit {MAX_RETRY_RATIO:g}).")
-    for key in sorted(measured.keys() - limits.keys()):
-        errors.append(f"{' / '.join(key)} needs a limit in {TIMING_LIMITS}.")
-    return errors
-
-
-def retry_keys(measured, limits, base_limits):
-    return {
-        key for key, ns in measured.items()
-        if key in limits and limits[key] == base_limits.get(key) and ns > limits[key]
-    }
-
-
 def sample_timings(build: Path, env: dict[str, str]):
     binaries = build / "tests"
     rows = []
@@ -145,46 +113,35 @@ def sample_timings(build: Path, env: dict[str, str]):
     return parse_timings(rows)
 
 
-def median_paired_ratio(before: list[float], after: list[float]) -> float:
-    # Compare adjacent runs so each ratio reflects similar machine load.
-    return median(current / base for base, current in zip(before, after, strict=True))
-
-
 def paired_timing_ratios(base: str, keys: set[tuple[str, str]]):
     print("Comparing timing overruns with the base commit on this runner.", flush=True)
-    with tempfile.TemporaryDirectory(prefix="cjsh-timing-") as scratch:
-        scratch_path = Path(scratch)
-        checkout = scratch_path / "base"
-        subprocess.run(["git", "worktree", "add", "--detach", checkout, base], cwd=ROOT, check=True)
-        try:
-            subprocess.run(
-                ["cmake", "--preset", "coverage", "-DCJSH_REQUIRE_CONFORMANCE=OFF"],
-                cwd=checkout, check=True,
-            )
-            subprocess.run(
-                ["cmake", "--build", "--preset", "coverage", "--parallel", "4",
-                 "--target", "cjsh_test_runner", *TIMING_SUITES],
-                cwd=checkout, check=True,
-            )
-            base_build = checkout / "build/coverage"
-            profiles = scratch_path / "profiles"
-            profiles.mkdir()
-            env = dict(os.environ, LLVM_PROFILE_FILE=str(profiles / "%m%c.profraw"),
-                       TERM="xterm-256color")
-            env.pop("NO_COLOR", None)
-            samples = {base_build: [], BUILD: []}
-            for index in range(RETRY_SAMPLES):
-                # Alternate the order to reduce bias from runner load.
-                for build in (base_build, BUILD) if index % 2 == 0 else (BUILD, base_build):
-                    samples[build].append(sample_timings(build, env))
-            return {
-                key: median_paired_ratio([run[key] for run in samples[base_build]],
-                                         [run[key] for run in samples[BUILD]])
-                for key in keys
-                if all(key in run for runs in samples.values() for run in runs)
-            }
-        finally:
-            subprocess.run(["git", "worktree", "remove", "--force", checkout], cwd=ROOT, check=True)
+    with base_worktree(base) as checkout:
+        subprocess.run(
+            ["cmake", "--preset", "coverage", "-DCJSH_REQUIRE_CONFORMANCE=OFF"],
+            cwd=checkout, check=True,
+        )
+        subprocess.run(
+            ["cmake", "--build", "--preset", "coverage", "--parallel", "4",
+             "--target", "cjsh_test_runner", *TIMING_SUITES],
+            cwd=checkout, check=True,
+        )
+        base_build = checkout / "build/coverage"
+        profiles = checkout.parent / "profiles"
+        profiles.mkdir()
+        env = dict(os.environ, LLVM_PROFILE_FILE=str(profiles / "%m%c.profraw"),
+                   TERM="xterm-256color")
+        env.pop("NO_COLOR", None)
+        samples = {base_build: [], BUILD: []}
+        for index in range(RETRY_SAMPLES):
+            # Alternate the order to reduce bias from runner load.
+            for build in (base_build, BUILD) if index % 2 == 0 else (BUILD, base_build):
+                samples[build].append(sample_timings(build, env))
+        return {
+            key: median_paired_ratio([run[key] for run in samples[base_build]],
+                                     [run[key] for run in samples[BUILD]])
+            for key in keys
+            if all(key in run for runs in samples.values() for run in runs)
+        }
 
 
 def check_timings() -> bool:
@@ -198,15 +155,8 @@ def check_timings() -> bool:
     (BUILD / "function-timings.csv").write_text("\n".join([TIMING_HEADER, *sorted(rows)]) + "\n")
     measured = parse_timings(rows)
     limits = parse_limits((ROOT / TIMING_LIMITS).read_text())
-    base_limits = {}
-    if base := os.getenv("BASE_SHA"):
-        if not base.strip("0"):
-            base = "origin/master"
-        if subprocess.check_output(["git", "ls-tree", base, "--", TIMING_LIMITS], cwd=ROOT):
-            contents = subprocess.check_output(
-                ["git", "show", f"{base}:{TIMING_LIMITS}"], cwd=ROOT, text=True
-            )
-            base_limits = parse_limits(contents)
+    base = base_revision()
+    base_limits = read_base_limits(base, TIMING_LIMITS, parse_limits)
 
     keys = retry_keys(measured, limits, base_limits)
     ratios = paired_timing_ratios(base, keys) if base and keys else {}

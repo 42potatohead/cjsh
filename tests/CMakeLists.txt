@@ -271,13 +271,13 @@ endif()
 # Run timing suites in isolation.
 set_tests_properties(
     shell.test_tree_execution syntax_parser_tests validation_token_tests pattern_endpoint_tests
-    arithmetic_expansion_tests builtin_option_tests parameter_expansion_tests utility_function_tests
+    arithmetic_expansion_tests builtin_option_tests executor_tests parameter_expansion_tests utility_function_tests
     variable_lookup_tests
     PROPERTIES RUN_SERIAL TRUE
 )
 foreach(_timing_suite IN ITEMS
         syntax_parser_tests validation_token_tests pattern_endpoint_tests
-        arithmetic_expansion_tests builtin_option_tests parameter_expansion_tests
+        arithmetic_expansion_tests builtin_option_tests executor_tests parameter_expansion_tests
         utility_function_tests variable_lookup_tests)
     set_property(TEST "${_timing_suite}" APPEND PROPERTY LABELS "timing")
 endforeach()
@@ -322,6 +322,10 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_release_notices.py"
     )
     cjsh_add_test(
+        NAME release_timing_ratchet_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_release_timing_ratchet.py"
+    )
+    cjsh_add_test(
         NAME release_version_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_release_version.py"
     )
@@ -334,7 +338,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tooling/test_oils_runner.py"
     )
     set_tests_properties(ci_workflow_tests copyright_year_tests lint_tooling_tests
-                         release_notice_tests release_version_tests
+                         release_notice_tests release_timing_ratchet_tests release_version_tests
                          shell_isolation_tests oils_runner_tests
                          PROPERTIES LABELS "tooling")
 

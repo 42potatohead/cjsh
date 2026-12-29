@@ -479,20 +479,11 @@ bool is_cacheable_command(const std::string& name) {
     return !name.empty() && name.find('/') == std::string::npos;
 }
 
-// A command name with a slash is its own path. The program gets this name in $0.
-std::string resolve_explicit_command(const std::string& name) {
-    struct stat st{};
-    const bool executable =
-        ::stat(name.c_str(), &st) == 0 && !S_ISDIR(st.st_mode) && ::access(name.c_str(), X_OK) == 0;
-    return executable ? name : std::string{};
-}
-
 // preserve PATH order and stop at the first executable candidate.
 std::string scan_path_for_command(const std::string& name, std::string_view path_value) {
     std::string resolved;
     (void)for_each_path_segment(path_value, [&](std::string_view raw_segment) {
-        std::filesystem::path directory_path(raw_segment);
-        std::filesystem::path candidate = directory_path / name;
+        const auto candidate = std::filesystem::path(raw_segment) / name;
         if (path_is_executable(candidate)) {
             resolved = candidate.string();
             return true;
@@ -500,6 +491,19 @@ std::string scan_path_for_command(const std::string& name, std::string_view path
         return false;
     });
     return resolved;
+}
+
+std::string resolve_explicit_command(const std::string& name,
+                                     std::optional<std::string_view> path = std::nullopt) {
+    if (path_is_executable(name)) {
+        return name;
+    }
+    if (!name.empty() && name.front() != '/' && name.rfind("./", 0) != 0 &&
+        name.rfind("../", 0) != 0 && config::is_zsh_mode() && shell &&
+        shell->get_shell_option(ShellOption::PathDirs)) {
+        return scan_path_for_command(name, path ? *path : current_path_env_value());
+    }
+    return {};
 }
 
 // retain command hashes across lookups and a separate name index for editor work.
@@ -1845,17 +1849,13 @@ std::string automatic_helper_path(std::string_view path) {
 }
 
 std::string find_executable_in_default_path(const std::string& name) {
-    if (!is_cacheable_command(name)) {
-        return resolve_explicit_command(name);
-    }
-    return scan_path_for_command(name, default_utility_path());
+    return find_executable_in_path_string(name, default_utility_path());
 }
 
 std::string find_executable_in_path_string(const std::string& name, std::string_view path_value) {
-    if (!is_cacheable_command(name)) {
-        return resolve_explicit_command(name);
-    }
-    return scan_path_for_command(name, path_value.empty() ? "." : path_value);
+    const auto path = path_value.empty() ? "." : path_value;
+    return is_cacheable_command(name) ? scan_path_for_command(name, path)
+                                      : resolve_explicit_command(name, path);
 }
 
 std::string resolve_executable_for_execution(const std::string& name) {

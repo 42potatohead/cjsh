@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "cjsh_filesystem.h"
+#include "shell_dialect.h"
 #include "shell_env.h"
 
 namespace script_dispatch {
@@ -63,13 +64,18 @@ bool file_is_binary(const std::string& path) {
 }
 
 std::string resolve_script_path(const std::string& command, const char* cached_path) {
-    if (command.find('/') != std::string::npos) {
-        return command;
-    }
     if (cached_path != nullptr && cached_path[0] != '\0') {
         return std::string(cached_path);
     }
-    return cjsh_filesystem::resolve_executable_for_execution(command);
+    const bool explicit_path = command.find('/') != std::string::npos;
+    if (explicit_path && !config::is_zsh_mode()) {
+        return command;
+    }
+    auto resolved = cjsh_filesystem::resolve_executable_for_execution(command);
+    if (explicit_path && resolved.empty()) {
+        return command;
+    }
+    return resolved;
 }
 
 // execvp calls execve for each PATH entry, and a failed execve can take

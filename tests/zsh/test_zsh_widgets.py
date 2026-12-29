@@ -1031,6 +1031,9 @@ def exercise(binary, home, config, keys_to_send, expected, locale='C', reference
         session.wait_for(b"INIT> " if reference else PROMPT_INPUT_START, timeout=12)
         session.write(b"source ./config\r")
         session.wait_for(b"READY-1")
+        if not reference and "PENDING" in config:
+            # Let the editor read the cursor reply before a widget counts pending input.
+            session.wait_for(PROMPT_INPUT_START, start=session.output.index(b"READY-1"))
         count = 1
         for keys in keys_to_send:
             start = len(session.output)

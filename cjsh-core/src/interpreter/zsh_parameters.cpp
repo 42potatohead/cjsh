@@ -28,7 +28,6 @@
 
 #include "variable_manager.h"
 
-#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>

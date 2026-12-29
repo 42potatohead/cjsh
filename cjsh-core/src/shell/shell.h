@@ -50,6 +50,7 @@
 #include "parser.h"
 #include "shell_dialect.h"
 #include "signal_handler.h"
+#include "zsh_editor.h"
 #include "zsh_modules.h"
 
 namespace cjsh_env {
@@ -176,6 +177,7 @@ class ZshTrapScope;
 
 struct ZshState {
     config::ZshOptionState options;
+    ZshEditor editor;
     ZshModules modules;
     ZshTrapScope* trap_scope = nullptr;
     bool explicit_exit = false;

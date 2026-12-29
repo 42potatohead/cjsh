@@ -44,6 +44,8 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 
+extern "C" char** environ;
+
 namespace script_dispatch {
 
 namespace {
@@ -114,7 +116,18 @@ void exec_command_file(const std::vector<std::string>& args, const char* cached_
                        const std::string* name) {
     auto c_args = cjsh_env::build_exec_argv(args);
     std::string name_buffer;
-    if (name != nullptr) {
+    std::vector<char*> environment;
+    // Zsh consumes ARGV0. Keep the caller's environment intact if exec fails.
+    if (const auto* override_name = config::is_zsh_mode() ? std::getenv("ARGV0") : nullptr) {
+        name_buffer = override_name;
+        c_args.front() = name_buffer.data();
+        for (char** entry = environ; *entry; ++entry) {
+            if (std::string_view(*entry).substr(0, 6) != "ARGV0=") {
+                environment.push_back(*entry);
+            }
+        }
+        environment.push_back(nullptr);
+    } else if (name != nullptr) {
         name_buffer = *name;
         c_args.front() = name_buffer.data();
     }
@@ -127,8 +140,9 @@ void exec_command_file(const std::vector<std::string>& args, const char* cached_
         }
         return;
     }
-    // execvp of glibc and macOS starts /bin/sh for a binary file too, so use execv.
-    (void)execv(script_path.c_str(), c_args.data());
+    // Use execve because execvp can start /bin/sh for binary files on glibc and macOS.
+    (void)execve(script_path.c_str(), c_args.data(),
+                 environment.empty() ? environ : environment.data());
     if (errno != ENOEXEC) {
         return;
     }

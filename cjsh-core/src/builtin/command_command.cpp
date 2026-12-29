@@ -94,6 +94,10 @@ ZshPrefixScope zsh_prefix_scope(Shell& owner, const std::vector<std::string>& ar
             continue;
         }
         require_builtin = false;
+        if (name == "exec" && first < args.size() &&
+            (args[first] != "-" || first + 1 < args.size())) {
+            return ZshPrefixScope::Command;
+        }
         if (name != "command") {
             return ZshPrefixScope::Shell;
         }

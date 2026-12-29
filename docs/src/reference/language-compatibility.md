@@ -626,7 +626,7 @@ source --dialect posix ./helpers.sh
 ```
 
 Only native mode uses `--dialect` to change the dialect of `eval` or `source`.
-In Zsh mode, `eval` skips one leading `--`. It evaluates other operands that start with `-`, including alias names.
+In Zsh mode, `eval` skips one leading `--`. It evaluates other operands that start with `-`, including aliases and `--help`.
 
 Functions, traps, `bind -x` commands, `complete` specifications, and string hooks keep the dialect of their scope or sticky switch.
 Prompt variables (`PS0`, `PS1`, `PS2`, `RPROMPT`, `RPS1`, `PROMPT`, `PROMPT2`, and `PROMPT_COMMAND`) assigned there also keep that sticky dialect.
@@ -712,6 +712,10 @@ When a filename pattern starts with `%?`, Zsh treats the first question mark as 
 By default, an unmatched pattern or an invalid parameter modifier ends the script with status 1.
 Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to keep them as literal arguments.
 
+- Prefix a command with `-` to add a leading dash to the name that an external program receives.
+  After this prefix, `command` and `exec` treat an option such as `-v` as the name of a program.
+  Set `ARGV0` in the command environment to supply the entire name.
+  The shell removes `ARGV0` from the program environment.
 - Use `source file` to search the current directory first and then `PATH`.
   Use `. file` to search only `PATH`. Both commands accept `--` before the filename.
   Arguments after the filename replace the positional parameters until the file returns.

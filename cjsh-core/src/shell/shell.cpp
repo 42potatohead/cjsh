@@ -189,7 +189,10 @@ constexpr std::array<ShellOptionDescriptor, static_cast<size_t>(ShellOption::Cou
          {ShellOption::PromptSubst, 0, "promptsubst", true, false, true},
          {ShellOption::PromptPercent, 0, "promptpercent", true, false, true},
          {ShellOption::PromptBang, 0, "promptbang", true, false, true},
-         {ShellOption::Multibyte, 0, "multibyte", true, false, true}}};
+         {ShellOption::Multibyte, 0, "multibyte", true, false, true},
+         {ShellOption::Multios, 0, "multios", true, false, true},
+         {ShellOption::ShNullCmd, 0, "shnullcmd", true, false, true},
+         {ShellOption::CshNullCmd, 0, "cshnullcmd", true, false, true}}};
 
 struct ErrexitSeverityDescriptor {
     ErrorSeverity severity;
@@ -1351,6 +1354,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
             case ShellOption::ShortLoops:
             case ShellOption::PromptPercent:
             case ShellOption::Multibyte:
+            case ShellOption::Multios:
             case ShellOption::FunctionArgZero:
             case ShellOption::GlobalExport:
             case ShellOption::BgNice:

@@ -761,6 +761,14 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   `unset 'argv[2]'` keeps the argument in place and clears its value.
   `unset 'text[2]'` removes the second character from a scalar.
 - Use `setopt KSH_GLOB` to enable extended pattern groups such as `@(one|two)`.
+- Use `print -u3 -- text` to write to file descriptor 3.
+- With `MULTIOS`, `print hello >a >b` writes to both files. `cat <a <b` reads them in order.
+  A pipeline supplies the first input or output. A filename pattern can select more than one destination.
+  Use `unsetopt MULTIOS` to keep only the last redirection for each descriptor.
+  A copy that `exec` starts can continue after you close the descriptor. A plain `wait` does not wait for this copy.
+- A command with only one input redirection uses `READNULLCMD`, which defaults to `more`.
+  Other commands with only redirections use `NULLCMD`, which defaults to `cat`.
+  `SH_NULLCMD` applies the redirections without a command. `CSH_NULLCMD` rejects them.
 - Use `print -l -- "$@"` to print one argument per line.
 - Apply `:h`, `:t`, `:r`, `:e`, `:l`, and `:u` to parameters. For example, `${path:t:r}` removes the directory and final extension.
 - You can omit braces in a modifier chain such as `$file:t:r`. Use braces for component counts.

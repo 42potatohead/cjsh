@@ -1246,6 +1246,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                         zsh_declaration](Command& redirected) {
                     Command command;
                     command.args = std::move(redirected.args);
+                    command.login_name = redirected.login_name;
                     command.zsh_trace = std::move(redirected.zsh_trace);
                     command.source_line = redirected.source_line;
                     command.job_text = redirected.job_text;
@@ -1525,8 +1526,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         !trap_manager_has_active_traps_for_current_pid()) {
         single_stage.tail_exec = true;
     }
-    const bool direct = stage_count == 1 && !pipeline.negated && terminator.empty() &&
-                        !single_stage.tree_action && single_stage.redirection_order.empty() &&
+    const bool direct = stage_count == 1 && !single_stage.login_name && !pipeline.negated &&
+                        terminator.empty() && !single_stage.tree_action &&
+                        single_stage.redirection_order.empty() &&
                         single_stage.process_substitutions.empty();
     stages[0].negate_pipeline = pipeline.negated && !(background && config::is_zsh_mode());
     auto& last_stage = stages[stage_count - 1];

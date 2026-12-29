@@ -213,6 +213,46 @@ SCRIPT_CASES = {
          "\na\\ \n\n\na ''\n\n"),
         ('x=""; print -r -- "[${x:ws/^/a/}][${x:wh:t}][${x:wh2}]"',
          '[][][]\n'),
+        ('x="\'a"; print -r -- "${(q-)x}|${(q+)x}"',
+         "\\'a|\\''a'\n"),
+        ('x="b\'"; print -r -- "${(q-)x}|${(q+)x}"',
+         "b\\'|'b'\\'\n"),
+        ('x="\'a\'"; print -r -- "${(q-)x}|${(q+)x}"',
+         "\\'a\\'|\\''a'\\'\n"),
+        ('x="a\'\'b c"; print -r -- "${(q-)x}|${(q+)x}"',
+         "a\\'\\''b c'|'a'\\'\\''b c'\n"),
+        ('x="\'\'"; print -r -- "${(q-)x}|${(q+)x}"',
+         "\\'\\'|\\'\\'\n"),
+        ('x="a\'~b"; print -r -- "${(q-)x}|${(q+)x}"',
+         "a\\'~b|'a'\\''~b'\n"),
+        ('x="a\'=b"; print -r -- "${(q-)x}|${(q+)x}"',
+         "a\\'=b|'a'\\''=b'\n"),
+        ('x="~a\'=b"; print -r -- "${(q-)x}|${(q+)x}"',
+         "'~a'\\'=b|'~a'\\''=b'\n"),
+        ('x="x~y=z"; print -r -- "${(q-)x}|${(q+)x}"',
+         "x~y=z|'x~y=z'\n"),
+        ('setopt extendedglob; x=\'abc~xyz\'; print -r -- "${(q)x}|${(q-)x}|${(q+)x}"',
+         "abc\\~xyz|'abc~xyz'|'abc~xyz'\n"),
+        ('setopt extendedglob; x="a\'~b"; print -r -- "${(q)x}|${(q-)x}|${(q+)x}"',
+         "a\\'\\~b|a\\''~b'|'a'\\''~b'\n"),
+        ('x=$\'a\\001b\\r\\177\'; print -rn -- "${(q-)x}" | od -An -v -tx1 | tr -d \' \\n\'; print',
+         '6101620d7f\n'),
+        ('x=$\'a\\0b\'; print -rn -- "${(q-)x}" | od -An -v -tx1 | tr -d \' \\n\'; print',
+         '2761006227\n'),
+        ('x=$\'a\\tb\\nc\'; print -r -- "${(q-)x}|${(q+)x}"',
+         "'a\tb\nc'|$'a\\tb\\nc'\n"),
+        ('x=$\'a\\033\\\\\\047!\\r\'; print -r -- "${(q+)x}"',
+         "$'a\\C-[\\\\\\'!\\C-M'\n"),
+        ('x=$\'\\200\\201\\211\\212\\233\\237\'; print -r -- "${(q+)x}"',
+         "$'\\M-\\C-@\\M-\\C-A\\M-\\t\\M-\\n\\M-\\C-[\\M-\\C-_'\n"),
+        ('unsetopt multibyte; x=$\'\\303\\251\'; print -r -- "${(q)x}|${(qqqq)x}"',
+         "$'\\303'$'\\251'|$'\\303\\251'\n"),
+        ('setopt printeightbit; unsetopt multibyte; x=$\'\\303\\251\'; print -r -- "${(q)x}|${(qqqq)x}"',
+         "$'\\303'$'\\251'|$'\\303\\251'\n"),
+        ('setopt printeightbit; x=$\'\\201\\215\'; print -rn -- "${(q+)x}" | od -An -v -tx1 | tr -d \' \\n\'; print',
+         '818d\n'),
+        ('x=$\'\\201\\215\'; print -r -- "${(q+)x}|${(V)x}"',
+         "$'\\M-\\C-A\\M-\\C-M'|\\M-^A\\M-^M\n"),
         ('x=$\'\\\\ab z\\tAb\\ncd\'; y=x; print -rl -- "${(Vz)x}"',
          '\\ab\nz\\tAb\\ncd\n'),
         ('x=$\'\\\\ab z\\tAb\\ncd\'; y=x; print -rl -- "${(VP)y}"',
@@ -5844,6 +5884,15 @@ def main():
         native("Zsh multibyte character ranges", script, expected, flags=("--dialect", "zsh"))
         if reference := os.environ.get("CJSH_ZSH_REFERENCE"):
             check("Zsh reference character ranges", run(reference, ["-f"], script), (0, expected, ""))
+
+        script = f"LC_ALL={locale_name}; " + r"""x=$'子\302\201'; print -r -- "${(q)x}|${(q+)x}|${(qqqq)x}"
+unsetopt multibyte
+print -r -- "${(q)x}|${(q+)x}|${(qqqq)x}" """
+        expected = ("子$'\\302\\201'|$'子\\M-\\C-A'|$'子\\302\\201'\n"
+                    "$'\\345'$'\\255'$'\\220'$'\\302'$'\\201'|$'子\\M-\\C-A'|$'\\345\\255\\220\\302\\201'\n")
+        native("Zsh multibyte quoting", script, expected, flags=("--dialect", "zsh"))
+        if reference := os.environ.get("CJSH_ZSH_REFERENCE"):
+            check("Zsh reference multibyte quoting", run(reference, ["-f"], script), (0, expected, ""))
 
         script = f"LC_ALL={locale_name}; " + r"""x=$'é⛄\r\t\n\302\201'; print -r -- "${(V)x}" """
         expected = "é⛄^M\\t\\n\\M-^A\n"

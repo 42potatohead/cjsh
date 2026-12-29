@@ -30,10 +30,6 @@
 #include <cctype>
 #include <charconv>
 #include <cstddef>
-#include <cstdio>
-#include <cstdlib>
-#include <cwchar>
-#include <cwctype>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -56,6 +52,7 @@
 #include "tree_executor_internal.h"
 #include "variable_manager.h"
 #include "word_scanner.h"
+#include "zsh_text.h"
 
 namespace cjsh::tree_detail {
 
@@ -259,78 +256,6 @@ std::string apply_zsh_modifier(std::string value, const syntax::ZshModifier& mod
     return value;
 }
 
-bool zsh_printable(wint_t ch) {
-#ifdef __APPLE__
-    // System Zsh uses the Unicode 9 width classes for format controls.
-    if (ch == 0xad || ch == 0x70f || (ch >= 0x180b && ch <= 0x180e) ||
-        (ch >= 0x200b && ch <= 0x200f) || (ch >= 0x2028 && ch <= 0x202e) ||
-        (ch >= 0x206a && ch <= 0x206f) || ch == 0xfeff || (ch >= 0xfff9 && ch <= 0xfffb)) {
-        return false;
-    }
-    if (ch >= 0xa0 && std::iswcntrl(ch) != 0) {
-        return true;
-    }
-#endif
-    return std::iswprint(ch) != 0;
-}
-
-std::string visible_zsh_parameter(std::string_view text) {
-    const bool eight_bit = shell->get_shell_option(ShellOption::PrintEightBit);
-    std::string out;
-    out.reserve(text.size());
-    while (!text.empty()) {
-        auto byte = static_cast<unsigned char>(text.front());
-        size_t size = 1;
-        if (byte >= 0x80 && !eight_bit && MB_CUR_MAX > 1) {
-            wchar_t wc = 0;
-            std::mbstate_t state{};
-            const auto length = std::mbrtowc(&wc, text.data(), text.size(), &state);
-            if (length > 0 && length <= text.size()) {
-                if (zsh_printable(static_cast<wint_t>(wc))) {
-                    out.append(text, 0, length);
-                    text.remove_prefix(length);
-                    continue;
-                }
-                if (wc >= 0x100) {
-                    char escape[11];
-                    (void)std::snprintf(escape, sizeof(escape),
-                                        wc < 0x10000 ? "\\u%04x" : "\\U%08x",
-                                        static_cast<unsigned>(wc));
-                    out += escape;
-                    text.remove_prefix(length);
-                    continue;
-                }
-                byte = static_cast<unsigned char>(wc);
-                size = length;
-            }
-        }
-        text.remove_prefix(size);
-        if (byte >= 0x80) {
-#ifdef __APPLE__
-            // Zsh uses printable Latin-1 bytes in a single-byte locale on macOS.
-            const bool printable = MB_CUR_MAX == 1 && byte >= 0xa0 && byte != 0xad;
-#else
-            const bool printable = std::isprint(byte) != 0;
-#endif
-            if (eight_bit || printable) {
-                out += static_cast<char>(byte);
-                continue;
-            }
-            out += "\\M-";
-            byte &= 0x7f;
-        }
-        if (byte == '\t' || byte == '\n') {
-            out += byte == '\t' ? "\\t" : "\\n";
-        } else if (byte < 0x20 || byte == 0x7f) {
-            out += '^';
-            out += static_cast<char>(byte ^ 0x40);
-        } else {
-            out += static_cast<char>(byte);
-        }
-    }
-    return out;
-}
-
 std::string quote_zsh_parameter(const std::string& value, std::string_view flag) {
     if (flag == "b") {
         std::string result;
@@ -345,15 +270,8 @@ std::string quote_zsh_parameter(const std::string& value, std::string_view flag)
     if (flag == "qqqq") {
         return cjsh_env::quote_ansi_value(value, cjsh_env::AnsiQuoteStyle::Zsh);
     }
-    if (flag == "q+") {
-        if (cjsh_env::value_needs_ansi_quote(value)) {
-            return cjsh_env::quote_ansi_value(value, cjsh_env::AnsiQuoteStyle::ZshReadable);
-        }
-        if (value.empty() ||
-            value.find_first_of(" '\"\\|&;()<>{}*[?]^$`#~=") != std::string::npos) {
-            return cjsh_env::quote_single_value(value);
-        }
-        return value;
+    if (flag == "q+" && zsh_text::needs_escapes(value)) {
+        return cjsh_env::quote_ansi_value(value, cjsh_env::AnsiQuoteStyle::ZshReadable);
     }
     if (flag == "q") {
         return cjsh_env::quote_backslash_value(value);
@@ -371,21 +289,27 @@ std::string quote_zsh_parameter(const std::string& value, std::string_view flag)
         }
         return result + '"';
     }
-    if (flag != "q-") {
+    if (flag != "q-" && flag != "q+") {
         throw InterpreterError("invalid quoting flag", InterpreterError::Kind::Parameter);
     }
     if (value.empty()) {
         return "''";
     }
+    constexpr std::string_view special = " \t\n\"\\|&;()<>{}*[?]^$`#";
+    const bool quote_all = flag == "q+" && (value.find_first_of(special) != std::string::npos ||
+                                            value.find_first_of("'~=") != std::string::npos);
     std::string result;
     size_t start = 0;
     while (start < value.size()) {
         const size_t end = value.find('\'', start);
         const auto segment = value.substr(start, end - start);
         if (!segment.empty()) {
-            result += cjsh_env::quote_backslash_value(segment) == segment
-                          ? segment
-                          : cjsh_env::quote_shell_value(segment);
+            const bool quote = quote_all || segment.find_first_of(special) != std::string::npos ||
+                               segment.find('\0') != std::string::npos ||
+                               (start == 0 && (segment.front() == '~' || segment.front() == '=')) ||
+                               (shell->get_shell_option(ShellOption::Extglob) &&
+                                segment.find('~') != std::string::npos);
+            result += quote ? cjsh_env::quote_shell_value(segment) : segment;
         }
         if (end == std::string::npos) {
             break;
@@ -820,7 +744,7 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
     }
     if (array.visible) {
         for (auto& value : values) {
-            value = visible_zsh_parameter(value);
+            value = zsh_text::visible(value);
         }
     }
     if (array.lex) {

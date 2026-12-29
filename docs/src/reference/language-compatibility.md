@@ -695,7 +695,11 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
 - Use `${(V)v}` to display nonprinting characters.
   For example, `print -r -- "${(V)key}"` shows a carriage return as `^M` and a tab as `\t`.
   Set `PRINT_EIGHT_BIT` to keep bytes with the high bit set.
-- Use `${(b)v}` to quote pattern characters. Use `${(qqqq)v}` for ANSI C quoting or `${(q+)v}` to display control characters.
+- Use `${(b)v}` to quote pattern characters. Use `${(qqqq)v}` for ANSI C quoting.
+  With `MULTIBYTE`, `(q)` and `(qqqq)` keep printable multibyte characters intact.
+  Without it, the shell quotes each byte separately.
+- Use `${(q+)v}` to quote nonprinting characters with escapes such as `\C-M` for a carriage return.
+  This flag respects `PRINT_EIGHT_BIT`. It uses single quotes for text that contains shell metacharacters.
 - `"${(@M)a:#pat}"` keeps only matching elements.
 - Use `${(on)a}` to sort by number or `${(oi)a}` to ignore case. Use `${(Oa)a}` to reverse the index order.
 - `${(z)line}` separates shell tokens and keeps quotes. `${(Z+n+)line}` treats newlines as spaces.

@@ -349,7 +349,6 @@ class ShellScriptInterpreter {
     ProcessSubstitution prepare_process_substitution(const syntax::WordPart& part,
                                                      std::string_view source);
 
-    bool should_interpret_as_cjsh_script(const std::string& path) const;
     static void check_expansion_signals();
     // True after a fatal parameter expansion error. The script stops then.
     static bool parameter_expansion_failed();

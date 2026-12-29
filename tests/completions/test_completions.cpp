@@ -1000,7 +1000,7 @@ static bool test_history_file_completion_priority() {
             {"echo ", "echo \"file spaced\"", "file\\ spaced ", "file", "echo file\\ spaced "},
             {"cd dir_", "cd dir_z/", "dir_z/", "directory", "cd dir_z/"},
             {"dir_", "dir_z", "dir_z/", "directory", "dir_z/"},
-            {"./run_", "./run_z", "run_z ", "executable binary", "./run_z "},
+            {"./run_", "./run_z", "run_z ", "executable", "./run_z "},
             {"echo ./", "echo ./file_z.txt", "file_z.txt ", "file", "echo ./file_z.txt "},
             {"echo ~/history-file-priority/file_", "echo ~/history-file-priority/file_z.txt",
              "file_z.txt ", "file", "echo ~/history-file-priority/file_z.txt "},
@@ -1205,10 +1205,13 @@ static bool test_directory_completion_refreshes_after_entry_creation() {
     (void)run_completion_generation("echo fresh-o", &cjsh_default_completer, 64);
     const bool found_new_entry = generated_completions_include_replacement("fresh-other ");
     (void)run_hint_generation("./fresh-o");
-    const bool found_script = generated_completions_include_replacement("fresh-other ");
-    std::ofstream(root / "fresh-other") << "xx/bin/sh\n";
+    const bool suggested_script = generated_completions_include_replacement("fresh-other ");
+    fs::permissions("fresh-other", fs::perms::owner_exec, fs::perm_options::add);
     (void)run_completion_generation("./fresh-o", &cjsh_default_completer, 64);
-    const bool kept_script = generated_completions_include_replacement("fresh-other ");
+    const bool found_executable = generated_completions_include_replacement("fresh-other ");
+    fs::permissions("fresh-other", fs::perms::owner_exec, fs::perm_options::remove);
+    (void)run_completion_generation("./fresh-o", &cjsh_default_completer, 64);
+    const bool kept_executable = generated_completions_include_replacement("fresh-other ");
     clear_generated_completions();
     config::history_enabled = previous_history;
     config::completion_learning_enabled = previous_learning;
@@ -1218,8 +1221,9 @@ static bool test_directory_completion_refreshes_after_entry_creation() {
     fs::remove_all(root, ec);
     EXPECT_TRUE(found_new_entry, test_name,
                 "a repeated explicit completion should see a newly created matching entry");
-    EXPECT_TRUE(found_script && !kept_script, test_name,
-                "Tab must detect a change to the shebang of a file with the same size");
+    EXPECT_TRUE(!suggested_script, test_name, "a shebang alone must not make a command runnable");
+    EXPECT_TRUE(found_executable && !kept_executable, test_name,
+                "Tab must reflect changes to execute permission");
     return true;
 }
 

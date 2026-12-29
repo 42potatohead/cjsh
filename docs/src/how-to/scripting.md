@@ -328,11 +328,14 @@ For maximum portability, write POSIX `sh` and test with `cjsh --posix`.
 
 ## Run an executable script
 
-When you run `./tool.bash`, the system uses the interpreter in the shebang.
-For example, `#!/usr/bin/env bash` selects Bash from `PATH`.
+When you run `./tool.cjsh`, the system checks execute permission and uses the interpreter in the shebang.
+The file extension does not select a shell. An executable text file without a shebang runs under `/bin/sh`.
 
-If an executable text file has no shebang, cjsh uses `/bin/sh` for `.sh`, `.bash`, and `.zsh` files.
-To use a specific shell, add a shebang or name the shell in the command, as in `bash tool.bash`.
+To run a script directly with cjsh, use `#!/usr/bin/env cjsh` on the first line.
+Give the file execute permission with `chmod +x tool.cjsh`.
+
+You can also run `cjsh tool.cjsh` if you have read permission.
+This form uses cjsh even when the shebang names another shell.
 
 ## Select a script dialect
 

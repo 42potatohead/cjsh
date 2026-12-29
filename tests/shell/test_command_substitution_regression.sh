@@ -636,18 +636,16 @@ cat > "$CSUB_TMPDIR/no_shebang" << 'EOF'
 echo fallback_ok
 EOF
 chmod +x "$CSUB_TMPDIR/no_shebang"
-cat > "$CSUB_TMPDIR/sub.cjsh" << 'EOF'
-echo cjsh_sub_ok
-EOF
+printf '#!/bin/echo via-shebang\n' > "$CSUB_TMPDIR/sub.cjsh"
 chmod +x "$CSUB_TMPDIR/sub.cjsh"
 
 CSUB_DISPATCH=$("$CJSH_PATH" -c "printf '%s|%s\n' \"\$($CSUB_TMPDIR/no_shebang)\" \"\$($CSUB_TMPDIR/sub.cjsh)\"" 2>&1)
 rm -rf "$CSUB_TMPDIR"
-if [ "$CSUB_DISPATCH" != "fallback_ok|cjsh_sub_ok" ]; then
-  echo "FAIL: command substitution ENOEXEC or .cjsh dispatch failed (got: $CSUB_DISPATCH)"
+if [ "$CSUB_DISPATCH" != "fallback_ok|via-shebang $CSUB_TMPDIR/sub.cjsh" ]; then
+  echo "FAIL: command substitution fallback or shebang failed (got: $CSUB_DISPATCH)"
   exit 1
 else
-  echo "PASS: command substitution handles ENOEXEC fallback and .cjsh scripts"
+  echo "PASS: command substitution honors the fallback and the shebang on a .cjsh file"
 fi
 
 # POSIX reads &> as the operators & and >.

@@ -213,8 +213,9 @@ A refresh keeps the prompt in place at the bottom of the terminal when its heigh
 Refreshes pause while the terminal reports that cjsh does not have focus, and resume when focus returns.
 In tmux, add `set -g focus-events on` to `~/.tmux.conf` so that only the active pane refreshes.
 
-The default `PS1` is `\S  [color=#5fd7ff]\p[/color] \g`. With `--minimal` or `--secure`, the default
-becomes `cjsh> `.
+cjsh preserves an inherited `PS1`, including an empty value.
+When `PS1` is unset, the native default is `\S  [color=#5fd7ff]\p[/color] \g`.
+With `--minimal` or `--secure`, the default becomes `cjsh> `.
 
 In an interactive `PS1`, `\g` shows the branch immediately.
 If cjsh needs a fresh Git status, it adds the dirty marker when Git reports changes.

@@ -1176,13 +1176,8 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
 
     // raw getenv here: prompts are bootstrapped before shell vars exist. Keep default
     // prompt variables unexported in shell storage unless already exported in the environment.
-    const char* inherited_ps1 = getenv("PS1");
-    constexpr const char* legacy_default_ps1 = "\\S  [color=#5fd7ff]\\W[/color] \\g";
-    if (inherited_ps1 == nullptr) {
+    if (getenv("PS1") == nullptr) {
         cjsh_env::env_vars().insert_or_assign("PS1", prompt::default_primary_prompt_template());
-    } else if (std::strcmp(inherited_ps1, legacy_default_ps1) == 0) {
-        std::string default_ps1 = prompt::default_primary_prompt_template();
-        (void)cjsh_env::set_process_env("PS1", default_ps1.c_str(), 1);
     }
 
     // only absent secondary and trace prompts get defaults; explicit empty values

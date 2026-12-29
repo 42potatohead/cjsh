@@ -655,10 +655,12 @@ else
 fi
 
 # A script and a process substitution can each contain a compound command.
-printf '%s\n' 'if true; then echo child; fi' > "$work/nested.cjsh"
+printf '%s\n' '#!/usr/bin/env cjsh' 'if true; then echo child; fi' > "$work/nested.cjsh"
+chmod +x "$work/nested.cjsh"
 for script in '"$NESTED_SCRIPT"' 'cat <(if true; then echo child; fi)'; do
 
-    actual=$(NESTED_SCRIPT="$work/nested.cjsh" "$CJSH_PATH" --no-config -c "$script" 2>&1)
+    actual=$(PATH="${CJSH_BIN%/*}:$PATH" NESTED_SCRIPT="$work/nested.cjsh" \
+        "$CJSH_PATH" --no-config --no-system-paths -c "$script" 2>&1)
     if [ "$actual" = child ]; then
         PASSED=$((PASSED + 1))
     else

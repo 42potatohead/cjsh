@@ -28,15 +28,11 @@
 
 #include "interpreter.h"
 
-#include <fcntl.h>
-#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
@@ -61,7 +57,6 @@
 
 #include "arithmetic_evaluator.h"
 #include "builtin.h"
-#include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exec.h"
 #include "exec_internal.h"
@@ -651,17 +646,6 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
     }
     if (first < args.size()) {
         const std::string& program = args[first];
-        if (first == 0 && should_interpret_as_cjsh_script(program)) {
-            auto executable = cjsh_filesystem::resolve_cjsh_executable_path();
-            if (executable.empty()) {
-                executable = "cjsh";
-            }
-            args.insert(args.begin(), {std::move(executable), "--"});
-            if (config::is_posix_mode()) {
-                args.insert(args.begin() + 1, "--posix");
-            }
-            return set_last_status(shell->execute_command(std::move(args)));
-        }
         if (const auto function = resolve_function(program); function != functions.end()) {
             if (!command.traced) {
                 shell->trace_command(args, first);
@@ -715,151 +699,6 @@ int ShellScriptInterpreter::with_tree_command(size_t line, cjsh::FunctionRef<int
     }
 
     return action();
-}
-
-bool ShellScriptInterpreter::should_interpret_as_cjsh_script(const std::string& path) const {
-    if (path.empty()) {
-        return false;
-    }
-
-    // like other shells, never run a file from the current directory without a '/'.
-    const size_t last_slash = path.rfind('/');
-    if (last_slash == std::string::npos) {
-        return false;
-    }
-
-    struct stat st{};
-    if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
-        return false;
-    }
-
-    const std::string_view base = std::string_view(path).substr(last_slash + 1);
-    const bool is_cjsh_ext = base.size() > 5 && base[base.size() - 5] == '.' &&
-                             (base[base.size() - 4] == 'c' || base[base.size() - 4] == 'C') &&
-                             (base[base.size() - 3] == 'j' || base[base.size() - 3] == 'J') &&
-                             (base[base.size() - 2] == 's' || base[base.size() - 2] == 'S') &&
-                             (base[base.size() - 1] == 'h' || base[base.size() - 1] == 'H');
-    if (is_cjsh_ext) {
-        return access(path.c_str(), R_OK) == 0;
-    }
-
-    if (st.st_size < 2) {
-        return false;
-    }
-
-#if defined(__APPLE__)
-    const auto mtime_sec = st.st_mtimespec.tv_sec;
-    const auto mtime_nsec = st.st_mtimespec.tv_nsec;
-    const auto ctime_sec = st.st_ctimespec.tv_sec;
-    const auto ctime_nsec = st.st_ctimespec.tv_nsec;
-#else
-    const auto mtime_sec = st.st_mtim.tv_sec;
-    const auto mtime_nsec = st.st_mtim.tv_nsec;
-    const auto ctime_sec = st.st_ctim.tv_sec;
-    const auto ctime_nsec = st.st_ctim.tv_nsec;
-#endif
-
-    // Cache recent shebang inspections keyed by stat identity to avoid re-reading binaries.
-    struct ShebangCacheEntry {
-        std::string path;
-        dev_t dev = 0;
-        ino_t ino = 0;
-        off_t size = 0;
-        time_t mtime_s = 0;
-        long mtime_ns = 0;
-        time_t ctime_s = 0;
-        long ctime_ns = 0;
-        bool is_cjsh = false;
-    };
-    static constexpr size_t kCacheSize = 8;
-    static std::array<ShebangCacheEntry, kCacheSize> cache;
-    static size_t next_slot = 0;
-
-    for (const auto& entry : cache) {
-        if (entry.dev == st.st_dev && entry.ino == st.st_ino && entry.size == st.st_size &&
-            entry.mtime_s == mtime_sec && entry.mtime_ns == mtime_nsec &&
-            entry.ctime_s == ctime_sec && entry.ctime_ns == ctime_nsec && entry.path == path) {
-            return entry.is_cjsh ? (access(path.c_str(), R_OK) == 0) : false;
-        }
-    }
-
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        return false;
-    }
-    char header[512];
-    ssize_t nread = 0;
-    do {
-        nread = read(fd, header, sizeof(header));
-    } while (nread < 0 && errno == EINTR);
-
-    bool is_cjsh = false;
-    if (nread >= 2 && header[0] == '#' && header[1] == '!') {
-        std::string_view line(header + 2, static_cast<size_t>(nread - 2));
-        std::string long_line;
-        size_t newline = line.find('\n');
-        if (newline != std::string_view::npos) {
-            line = line.substr(0, newline);
-        } else if (static_cast<size_t>(nread) == sizeof(header)) {
-            long_line.assign(line);
-            char chunk[512];
-            for (;;) {
-                ssize_t more = 0;
-                do {
-                    more = read(fd, chunk, sizeof(chunk));
-                } while (more < 0 && errno == EINTR);
-                if (more <= 0) {
-                    break;
-                }
-                const std::string_view piece(chunk, static_cast<size_t>(more));
-                newline = piece.find('\n');
-                if (newline != std::string_view::npos) {
-                    long_line.append(piece.substr(0, newline));
-                    break;
-                }
-                long_line.append(piece);
-            }
-            line = long_line;
-        }
-        cjsh_filesystem::safe_close(fd);
-        auto next_word = [&](size_t& pos) -> std::string_view {
-            while (pos < line.size() && std::isspace(static_cast<unsigned char>(line[pos])) != 0) {
-                ++pos;
-            }
-            const size_t start = pos;
-            while (pos < line.size() && std::isspace(static_cast<unsigned char>(line[pos])) == 0) {
-                ++pos;
-            }
-            return line.substr(start, pos - start);
-        };
-        auto basename_of = [](std::string_view token) -> std::string_view {
-            const size_t slash = token.rfind('/');
-            return slash == std::string_view::npos ? token : token.substr(slash + 1);
-        };
-        size_t pos = 0;
-        std::string_view interpreter = next_word(pos);
-        if (basename_of(interpreter) == "env") {
-            while (true) {
-                const std::string_view candidate = next_word(pos);
-                if (candidate.empty()) {
-                    interpreter = {};
-                    break;
-                }
-                if (candidate.front() != '-') {
-                    interpreter = candidate;
-                    break;
-                }
-            }
-        }
-        is_cjsh = basename_of(interpreter) == "cjsh";
-    } else {
-        cjsh_filesystem::safe_close(fd);
-    }
-
-    cache[next_slot] = ShebangCacheEntry{path,       st.st_dev, st.st_ino,  st.st_size, mtime_sec,
-                                         mtime_nsec, ctime_sec, ctime_nsec, is_cjsh};
-    next_slot = (next_slot + 1) % kCacheSize;
-    return is_cjsh;
 }
 
 // wire arithmetic reads and writes to live variable scope. assignments update an

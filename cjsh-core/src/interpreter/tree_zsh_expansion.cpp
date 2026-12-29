@@ -176,7 +176,7 @@ std::string apply_zsh_modifier(std::string value, const syntax::ZshModifier& mod
             }
             break;
         case 'q':
-            if (!value.empty()) {
+            if (modifier.words || !value.empty()) {
                 value = cjsh_env::quote_backslash_value(value);
             }
             break;
@@ -624,7 +624,11 @@ std::string ExpansionEngine::zsh_modifiers(std::string value, std::string_view m
             const auto end = use_ifs ? value.find_first_of(separators, pos)
                                      : value.find(modifier.separator, pos);
             if (end == std::string::npos) {
-                result += apply(value.substr(pos));
+                // An empty value has no words. A final separator leaves a last empty word.
+                auto last = apply(value.substr(pos));
+                if (!value.empty()) {
+                    result += last;
+                }
                 break;
             }
             if (end != pos) {
@@ -753,9 +757,11 @@ size_t zsh_word_count(const ArrayFields& array, const std::vector<std::string>& 
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values,
                            bool quoted) {
     if (array.join || (quoted && array.join_quoted)) {
-        const auto separator = array.join
-                                   ? *array.join
-                                   : string_utils::first_character(cjsh_env::get_ifs_delimiters());
+        std::string ifs_storage;
+        const std::string_view separator =
+            array.join
+                ? *array.join
+                : string_utils::first_character(cjsh_env::get_ifs_delimiters_view(ifs_storage));
         values.assign(1, string_utils::join_strings(values, separator));
     }
     if (array.split_enabled) {

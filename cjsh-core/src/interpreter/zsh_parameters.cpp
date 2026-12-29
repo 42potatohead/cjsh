@@ -154,9 +154,6 @@ std::optional<std::string> VariableManager::zsh_table_value(const std::string& n
     }
     if (name == "functions_source") {
         const auto* interpreter = shell->get_interpreter();
-        if (!interpreter->has_function(key)) {
-            return std::nullopt;
-        }
         return interpreter->function_source(key);
     }
     if (name == "commands") {

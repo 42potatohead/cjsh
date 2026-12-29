@@ -1839,6 +1839,9 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
         value = "-1";
     }
     if (config::is_zsh_mode() && value == nullptr) {
+        if (name == "FPATH" && unset_dynamic_scalars_.count(name) == 0) {
+            return {ZshModules::function_directory, true};
+        }
         if (name == "ZSH_VERSION" && unset_dynamic_scalars_.count(name) == 0) {
             return {"5.9", true};
         }

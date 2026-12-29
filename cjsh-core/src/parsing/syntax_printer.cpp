@@ -689,8 +689,8 @@ std::string print_function_body(const Command& body, std::string_view source) {
     return printer.finish();
 }
 
-std::string print_list(const List& list, std::string_view source) {
-    Printer printer(source, false);
+std::string print_list(const List& list, std::string_view source, bool inline_text) {
+    Printer printer(source, inline_text);
     printer.list(list);
     return printer.finish();
 }

@@ -75,6 +75,12 @@ ic_private void history_load_file(history_t* h, const char* fname, long max_entr
     if (fname != NULL) {
         (void)history_set_filename(h, fname);
     }
+    if (h->session_lines != NULL && (max_entries == 0 || previous == NULL || h->fname == NULL ||
+                                     strcmp(previous, h->fname) != 0)) {
+        session_lines_free(h, h->session_lines);
+        h->session_lines = NULL;
+        h->view_revision++;
+    }
     mem_free(h->mem, previous);
 
     if (max_entries == 0) {

@@ -780,6 +780,27 @@ Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to k
   Each cleanup group temporarily sets its own flags. An explicit `unset` removes the selected flag.
   A command can return status 130 without interrupting the shell. In that case, `TRY_BLOCK_INTERRUPT` stays zero during cleanup.
 - A successful `cd` calls the `chpwd` function if it exists. Use `cd -q` to skip directory hooks.
+- Use `autoload -Uz name` to load a function from `fpath` on its first call.
+  The `-U` option suppresses aliases while the shell reads the file.
+  Use `autoload +X name` to load the definition without calling it.
+  Use `functions name` to display the definition or `unfunction name` to remove it.
+- Use `autoload -Uz add-zsh-hook` to load the bundled hook helper.
+  The default `fpath` includes `/usr/share/cjsh/functions` for built-in functions.
+  Prepend a directory to `fpath` to search it first.
+  Use `add-zsh-hook chpwd update` to register `update`.
+  Use `add-zsh-hook -d chpwd update` to remove it.
+  The `-D` option removes all matching names. The `-L` option lists the arrays.
+- Zsh mode calls each named hook before it reads the corresponding array.
+  It then calls each function in the array with the original status and arguments.
+  Each event has a separate array.
+    - `precmd_functions` runs before each primary prompt.
+    - `preexec_functions` receives the command line, a short form, and the full command.
+    - `chpwd_functions` runs after a directory change.
+    - `zshaddhistory_functions` receives the line with a final newline.
+      Return 1 to omit the entry or 2 to keep it only in the session.
+    - `zshexit_functions` runs after the exit trap.
+      A child shell calls `zshexit` and the array functions only when the child or its exit trap executes `exit`.
+      A child that completes normally still runs its own `EXIT` trap.
 - Array indexes start at one. Use `$a[1]` for the first element, `$a[-1]` for the last, and `$#a` for the element count.
 - Use `$a[2,4]` to select elements two through four. For a scalar, an index selects a character.
 - `${+name}` gives 1 for a set parameter, including an empty value. It gives 0 for an unset parameter.

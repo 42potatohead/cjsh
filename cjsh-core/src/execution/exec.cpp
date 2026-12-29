@@ -339,7 +339,7 @@ CommandExecutionPlan resolve_command_exec_plan(
     if (cjsh_env::exit_requested()) {
         status = read_exit_code_or(status);
     }
-    if (shell && trap_manager_has_active_exit_trap_for_current_pid()) {
+    if (shell) {
         status = shell->run_exit_trap(status);
     }
     (void)fflush(stdout);

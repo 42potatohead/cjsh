@@ -185,7 +185,7 @@ SCRIPT_CASES = {
          ':127\n'),
         ('true; - command -- echo hi 2>/dev/null; print ":$?"',
          ':127\n'),
-        ('true; - command echo -n hi 2>/dev/null; print ":$?"',
+        ('true; - command /bin/echo -n hi 2>/dev/null; print ":$?"',
          'hi:0\n'),
         ('true; - - echo hi 2>/dev/null; print ":$?"',
          'hi\n:0\n'),

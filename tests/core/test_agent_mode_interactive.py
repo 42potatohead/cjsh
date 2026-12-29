@@ -29,9 +29,11 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import re
 import shlex
+import signal
 import stat
 import struct
 import subprocess
@@ -243,7 +245,162 @@ class Session:
         raise AssertionError(f"missing quiet prompt in PTY output: {bytes(self.output)!r}")
 
 
+def control_executor(route: str, arguments: list[str]) -> None:
+    sys.stdin.read()
+    if route == "arguments":
+        print(json.dumps({"text": "arguments " + "".join(f"<{value}>" for value in arguments)}))
+    elif route == "logs":
+        print('[INFO] loading model\n{"level":"info"}\n{"text":"answer after logs"}')
+    elif route == "escaped":
+        print(json.dumps([{"command": f"touch {arguments[0]}\\ "}]))
+    elif route == "flood":
+        sys.stdout.write("x" * 6_000_000)
+    elif route in ("ignore", "detach"):
+        ready, interrupts = arguments
+        # A limit ends the process if the shell does not stop it.
+        limit = time.monotonic() + 30
+        executor = os.getpid()
+        if route == "detach":
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            if os.fork() == 0:
+                # A new session leaves the process group that the shell stops.
+                os.setsid()
+                signal.signal(signal.SIGINT, signal.SIG_IGN)
+        else:
+
+            def record(*_: object) -> None:
+                with open(interrupts, "a", encoding="utf-8") as log:
+                    log.write("interrupt\n")
+
+            signal.signal(signal.SIGINT, record)
+        if route == "ignore" or os.getsid(0) == os.getpid():
+            with open(ready + ".new", "w", encoding="utf-8") as marker:
+                marker.write(f"{executor} {os.getpid()}")
+            os.rename(ready + ".new", ready)
+        while time.monotonic() < limit:
+            time.sleep(0.02)
+
+
+def check_executor_control(binary: str, temp_dir: str) -> None:
+    home = os.path.join(temp_dir, "control")
+    os.mkdir(home)
+    ready = os.path.join(home, "ready")
+    interrupts = os.path.join(home, "interrupts")
+    escaped = os.path.join(home, "escaped")
+    helper = [sys.executable, os.path.abspath(__file__), "--executor"]
+    routes = {
+        "arguments": ["--name", "", "end"],
+        "logs": [],
+        "escaped": [escaped],
+        "flood": [],
+        "ignore": [ready, interrupts],
+        "detach": [ready, interrupts],
+    }
+    with open(os.path.join(home, ".cjshrc"), "w", encoding="utf-8") as rc_file:
+        for route, arguments in routes.items():
+            command = shlex.join([*helper, route, *arguments])
+            rc_file.write(
+                f"cjshopt agent-mode set --trigger-prefix ':{route} ' "
+                f"--command {shlex.quote(command)}\n"
+            )
+
+    def running(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    session = Session(binary, home, no_color=True)
+    try:
+        session.wait_for(PROMPT_INPUT_START)
+        for request, reply in (
+            (b":arguments show", b"arguments <--name><><end>"),
+            (b":logs show", b"answer after logs"),
+            (b":flood show", b"Executor output is larger than 4 MiB."),
+        ):
+            start = len(session.output)
+            session.enter_text(request)
+            session.wait_for_normalized(reply, timeout=15, start=start)
+            session.wait_for_quiet_prompt(start=start)
+
+        # The escaped space is a part of the file name.
+        start = len(session.output)
+        session.enter_text(b":escaped create")
+        session.wait_for(b"agent command:", start=start)
+        session.write(b"\t")
+        session.wait_for_normalized(f"cjsh> touch {escaped}".encode(), start=start)
+        session.write(b"\r")
+        session.wait_for_file(escaped + " ")
+        session.wait_for_quiet_prompt(start=start)
+
+        def start_executor(route: str) -> tuple[int, int]:
+            session.enter_text(f":{route} request".encode())
+            session.wait_for_file(ready)
+            with open(ready, encoding="utf-8") as marker:
+                executor, last = marker.read().split()
+            return int(executor), int(last)
+
+        # An ended executor keeps its process ID until the shell stops waiting for it.
+        def wait_for_exit(pid: int) -> None:
+            deadline = time.monotonic() + 15
+            while running(pid) and time.monotonic() < deadline:
+                session.pump(0.01)
+            if running(pid):
+                raise AssertionError("Ctrl+C did not end the wait for an executor")
+
+        def cancel(route: str, presses: int) -> float:
+            pid, last = start_executor(route)
+            pressed = len(session.output)
+            started = time.monotonic()
+            session.write(b"\x03")
+            session.wait_for_normalized(b"Stopping [", start=pressed)
+            if route == "ignore":
+                session.wait_for_file(interrupts)
+                if presses == 2:
+                    session.write(b"\x03")
+            wait_for_exit(pid)
+            elapsed = time.monotonic() - started
+            session.wait_for_quiet_prompt(start=pressed)
+            restored = normalize_terminal_output(bytes(session.output[pressed:]))
+            if not restored.rstrip().endswith(f"cjsh> :{route} request".encode()):
+                raise AssertionError(f"Ctrl+C did not restore the request: {restored!r}")
+            if route == "ignore":
+                with open(interrupts, encoding="utf-8") as log:
+                    received = log.read().splitlines()
+                if len(received) != 1:
+                    raise AssertionError(f"one Ctrl+C sent {len(received)} interrupts")
+                os.unlink(interrupts)
+            recovered = os.path.join(home, f"recovered-{route}-{presses}")
+            session.write(b"\x15")
+            session.run_command(f"touch {recovered}".encode())
+            session.wait_for_file(recovered)
+            if route == "detach":
+                os.kill(last, signal.SIGKILL)
+            os.unlink(ready)
+            return elapsed
+
+        # The executor gets time to clean up. A second press ends the wait.
+        graceful = cancel("ignore", 1)
+        forced = cancel("ignore", 2)
+        if forced > graceful / 2:
+            raise AssertionError(
+                f"a second Ctrl+C did not end the wait: {forced:.2f}s after {graceful:.2f}s"
+            )
+        cancel("detach", 1)
+    finally:
+        session.close()
+        if os.path.exists(ready):
+            with open(ready, encoding="utf-8") as leftover:
+                for pid in leftover.read().split():
+                    if running(int(pid)):
+                        os.kill(int(pid), signal.SIGKILL)
+
+
 def main() -> int:
+    if len(sys.argv) > 2 and sys.argv[1] == "--executor":
+        control_executor(sys.argv[2], sys.argv[3:])
+        return 0
     if len(sys.argv) != 2:
         print(f"usage: {sys.argv[0]} <cjsh>", file=sys.stderr)
         return 2
@@ -1067,6 +1224,8 @@ def main() -> int:
                 )
         finally:
             styled_session.close()
+
+        check_executor_control(sys.argv[1], temp_dir)
 
     print("Agent-mode interactive test passed.")
     return 0

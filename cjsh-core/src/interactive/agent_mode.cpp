@@ -122,6 +122,17 @@ std::string trim_copy(std::string value) {
     return std::string(first, last);
 }
 
+// Remove the blanks around a command. Keep a final blank that a backslash escapes.
+std::string trim_command(const std::string& command) {
+    std::string trimmed = trim_copy(command);
+    const size_t text_end = trimmed.find_last_not_of('\\') + 1;
+    const size_t command_end = command.find_last_not_of(" \t\n\v\f\r") + 1;
+    if ((trimmed.size() - text_end) % 2 != 0 && command_end < command.size()) {
+        trimmed += command[command_end];
+    }
+    return trimmed;
+}
+
 // A control byte other than newline and tab can hide text or change the terminal.
 bool has_unsafe_control(std::string_view text) {
     return prompt::caret_notation(text, true) != text;
@@ -138,6 +149,50 @@ class JsonCursor {
     JsonCursor(std::string_view input, size_t position) : input_(input), position_(position) {
     }
 
+    const std::string& error() const {
+        return error_;
+    }
+
+    // Report whether the bracket at the cursor opens JSON. Text such as "[INFO]" does not.
+    bool opens_json() {
+        while (true) {
+            const char open = input_[position_++];
+            skip_whitespace();
+            if (position_ >= input_.size()) {
+                return true;
+            }
+            const char next = input_[position_];
+            if (next == '"' || next == (open == '[' ? ']' : '}')) {
+                return true;
+            }
+            if (open == '{') {
+                return false;
+            }
+            if (next != '[' && next != '{') {
+                return skip_value(0);
+            }
+        }
+    }
+
+    // Move the cursor after one complete JSON value.
+    bool skip_json() {
+        return skip_value(0);
+    }
+
+    size_t position() const {
+        return position_;
+    }
+
+    bool parse_response(Response* response) {
+        if (!peek('[')) {
+            return parse_message_object(response);
+        }
+        return parse_suggestion_array(&response->suggestions) &&
+               (!response->suggestions.empty() ||
+                fail("executor JSON contained no non-empty commands"));
+    }
+
+   private:
     bool parse_suggestion_array(std::vector<Suggestion>* suggestions) {
         if (suggestions == nullptr || !consume('[')) {
             return fail("expected a JSON array");
@@ -163,10 +218,6 @@ class JsonCursor {
             skip_whitespace();
         }
         return fail("unterminated JSON array");
-    }
-
-    const std::string& error() const {
-        return error_;
     }
 
     bool parse_message_object(Response* response) {
@@ -243,14 +294,13 @@ class JsonCursor {
         return fail("response must contain a text or error field");
     }
 
-   private:
     bool add_suggestion(Suggestion& suggestion, std::vector<Suggestion>* suggestions) {
         if (has_unsafe_control(suggestion.command)) {
             return fail("a command contains a control character");
         }
         suggestion.description = prompt::caret_notation(suggestion.description, true);
         if (!trim_copy(suggestion.command).empty() && suggestions->size() < kMaxSuggestions) {
-            suggestion.command = trim_copy(std::move(suggestion.command));
+            suggestion.command = trim_command(suggestion.command);
             suggestion.description = trim_copy(std::move(suggestion.description));
             suggestions->push_back(std::move(suggestion));
         }
@@ -517,8 +567,9 @@ class JsonCursor {
     std::string error_;
 };
 
-std::optional<size_t> find_json_start(const std::string& output, std::string_view delimiters) {
-    size_t line_start = 0;
+// Find the first line at or after line_start that starts with one of the delimiters.
+std::optional<size_t> find_json_start(const std::string& output, std::string_view delimiters,
+                                      size_t line_start) {
     while (line_start <= output.size()) {
         size_t candidate = line_start;
         while (
@@ -537,6 +588,37 @@ std::optional<size_t> find_json_start(const std::string& output, std::string_vie
         line_start = newline + 1;
     }
     return std::nullopt;
+}
+
+// Parse the first complete response. Skip log lines, and JSON that is not a response.
+bool find_response(const std::string& output, std::string_view delimiters, Response* response,
+                   std::string* error) {
+    size_t from = 0;
+    while (const auto start = find_json_start(output, delimiters, from)) {
+        size_t end = *start;
+        if (JsonCursor(output, *start).opens_json()) {
+            JsonCursor cursor(output, *start);
+            Response parsed;
+            if (cursor.parse_response(&parsed)) {
+                *response = std::move(parsed);
+                error->clear();
+                return true;
+            }
+            *error = cursor.error();
+            // The lines after malformed JSON can be a part of it. Do not read them separately.
+            JsonCursor value(output, *start);
+            if (!value.skip_json()) {
+                return false;
+            }
+            end = value.position();
+        }
+        const size_t newline = output.find('\n', end);
+        if (newline == std::string::npos) {
+            break;
+        }
+        from = newline + 1;
+    }
+    return false;
 }
 
 bool has_prefix_executor() {
@@ -675,6 +757,12 @@ class ScopedWaitingStatus {
         (void)ic_current_loop_refresh_status();
     }
 
+    void show_stopping() {
+        action_ = "Stopping [";
+        last_frame_ = -1;
+        advance();
+    }
+
     void advance() {
         const auto elapsed = std::chrono::steady_clock::now() - started_at_;
         const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(elapsed).count();
@@ -688,7 +776,7 @@ class ScopedWaitingStatus {
         }
         last_frame_ = frame;
 
-        const std::string label = "Running [" + std::to_string(seconds) + "s]: " + command_display_;
+        const std::string label = action_ + std::to_string(seconds) + "s]: " + command_display_;
         const auto character_count = std::count_if(
             label.begin(), label.end(), [](unsigned char ch) { return (ch & 0xC0) != 0x80; });
         std::ostringstream message;
@@ -731,6 +819,7 @@ class ScopedWaitingStatus {
    private:
     const std::chrono::steady_clock::time_point started_at_{std::chrono::steady_clock::now()};
     int64_t last_frame_{-1};
+    std::string action_{"Running ["};
     std::string command_display_;
 };
 
@@ -805,11 +894,13 @@ bool run_agent(bool require_prefix) {
         ScopedWaitingStatus waiting_status(resolved->executor->command_display);
         output = exec_utils::execute_command_vector_for_output_with_progress(
             executor_args, [&waiting_status] { waiting_status.advance(); }, kWaitingFrameIntervalMs,
-            [&request_cancelled, &typeahead] {
-                if (!request_cancelled) {
-                    request_cancelled = agent_interrupt_requested(&typeahead);
+            [&waiting_status, &request_cancelled, &typeahead] {
+                const bool interrupted = agent_interrupt_requested(&typeahead);
+                if (interrupted && !request_cancelled) {
+                    request_cancelled = true;
+                    waiting_status.show_stopping();
                 }
-                return request_cancelled;
+                return interrupted;
             },
             final_prompt);
     }
@@ -822,7 +913,8 @@ bool run_agent(bool require_prefix) {
     }
     Response response;
     std::string parse_error;
-    const bool parsed = parse_response(output.output, &response, &parse_error);
+    const bool parsed =
+        !output.output_limit_reached && parse_response(output.output, &response, &parse_error);
     const bool opens_menu = output.success && parsed && response.type == ResponseType::Suggestions;
     const bool replay_keys = output.success && parsed && response.type == ResponseType::Text;
     constexpr const char* kDroppedKeys = "agent mode discarded pending keys";
@@ -837,6 +929,12 @@ bool run_agent(bool require_prefix) {
         if (keys_dropped && !opens_menu) {
             g_pending_warning = kDroppedKeys;
         }
+    }
+    if (output.output_limit_reached) {
+        return print_agent_message(
+            "Executor output is larger than " +
+                std::to_string(exec_utils::kMaxExecutorOutput / (size_t{1024} * 1024)) + " MiB.",
+            true);
     }
     if (!output.success) {
         std::string message =
@@ -997,14 +1095,25 @@ int set_executor(const std::vector<std::string>& args) {
     std::optional<std::string> command_text;
     std::optional<std::string> system_prompt;
     std::optional<std::string> trigger_prefix;
+    const std::array<std::pair<std::string, std::optional<std::string>*>, 3> options{
+        {{"--command", &command_text},
+         {"--system-prompt", &system_prompt},
+         {"--trigger-prefix", &trigger_prefix}}};
     for (size_t i = 2; i < args.size(); ++i) {
         const std::string& arg = args[i];
-        if (arg == "--command" || arg.rfind("--command=", 0) == 0) {
-            command_text = option_value(args, &i, "--command");
-        } else if (arg == "--system-prompt" || arg.rfind("--system-prompt=", 0) == 0) {
-            system_prompt = option_value(args, &i, "--system-prompt");
-        } else if (arg == "--trigger-prefix" || arg.rfind("--trigger-prefix=", 0) == 0) {
-            trigger_prefix = option_value(args, &i, "--trigger-prefix");
+        const auto* const option =
+            std::find_if(options.begin(), options.end(), [&](const auto& candidate) {
+                return arg == candidate.first || arg.rfind(candidate.first + "=", 0) == 0;
+            });
+        if (option != options.end()) {
+            *option->second = option_value(args, &i, option->first);
+            if (!option->second->has_value()) {
+                print_error({ErrorType::INVALID_ARGUMENT,
+                             "agent-mode",
+                             option->first + " requires a value",
+                             {"Use 'cjshopt agent-mode --help' for usage."}});
+                return 1;
+            }
         } else {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "agent-mode",
@@ -1029,7 +1138,7 @@ int set_executor(const std::vector<std::string>& args) {
         return 1;
     }
     std::vector<std::string> parsed_command = cjsh_env::parse_shell_command(*command_text);
-    if (parsed_command.empty()) {
+    if (parsed_command.empty() || parsed_command.front().empty()) {
         print_error({ErrorType::INVALID_ARGUMENT, "agent-mode", "executor command is empty", {}});
         return 1;
     }
@@ -1186,24 +1295,10 @@ bool parse_response(const std::string& output, Response* response, std::string* 
         return false;
     }
     *response = {};
-    auto start = find_json_start(output, "[{");
-    if (!start.has_value()) {
-        set_parse_error(error_message,
-                        "executor output did not contain a JSON array or object at line start");
-        return false;
-    }
-    if (output[*start] == '[') {
-        return parse_suggestions(output, &response->suggestions, error_message);
-    }
-    JsonCursor cursor(output, *start);
-    Response parsed;
-    if (!cursor.parse_message_object(&parsed)) {
-        set_parse_error(error_message, cursor.error());
-        return false;
-    }
-    *response = std::move(parsed);
-    set_parse_error(error_message, "");
-    return true;
+    std::string error = "executor output did not contain a JSON array or object at line start";
+    const bool found = find_response(output, "[{", response, &error);
+    set_parse_error(error_message, error);
+    return found;
 }
 
 bool parse_suggestions(const std::string& output, std::vector<Suggestion>* suggestions,
@@ -1213,26 +1308,12 @@ bool parse_suggestions(const std::string& output, std::vector<Suggestion>* sugge
         return false;
     }
     suggestions->clear();
-    auto start = find_json_start(output, "[");
-    if (!start.has_value()) {
-        set_parse_error(error_message,
-                        "executor output did not contain a JSON array at line start");
-        return false;
-    }
-    JsonCursor cursor(output, *start);
-    if (!cursor.parse_suggestion_array(suggestions)) {
-        set_parse_error(error_message, cursor.error());
-        suggestions->clear();
-        return false;
-    }
-    if (suggestions->empty()) {
-        set_parse_error(error_message, "executor JSON contained no non-empty commands");
-        return false;
-    }
-    if (error_message != nullptr) {
-        error_message->clear();
-    }
-    return true;
+    std::string error = "executor output did not contain a JSON array at line start";
+    Response response;
+    const bool found = find_response(output, "[", &response, &error);
+    *suggestions = std::move(response.suggestions);
+    set_parse_error(error_message, error);
+    return found;
 }
 
 void disable_for_startup() {

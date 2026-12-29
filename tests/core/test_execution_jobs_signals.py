@@ -245,15 +245,17 @@ wait "$p"; echo parent=$?
                                  ("retained=127\nparent=17\n", "", 0))
 
     def test_wait_returns_after_trapped_signal(self) -> None:
-        trap = 'me=$$; trap "echo trap" USR1; (sleep 0.3; kill -USR1 $me) & sleep 2 >/dev/null 2>&1 & '
+        # The sleep is much longer than the limit, so a slow host does not look like a full wait.
+        trap = 'me=$$; trap "echo trap" USR1; (sleep 0.3; kill -USR1 $me) & sleep 8 >/dev/null 2>&1 & '
         expected = f"trap\nwait={128 + signal.SIGUSR1}\n"
         for dialect in DIALECTS:
             for waiter in ("wait $!", "wait", "wait -n"):
                 with self.subTest(waiter=waiter, dialect=dialect):
-                    result, elapsed = self.run_shell(trap + waiter + "; echo wait=$?", dialect)
+                    result, elapsed = self.run_shell(
+                        trap + waiter + "; echo wait=$?; kill $!", dialect)
                     self.assertEqual((result.stdout, result.stderr, result.returncode),
                                      (expected, "", 0))
-                    self.assertLess(elapsed, 1.5)
+                    self.assertLess(elapsed, 5)
 
     def test_signal_ends_a_wait_for_input(self) -> None:
         fifo = self.root / "fifo"

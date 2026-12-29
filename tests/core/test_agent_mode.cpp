@@ -324,6 +324,58 @@ bool test_rejects_invalid_responses() {
     return true;
 }
 
+bool test_finds_response_after_other_output() {
+    agent_mode::Response response;
+    std::string error;
+    for (const char* output : {
+             "[INFO] loading model\n[{\"command\":\"pwd\"}]",
+             "[2026-12-28 08:00:00] start\n[1/3] fetch\n[[debug]] x\n[{\"command\":\"pwd\"}]\n",
+             "{progress} 10%\n[1] 4242\n[]\n{\"command\":\"pwd\"}",
+             "{\"level\":\"info\",\"at\":[1,2]}\n[{\"command\":\"pwd\"}]\n{\"usage\":12}",
+             "{\"level\":\"info\",\n\"detail\":\n{\"command\":\"rm x\"}}\n[{\"command\":\"pwd\"}]",
+         }) {
+        if (!expect(agent_mode::parse_response(output, &response, &error) && error.empty() &&
+                        response.suggestions.size() == 1 &&
+                        response.suggestions.front().command == "pwd",
+                    "log lines before the response must not hide it")) {
+            return false;
+        }
+    }
+    // The objects inside a malformed or unsafe array are not separate responses.
+    for (const char* output : {
+             "[\n{\"command\":\"pwd\"},\n{\"command\" 42}\n]",
+             "[\n{\"command\":\"pwd\"},\n{\"command\":\"ls\"}",
+             "[\n{\"command\":\"pwd\"},\n{\"command\":\"echo \\u001b[2J\"}\n]",
+         }) {
+        if (!expect(!agent_mode::parse_response(output, &response, &error) && !error.empty() &&
+                        response.suggestions.empty(),
+                    "a rejected array must not supply one of its objects")) {
+            return false;
+        }
+    }
+    std::vector<agent_mode::Suggestion> suggestions;
+    return expect(!agent_mode::parse_response("[INFO] no response", &response, &error) &&
+                      error.find("did not contain") != std::string::npos,
+                  "output with only log lines should report a missing response") &&
+           expect(agent_mode::parse_suggestions("[INFO] start\n[{\"command\":\"pwd\"}]",
+                                                &suggestions) &&
+                      suggestions.size() == 1,
+                  "the suggestion parser should skip log lines");
+}
+
+bool test_keeps_escaped_final_space() {
+    agent_mode::Response response;
+    const auto command_is = [&](const char* output, const char* expected) {
+        return expect(agent_mode::parse_response(output, &response) &&
+                          response.suggestions.size() == 1 &&
+                          response.suggestions.front().command == expected,
+                      "trimming must keep the meaning of a suggested command");
+    };
+    return command_is(R"([{"command":"  touch a\\  "}])", R"(touch a\ )") &&
+           command_is(R"([{"command":"echo a\\\\  "}])", R"(echo a\\)") &&
+           command_is(R"([{"command":"echo a\\\\\\ \n"}])", R"(echo a\\\ )");
+}
+
 bool test_control_characters() {
     agent_mode::Response response;
     std::string error;
@@ -508,6 +560,52 @@ bool test_capture_child_exception_status() {
                   "capture rejects an empty command vector");
 }
 
+// The executor and its children ignore SIGINT, so only a forced stop can end them.
+bool test_cancellation_stops_executor_that_ignores_interrupt() {
+    char ready_file[] = "cjsh-ignore-ready.XXXXXX";
+    const int fd = mkstemp(ready_file);
+    if (!expect(fd >= 0, "create a file for an executor that ignores SIGINT")) {
+        return false;
+    }
+    (void)close(fd);
+
+    bool requested = false;
+    const auto started = std::chrono::steady_clock::now();
+    const auto result = exec_utils::execute_command_vector_for_output_with_progress(
+        {"/bin/sh", "-c", "trap '' INT; printf ready > \"$1\"; sleep 30", "capture-test",
+         ready_file},
+        [] {}, 1,
+        [&] {
+            std::ifstream readiness(ready_file);
+            const bool ready = readiness.peek() == 'r';
+            return ready && !std::exchange(requested, ready);
+        });
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    (void)unlink(ready_file);
+    return expect(!result.success && elapsed < std::chrono::seconds(15),
+                  "one cancellation request must stop an executor that ignores SIGINT");
+}
+
+bool test_executor_output_limits() {
+    constexpr size_t limit = exec_utils::kMaxExecutorOutput;
+    const std::string count = std::to_string(limit + limit / 2);
+    const std::string flood = "head -c " + count + " /dev/zero | tr '\\0' x";
+    const auto large =
+        exec_utils::execute_command_vector_for_output_with_progress({"/bin/sh", "-c", flood}, {});
+    if (!expect(large.output_limit_reached && !large.success && large.output.size() <= limit,
+                "capture must stop at the limit for standard output")) {
+        return false;
+    }
+    const auto diagnostics = exec_utils::execute_command_vector_for_output_with_progress(
+        {"/bin/sh", "-c", "{ " + flood + "; printf newest; } >&2; printf answer"}, {});
+    const std::string& errors = diagnostics.error_output;
+    return expect(diagnostics.success && !diagnostics.output_limit_reached &&
+                      diagnostics.output == "answer",
+                  "large diagnostics must not fail a valid executor") &&
+           expect(errors.size() == limit && errors.substr(errors.size() - 7) == "xnewest",
+                  "capture must keep the newest diagnostics up to the limit");
+}
+
 bool test_literal_control_display() {
     const std::string text = u8"café\t\u0085\n";
     return expect(prompt::caret_notation(text, true) == u8"café\t<85>\n",
@@ -535,6 +633,22 @@ bool test_configuration_validation_and_state() {
                          "set should reject a whitespace-only command");
     ok &= expect_command({"agent-mode", "set", "--command", "''"}, 1,
                          "set should reject a command that tokenizes to no executable");
+    ok &= expect_command({"agent-mode", "set", "--command", "'' true"}, 1,
+                         "set should reject an empty executable name");
+    ok &= expect(cjsh_env::parse_shell_command("tool --name '' \"\" end") ==
+                     std::vector<std::string>({"tool", "--name", "", "", "end"}),
+                 "a configured command keeps its empty arguments");
+    for (const auto& arguments :
+         std::vector<std::vector<std::string>>{{"--command"},
+                                               {"--command", "true", "--trigger-prefix"},
+                                               {"--command=true", "--system-prompt"}}) {
+        std::vector<std::string> command = {"agent-mode", "set"};
+        command.insert(command.end(), arguments.begin(), arguments.end());
+        ok &= expect_command(command, 1, "set should reject an option without its value");
+        ok &= expect(capture_command_output({"agent-mode", "status"}).find("Executors: none") !=
+                         std::string::npos,
+                     "a rejected option must not change the executors");
+    }
     ok &= expect_command({"agent-mode", "set", "--command", "true", "--trigger-prefix", ""}, 1,
                          "set should reject an empty trigger prefix");
     ok &=
@@ -735,12 +849,17 @@ int main() {
         {"parser edge cases", test_parser_edge_cases},
         {"response types", test_response_types},
         {"invalid responses", test_rejects_invalid_responses},
+        {"response after other output", test_finds_response_after_other_output},
+        {"escaped final space", test_keeps_escaped_final_space},
         {"control characters", test_control_characters},
         {"literal control display", test_literal_control_display},
         {"executor stream capture", test_executor_stream_capture},
         {"executor progress and cancellation", test_executor_progress_and_cancellation},
         {"cancellation stops descendants", test_cancellation_stops_descendants},
         {"cancellation after executor exit", test_cancellation_after_executor_exit},
+        {"cancellation of an executor that ignores SIGINT",
+         test_cancellation_stops_executor_that_ignores_interrupt},
+        {"executor output limits", test_executor_output_limits},
         {"spawned output capture", test_spawned_output_capture},
         {"capture child exception status", test_capture_child_exception_status},
         {"configuration validation and state", test_configuration_validation_and_state},

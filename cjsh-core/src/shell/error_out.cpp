@@ -38,9 +38,9 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
+#include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "interpreter.h"
 #include "prompt.h"
@@ -223,31 +223,15 @@ void append_error_log(const ErrorInfo& error) {
         return;
     }
 
-    std::filesystem::path path(log_path);
-    std::error_code ec;
-    std::filesystem::path parent = path.parent_path();
-    if (!parent.empty()) {
-        (void)std::filesystem::create_directories(parent, ec);
+    const std::filesystem::path path(log_path);
+    const auto parent = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
+    const auto directory =
+        cjsh_filesystem::open_storage_directory(parent, cjsh_filesystem::DirectoryMode::Create);
+    const auto file = cjsh_filesystem::open_storage_file(directory.get(), path.filename(),
+                                                         O_WRONLY | O_APPEND | O_CREAT, true);
+    if (file.get() >= 0) {
+        (void)cjsh_filesystem::write_all(file.get(), build_error_log_message(error));
     }
-
-    const int fd =
-        open(log_path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) {
-        return;
-    }
-    const std::string message = build_error_log_message(error);
-    size_t written = 0;
-    while (written < message.size()) {
-        const ssize_t n = write(fd, message.data() + written, message.size() - written);
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            break;
-        }
-        written += static_cast<size_t>(n);
-    }
-    (void)close(fd);
 }
 
 const char* severity_to_color(ErrorSeverity severity) {

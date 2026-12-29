@@ -15,7 +15,15 @@ const terminal = new Terminal({
   cursorBlink: !matchMedia("(prefers-reduced-motion: reduce)").matches,
   minimumContrastRatio: 4.5,
   screenReaderMode: true,
-  theme: { background: "#151517", foreground: "#fafafa", cursor: "#90a5ff" },
+  // Match the recordings from tools/demos/render.py.
+  theme: {
+    background: "#12162f", foreground: "#dfe3f5", cursor: "#ffd84d", cursorAccent: "#12162f",
+    selectionBackground: "#3a4170",
+    black: "#3a4170", red: "#ff6f7d", green: "#6fdc8c", yellow: "#ffd84d",
+    blue: "#7d95ff", magenta: "#d58bff", cyan: "#6fdde3", white: "#dfe3f5",
+    brightBlack: "#6d76a8", brightRed: "#ff8f9a", brightGreen: "#9af0ae", brightYellow: "#ffe88a",
+    brightBlue: "#a3b4ff", brightMagenta: "#e3b0ff", brightCyan: "#9deef2", brightWhite: "#ffffff",
+  },
 })
 const fit = new FitAddon()
 terminal.loadAddon(fit)

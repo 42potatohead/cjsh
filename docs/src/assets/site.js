@@ -58,7 +58,8 @@ if (showcase) {
   const earlier = showcase.querySelector(".scroll-left")
   const more = showcase.querySelector(".scroll-right")
   const caption = showcase.querySelector(".demo-info p")
-  let selected = showcase.querySelector("input:checked")
+  const title = showcase.querySelector("figcaption")
+  let selected = tabs.querySelector("input:checked")
   let paused = reducedMotion.matches
   // Start paused recordings on a frame that shows the command.
   let position = paused ? Number(selected.dataset.poster) : 0
@@ -84,10 +85,11 @@ if (showcase) {
   }
 
   function prepareRecording() {
+    // Pause before the seek. Chromium can paint the first frame after a seek in a running animation.
+    updatePlayback()
     for (const animation of terminal.contentDocument.getAnimations()) {
       animation.currentTime = position
     }
-    updatePlayback()
   }
 
   terminal.addEventListener("load", prepareRecording)
@@ -96,11 +98,22 @@ if (showcase) {
   tabs.addEventListener("change", event => {
     selected = event.target
     selected.labels[0].scrollIntoView({ block: "nearest", inline: "nearest" })
+    title.textContent = selected.labels[0].textContent.trim()
     caption.querySelector("span").textContent = selected.dataset.description
     caption.querySelector("a").href = selected.dataset.guide
     position = paused ? Number(selected.dataset.poster) : 0
     terminal.setAttribute("aria-label", selected.dataset.description)
     terminal.data = selected.dataset.recording
+  })
+
+  // Each key shows its number. The number selects a recording while the key bar has focus.
+  tabs.addEventListener("keydown", event => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    const choice = tabs.querySelectorAll("input")[event.key - 1]
+    if (!choice) return
+    event.preventDefault()
+    choice.focus()
+    choice.click()
   })
 
   playback.addEventListener("click", () => {

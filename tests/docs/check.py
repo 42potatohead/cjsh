@@ -2,10 +2,14 @@
 
 import json
 import re
+import sys
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
+
+sys.path.insert(0, "docs/hooks")
+from reference import comparison
 
 root = Path("docs/site").resolve()
 isocline_url = "https://github.com/cjshell/isocline"
@@ -75,6 +79,23 @@ if (root / "metrics").exists():
     for name in ("posix", "bash", "native", "bash-match", "vs-bash", "vs-zsh", "vs-fish"):
         badge = json.loads((root / "metrics" / f"{name}.json").read_text())
         assert badge["schemaVersion"] == 1 and badge["message"] in compatibility.get_text(), name
+
+sample = """### Median elapsed time in milliseconds
+
+| Task | cjsh | Bash | Zsh |
+| --- | ---: | ---: | ---: |
+| Start | 2.00 | 6.00 | 4.00 |
+| Loop | 1.00 | 3.00 | 2.00 |
+| **Speedup** | 1.00× | 3.00× | 2.00× |
+
+[Download](samples.csv)
+"""
+assert comparison(sample) == {"tasks": 2, "ratios": [("cjsh", 1), ("Zsh", 2), ("Bash", 3)], "slowest": 3}
+bars = home.select(".bars tbody tr")
+assert bool(bars) == (root / "metrics").exists(), "Show the comparison only with measurements."
+for bar in bars:
+    ratio = bar.select_one("td").get_text(strip=True)
+    assert ratio in compatibility.get_text(), ratio
 
 index = json.loads((root / "search/search_index.json").read_text())
 locations = {doc["location"] for doc in index["docs"]}

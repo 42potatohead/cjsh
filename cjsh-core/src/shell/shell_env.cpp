@@ -73,7 +73,6 @@ extern "C" char** environ;
 #include "builtin.h"
 #include "cjsh_filesystem.h"
 #include "command_command.h"
-#include "command_line_utils.h"
 #include "error_out.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
@@ -89,6 +88,7 @@ extern "C" char** environ;
 #include "string_utils.h"
 #include "syntax_parser.h"
 #include "version_command.h"
+#include "word_scanner.h"
 #include "zsh_text.h"
 
 // bridge shell-visible variables, the inherited process environment, and parser
@@ -1298,7 +1298,7 @@ void apply_env_assignments(
 }
 
 std::vector<std::string> parse_shell_command(const std::string& command) {
-    return command_line_utils::tokenize_shell_words(command);
+    return syntax::split_words(command, true);
 }
 
 // provide mutable, null-terminated strings for exec APIs without borrowing the

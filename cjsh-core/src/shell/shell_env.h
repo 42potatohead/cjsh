@@ -278,6 +278,7 @@ void apply_env_assignments(const std::vector<std::pair<std::string, std::string>
 // Bash runs a command without the assignment, and Zsh stops it.
 bool remove_readonly_assignments(std::vector<std::pair<std::string, std::string>>& env_assignments,
                                  bool has_command);
+// Split a configured command into its arguments. An argument, also the first, can be empty.
 std::vector<std::string> parse_shell_command(const std::string& command);
 std::vector<char*> build_exec_argv(const std::vector<std::string>& args);
 

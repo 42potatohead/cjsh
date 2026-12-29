@@ -132,10 +132,13 @@ bool VariableManager::has_zsh_parameter_binding(const std::string& name) const {
 }
 
 bool VariableManager::zsh_association(const std::string& name) const {
-    if (!config::is_zsh_mode() || !shell || is_local_variable(name)) {
+    if (!config::is_zsh_mode() || !shell) {
         return false;
     }
-    const auto kind = shell->zsh.modules.parameter(name);
+    auto kind = shell->zsh.modules.parameter(name, false);
+    if (kind == ZshModules::Parameter::Autoload && !is_local_variable(name)) {
+        kind = shell->zsh.modules.parameter(name);
+    }
     return (kind == ZshModules::Parameter::Association ||
             kind == ZshModules::Parameter::ReadonlyAssociation) &&
            !has_zsh_parameter_binding(name);
@@ -154,9 +157,6 @@ std::optional<std::string> VariableManager::zsh_table_value(const std::string& n
     }
     if (name == "functions_source") {
         const auto* interpreter = shell->get_interpreter();
-        if (!interpreter->has_function(key)) {
-            return std::nullopt;
-        }
         return interpreter->function_source(key);
     }
     if (name == "commands") {

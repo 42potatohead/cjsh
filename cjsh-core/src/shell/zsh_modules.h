@@ -42,6 +42,7 @@ class Shell;
 
 class ZshModules {
    public:
+    static constexpr const char* function_directory = "/usr/share/cjsh/functions";
     using Features = std::set<std::string_view>;
     static std::vector<std::string_view> math_features();
     struct MathState {

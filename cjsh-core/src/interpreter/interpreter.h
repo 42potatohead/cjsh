@@ -166,6 +166,8 @@ class ShellScriptInterpreter {
     std::vector<std::string> get_function_names() const;
     std::optional<std::string> zsh_function_body(const std::string& name) const;
     bool set_zsh_function(const std::string& name, const std::string& body);
+    bool zsh_autoload_pending(const std::string& name) const;
+    int zsh_functions_command(const std::vector<std::string>& args);
     std::optional<std::string> get_function_definition_text(const std::string& name) const;
     int invoke_function(const std::vector<std::string>& args);
 
@@ -310,6 +312,7 @@ class ShellScriptInterpreter {
     int run_pipeline(const std::vector<Command>& cmds);
 
     function_evaluator::FunctionMap::const_iterator resolve_function(const std::string& name) const;
+    bool load_zsh_function(const std::string& name, const std::vector<std::string>& parameters);
     int execute_function_call(const function_evaluator::FunctionMap::value_type& function,
                               std::vector<std::string> parameters);
     int assign_array_values(const std::string& name,

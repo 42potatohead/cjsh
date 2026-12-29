@@ -451,6 +451,14 @@ int ShellScriptInterpreter::execute_function_call(
                                InterpreterError::Kind::Nesting);
     }
 
+    if (!function.second->autoload_flags.empty()) {
+        const std::string name = function.first;
+        if (!load_zsh_function(name, parameters)) {
+            return set_last_status(1);
+        }
+        return execute_function_call(*functions.find(name), std::move(parameters));
+    }
+
     // keep the active definition alive if the body unsets or redefines itself.
     const auto function_definition = function.second;
     std::optional<config::ScopedDialect> sticky_dialect_scope;
@@ -1396,6 +1404,10 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
     if (it == functions.end() || !it->second || !it->second->tree_source) {
         return std::nullopt;
     }
+    if (!it->second->autoload_flags.empty()) {
+        return name + " () {\n\t# undefined\n\tbuiltin autoload -" + it->second->autoload_flags +
+               "\n}";
+    }
     const auto& body = it->second->tree_list->items.front().and_or.pipelines.front().commands;
     return syntax::print_function(
         config::is_zsh_mode() ? cjsh_env::quote_reusable_value(name) : name, body.front(),
@@ -1407,6 +1419,10 @@ std::optional<std::string> ShellScriptInterpreter::zsh_function_body(
     const auto it = functions.find(name);
     if (it == functions.end() || !it->second || !it->second->tree_source) {
         return std::nullopt;
+    }
+    if (!it->second->autoload_flags.empty()) {
+        return it->second->autoload_flags.find('U') == std::string::npos ? "builtin autoload -X"
+                                                                         : "builtin autoload -XU";
     }
     const auto& body =
         it->second->tree_list->items.front().and_or.pipelines.front().commands.front();

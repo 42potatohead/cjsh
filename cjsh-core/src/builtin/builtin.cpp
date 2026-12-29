@@ -65,6 +65,7 @@
 #include "help_command.h"
 #include "history_command.h"
 #include "hook_command.h"
+#include "interpreter.h"
 #include "job_control_commands.h"
 #include "local_command.h"
 #include "loop_control_commands.h"
@@ -261,8 +262,24 @@ int invoke_help_builtin(Built_ins& self, const std::vector<std::string>& args) {
     return ::help_command(args, &self);
 }
 
+int zsh_functions(Built_ins& state, const std::vector<std::string>& args) {
+    if ((args.front() == "autoload" &&
+         builtin_handle_help(args, {"Usage: autoload [-Uzk] [+X] FUNCTION ...",
+                                    "Load a function from fpath on its first call.",
+                                    "Use +X to load the definition now."})) ||
+        (args.front() == "functions" &&
+         builtin_handle_help(args, {"Usage: functions [-m] [FUNCTION ...]",
+                                    "List function definitions. Use -m to match patterns."})) ||
+        (args.front() == "unfunction" &&
+         builtin_handle_help(args, {"Usage: unfunction [-m] FUNCTION ...",
+                                    "Remove functions. Use -m to match patterns."}))) {
+        return 0;
+    }
+    return BuiltinDispatch::owner_shell(state)->get_interpreter()->zsh_functions_command(args);
+}
+
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 90> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -284,6 +301,7 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
      },
      kFlagNone},
     {"approot", &BuiltinDispatch::invoke_approot, kFlagPosixRestricted},
+    {"autoload", &zsh_functions, kFlagZsh},
     {"bg", [](Built_ins&, const std::vector<std::string>& a) { return ::bg_command(a); },
      kFlagNone},
     {"bind",
@@ -374,6 +392,7 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::declare_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagZsh},
+    {"functions", &zsh_functions, kFlagZsh},
     {"generate-completions",
      [](Built_ins& s,
         const std::vector<std::string>&
@@ -493,6 +512,7 @@ constexpr std::array<BuiltinEntry, 87> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::unalias_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagNone},
+    {"unfunction", &zsh_functions, kFlagZsh},
     {"unset",
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::unset_command(a, BuiltinDispatch::owner_shell(s)); },

@@ -933,7 +933,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
     Command single_stage;
     std::vector<Command> pipeline_stages(stage_count > 1 ? stage_count : 0);
     Command* const stages = stage_count == 1 ? &single_stage : pipeline_stages.data();
-    const auto prepare_stage = [&](Command& prepared, size_t i, size_t stage_line) -> int {
+    const auto prepare_stage = [&](Command& prepared, size_t i, size_t stage_line,
+                                   Command::ConnectPipes connect) -> int {
         const auto& stage = pipeline.commands[i];
         ActiveLineScope line_scope(stage_line + 1, source, stage.span.begin);
         if (tracks_bash_command_ && stage_count > 1 && stage.kind == syntax::CommandKind::Simple &&
@@ -944,6 +945,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         try {
             prepared.zsh_simple_command =
                 config::is_zsh_mode() && stage.kind == syntax::CommandKind::Simple;
+            const bool words_first = config::is_zsh_mode() && stage_count > 1;
+            if (!words_first) {
+                connect(prepared);
+            }
             std::optional<TreeNode> deferred_node;
             bool redirections_first = false;
             using Prefix = VariableManager::ZshCommandScope;
@@ -994,7 +999,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     prepared.original_text =
                         source.substr(stage.span.begin, stage.span.end - stage.span.begin);
                 }
-                deferred_node = node;
+                if (words_first && stage.kind == syntax::CommandKind::Simple &&
+                    stage.redirections.empty() && !stage.assignments.empty()) {
+                    const int status = run_tree_node(node);
+                    prepared.tree_action = [status](Command&) { return status; };
+                } else {
+                    deferred_node = node;
+                }
             } else {
                 // XCU 2.9.1 applies redirections before the assignments. Zsh also needs the
                 // expanded words to distinguish a bare command modifier from a utility.
@@ -1066,6 +1077,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     }
                     redirections_first = false;
                 }
+            }
+            if (words_first) {
+                connect(prepared);
             }
             struct SavedNamedFdBinding {
                 std::string name;
@@ -1482,11 +1496,12 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         if ((stage_count > 1 || background) && !stage_can_prepare_in_parent(stage)) {
             stage_cmd.original_text =
                 source.substr(stage.span.begin, stage.span.end - stage.span.begin);
-            stage_cmd.prepare_in_child = [&, i, stage_line](Command& prepared) {
-                return prepare_stage(prepared, i, stage_line);
+            stage_cmd.prepare_in_child = [&, i, stage_line](Command& prepared,
+                                                            Command::ConnectPipes connect) {
+                return prepare_stage(prepared, i, stage_line, connect);
             };
         } else {
-            const int status = prepare_stage(stage_cmd, i, stage_line);
+            const int status = prepare_stage(stage_cmd, i, stage_line, [](Command&) {});
             if (status != 0) {
                 return status;
             }

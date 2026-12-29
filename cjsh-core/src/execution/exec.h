@@ -148,6 +148,9 @@ class Exec {
 
 namespace exec_utils {
 
+// Disconnect only terminal input. Keep files, pipes and closed descriptors.
+void disconnect_terminal_input();
+
 // The exit status for a command that exec did not start. POSIX gives 127 to a command that the
 // shell does not find, and 126 to a command that it finds but cannot start. A path that the
 // system cannot resolve counts as "not found", as in Zsh.

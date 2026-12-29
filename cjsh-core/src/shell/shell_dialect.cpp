@@ -99,12 +99,6 @@ std::vector<DialectFrame>& dialect_stack() {
     return stack;
 }
 
-DialectSelection& active_selection() {
-    static DialectSelection session;
-    auto& stack = dialect_stack();
-    return stack.empty() ? session : stack.back().selection;
-}
-
 std::array<bool*, 6> posix_settings() {
     return {&extglob_enabled,
             &script_extension_interpreter_enabled,
@@ -177,6 +171,12 @@ void sync_pipestatus_for_transition(ShellDialect previous, ShellDialect next) {
                                                           shell->executor.get());
     }
 }
+DialectSelection& active_selection() {
+    static DialectSelection session;
+    auto& stack = dialect_stack();
+    return stack.empty() ? session : stack.back().selection;
+}
+
 }  // namespace
 
 bool uses_one_based_arrays() {

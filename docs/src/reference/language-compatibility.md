@@ -712,6 +712,16 @@ When a filename pattern starts with `%?`, Zsh treats the first question mark as 
 By default, an unmatched pattern or an invalid parameter modifier ends the script with status 1.
 Use `setopt NULL_GLOB` to remove unmatched patterns. Use `unsetopt NOMATCH` to keep them as literal arguments.
 
+- Use `source file` to search the current directory first and then `PATH`.
+  Use `. file` to search only `PATH`. Both commands accept `--` before the filename.
+  Arguments after the filename replace the positional parameters until the file returns.
+  Without arguments, changes to the positional parameters persist.
+- Use `setopt PATH_DIRS` or `setopt -Q` to search `PATH` for names such as `subdir/name`.
+  The shell tries the specified path first.
+  For external commands, a leading `/`, `./`, or `../` prevents the search.
+  For `source` and `.`, only a leading `../` prevents this search.
+- If neither command can read the file, it returns 127.
+  With `POSIX_BUILTINS`, this error ends a noninteractive script with status 1.
 - Use `repeat 3 print hello` to run a command three times. Zsh evaluates the arithmetic count once.
 - Use `for x (a b) print "$x"` to iterate over a parenthesized list.
 - Use `for x y (a b c d) print "$x:$y"` to assign each pair of values. The last group gets empty values for missing items.

@@ -227,6 +227,7 @@ constexpr ZshOption zsh_options[] = {
     {"notify", ShellOption::Notify, '5', true},
     {"nullglob", ShellOption::Nullglob, 'G'},
     {"numericglobsort", ShellOption::NumericGlobSort},
+    {"pathdirs", ShellOption::PathDirs, 'Q'},
     {"pipefail", ShellOption::Pipefail},
     {"posixaliases", ShellOption::PosixAliases},
     {"posixbuiltins", ShellOption::PosixBuiltins},

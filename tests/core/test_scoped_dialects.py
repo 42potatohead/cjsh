@@ -171,6 +171,13 @@ def check_builtin_forms(check):
                 check(command, script, f"rc=127\n{session}\n", session, error="command not found")
             elif session == "zsh" and name == "eval":
                 check(command, script, "rc=127\nzsh\n", session, error="--dialect: command not found")
+            elif session == "zsh":
+                check(command, script, "rc=127\nzsh\n", session,
+                      error="cannot read file: --dialect")
+                check(f"{name} uses --dialect as the filename",
+                      'echo \'print -r -- "operands:$1:$2"; return 5\' > ./--dialect; '
+                      f"PATH=.:$PATH; {command}; {RESULT}",
+                      "operands:cjsh:./helper\nrc=5\nzsh\n", session)
             else:
                 check(command, script, f"rc=2\n{session}\n", session, error="invalid option")
 

@@ -131,6 +131,22 @@ class WorkflowTests(unittest.TestCase):
             (root / "v86.wasm").unlink()
             self.assertNotEqual(manifest().returncode, 0)
 
+    def test_linux_release_cpu_timings(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = ci.split("\n  build-linux-gnu:\n")[1].split("\n  build-linux-gnu-arm64:\n")[0]
+        self.assertIn("runs-on: ubuntu-22.04", job)
+        self.assertIn("      - *checkout", job)
+        self.assertIn("fetch-depth: 0", ci.split("- &checkout")[1].split("\n\n")[0])
+        build, timing = job.split("      - name: Check release CPU timings")
+        self.assertIn("cmake --build --preset release-artifact", build)
+        check, artifact = timing.split("      - name: Preserve function and release timings")
+        self.assertIn("if: env.EXPECTED_MACHINE == 'x86_64'", check)
+        self.assertIn("BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/master' }}", check)
+        self.assertIn("python3 tests/release_timing_ratchet.py --jobs 4 --output release-timings.csv", check)
+        self.assertIn("if: always() && env.EXPECTED_MACHINE == 'x86_64'", artifact)
+        self.assertIn("name: function-timings-linux-gnu-x86_64", artifact)
+        self.assertIn("path: |\n            function-timings.csv\n            release-timings.csv", artifact)
+
     def test_musl_workspace(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         job = ci.split("\n  build-linux-musl:\n")[1].split("\n  build-linux-musl-arm64:\n")[0]

@@ -4560,7 +4560,7 @@ static bool test_builtin_docs() {
     EXPECT_TRUE(has_entry(agent_mode_doc, "reset", builtin_completions::EntryKind::Subcommand),
                 test_name, "agent-mode should include reset subcommand");
 
-    for (const auto* command : {"session", "interrupt", "stop"}) {
+    for (const auto* command : {"session", "resume", "interrupt", "stop"}) {
         EXPECT_TRUE(has_entry(agent_mode_doc, command, builtin_completions::EntryKind::Subcommand),
                     test_name, "agent-mode should include session commands");
     }
@@ -4586,6 +4586,12 @@ static bool test_builtin_docs() {
                         test_name, "session completion should not offer provider presets");
         }
     }
+
+    const auto* resume_doc =
+        builtin_completions::lookup_builtin_command_doc("cjshopt-agent-mode-resume");
+    EXPECT_TRUE(resume_doc != nullptr &&
+                    has_entry(resume_doc, "--id", builtin_completions::EntryKind::Option),
+                test_name, "agent-mode resume should explain the session ID");
 
     const auto* agent_mode_set_doc =
         builtin_completions::lookup_builtin_command_doc("cjshopt-agent-mode-set");

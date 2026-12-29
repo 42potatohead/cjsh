@@ -190,6 +190,11 @@ void ic_set_readline_event_callback(ic_readline_event_fun_t* callback, void* arg
 /// Returns false if no editor owns the terminal or the text could not be queued.
 bool ic_queue_notification(const char* text);
 
+/// Copy BBCode text for display above the active prompt at the next safe editing boundary.
+/// This function has the same rules as ic_queue_notification(). Styles from ic_style_def()
+/// apply. Put a backslash before each literal `[` and backslash.
+bool ic_queue_styled_notification(const char* markup);
+
 /// Callback function type for runoff key events.
 /// This callback is invoked when a key is bound to `IC_KEY_ACTION_RUNOFF`.
 /// The callback receives the keycode and can return true

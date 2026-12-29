@@ -179,6 +179,8 @@ Use `ic-*` style names directly in both `style_def` and `PS1`.
 
 ```text
 unknown-command  agent-prefix  agent-request  colon  file-argument
+agent-name  agent-heading  agent-strong  agent-emphasis  agent-code
+agent-link  agent-quote  agent-marker  agent-dim  agent-success  agent-failure
 path-exists  path-not-exists  glob-pattern  operator  keyword  builtin  system
 variable  assignment-value  string  comment  heredoc-delimiter
 command-substitution  arithmetic  option  number

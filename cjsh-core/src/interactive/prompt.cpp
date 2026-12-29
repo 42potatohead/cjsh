@@ -1633,12 +1633,12 @@ void initialize_colors() {
 
     (void)ic_enable_color(true);
 
-    if (!config::syntax_highlighting_enabled) {
-        return;
-    }
-
     for (const auto& pair : token_constants::default_styles()) {
         std::string style_name = pair.first;
+        // Agent replies keep their styles without syntax highlighting.
+        if (!config::syntax_highlighting_enabled && style_name.rfind("agent-", 0) != 0) {
+            continue;
+        }
         if (style_name.rfind("ic-", 0) != 0) {
             style_name = "cjsh-";
             style_name += pair.first;

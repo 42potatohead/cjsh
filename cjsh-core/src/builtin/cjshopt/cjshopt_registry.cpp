@@ -538,6 +538,7 @@ const std::vector<CjshoptSubcommandDescriptor>& cjshopt_subcommands() {
          "Configure agent assistance",
          {{"set", "Add or replace an agent executor"},
           {"session", "Configure a persistent agent session"},
+          {"resume", "Choose and load a saved agent session"},
           {"interrupt", "Interrupt the current agent turn"},
           {"stop", "End the agent session"},
           {"list", "Show configured executors"},

@@ -60,6 +60,7 @@ class Transport {
    private:
     void run(const Receiver& receive);
     void wake() const;
+    static void close_in_subshell();
     pid_t pid_{-1};
     int input_{-1};
     int output_{-1};

@@ -50,6 +50,8 @@ struct Review {
     std::string id;
     std::string patch_id;
     std::string summary;
+    // The proposed patch, with one line for each row.
+    std::string detail;
     std::vector<Choice> choices;
     std::string cancel;
 

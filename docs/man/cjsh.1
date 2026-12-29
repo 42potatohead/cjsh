@@ -358,11 +358,13 @@ to send the current buffer.
 The first message starts the server in the current directory.
 The server keeps that directory after you change directories.
 Only the first line of each reply shows the local time.
-cjsh summarizes completed tools and file changes.
+cjsh formats the Markdown in each reply if the terminal has colors.
+It summarizes completed tools and file changes.
 Review requests still show the action and scope.
 The status line shows the current activity and elapsed time.
 The next line shows the model, reasoning effort and usage figures
 that the server supplies.
+When the turn ends, cjsh prints these figures below the reply.
 .PP
 Press
 .B Alt+V
@@ -370,11 +372,32 @@ to review requests that the server sends.
 The server can run tools under its own permission policy.
 Use
 .B cjshopt agent\-mode status
-to inspect the session,
+to inspect the session.
+Press
+.B Ctrl+C
+on an empty prompt or use
 .B cjshopt agent\-mode interrupt
-to cancel the current turn, or
+to interrupt the current turn.
+Use
 .B cjshopt agent\-mode stop
 to end the session.
+.PP
+Use
+.B cjshopt agent\-mode resume
+to choose a saved session of the current directory.
+Add
+.BI \-\-id " ID"
+to load a specific session.
+.PP
+You can configure more sessions with other names and prefixes.
+They can share the two keys.
+Without a prefix, the send key uses the session that you used last.
+Add the session name to
+.BR resume ,
+.B interrupt
+or
+.B stop
+to select one session.
 .PP
 By default,
 .B exit

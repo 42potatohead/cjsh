@@ -883,6 +883,54 @@ std::string activity_message(const std::string& label, std::chrono::steady_clock
     return message.str();
 }
 
+namespace {
+// Add an activity row for each busy agent session, and a usage row while the usage applies.
+void append_agent_rows(std::string& message, bool empty_input) {
+    const auto agents = agent_session::displays();
+    const size_t columns = agents.empty() ? 0 : ic_term_columns();
+    const auto append = [&](const std::string& text, const std::string& styled) {
+        if (!message.empty()) {
+            message.push_back('\n');
+        }
+        if (columns > 2 && text.size() + 2 > columns) {
+            message +=
+                "[max-width=\"" + std::to_string(columns - 2) + ";left;;on\"]" + styled + "[/]";
+        } else {
+            message += styled;
+        }
+    };
+    for (const auto& agent : agents) {
+        const std::string name = agent.name.empty() ? "" : agent.name + ": ";
+        if (!agent.action.empty()) {
+            const auto elapsed = std::chrono::steady_clock::now() - agent.started;
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+            const bool animate = animate_activity();
+            if (g_editor_status_callback) {
+                const auto interval = animate ? kActivityFrameMs : 1000;
+                ic_schedule_status_frame(static_cast<long>(interval - ms % interval));
+            }
+            std::string label = name + agent.action + " [" + std::to_string(ms / 1000) + "s]";
+            if (!agent.detail.empty()) {
+                label += ": " + prompt::caret_notation(sanitize_for_status(agent.detail), false);
+            }
+            std::string styled = activity_message(label, elapsed, animate);
+            static const std::string hint = "  Ctrl+C to interrupt";
+            if (agent.interruptible && empty_input && agent_mode::interrupt_key_installed() &&
+                label.size() + hint.size() + 2 <= columns) {
+                styled += "[ic-status]" + hint + "[/]";
+            }
+            append(label, styled);
+        }
+        if (!agent.stats.empty()) {
+            const bool compact = columns > 0 && name.size() + agent.stats.size() + 2 > columns;
+            const std::string stats = name + (compact ? agent.compact_stats : agent.stats);
+            append(stats, "[ic-status]" + literal_status_text(stats) + "[/]");
+        }
+    }
+}
+
+}  // namespace
+
 const char* create_below_syntax_message(const char* input_buffer, void*) {
     size_t cursor_pos = input_buffer != nullptr ? std::char_traits<char>::length(input_buffer) : 0;
     (void)ic_get_cursor_pos(&cursor_pos);
@@ -963,38 +1011,7 @@ const char* create_below_syntax_message_at_cursor(const char* input_buffer, size
         (void)status_message.append(command_hint);
     }
 
-    const auto& agent = agent_session::display();
-    const size_t columns = agent.action.empty() && agent.stats.empty() ? 0 : ic_term_columns();
-    const auto append_agent_row = [&](const std::string& text, const std::string& styled) {
-        if (!status_message.empty()) {
-            status_message.push_back('\n');
-        }
-        if (columns > 2 && text.size() + 2 > columns) {
-            status_message +=
-                "[max-width=\"" + std::to_string(columns - 2) + ";left;;on\"]" + styled + "[/]";
-        } else {
-            status_message += styled;
-        }
-    };
-    if (!agent.action.empty()) {
-        const auto elapsed = std::chrono::steady_clock::now() - agent.started;
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
-        const bool animate = animate_activity();
-        if (g_editor_status_callback) {
-            const auto interval = animate ? kActivityFrameMs : 1000;
-            ic_schedule_status_frame(static_cast<long>(interval - ms % interval));
-        }
-        std::string label = agent.action + " [" + std::to_string(ms / 1000) + "s]";
-        if (!agent.detail.empty()) {
-            label += ": " + prompt::caret_notation(sanitize_for_status(agent.detail), false);
-        }
-        append_agent_row(label, activity_message(label, elapsed, animate));
-    }
-    if (!agent.stats.empty()) {
-        const bool compact = columns > 0 && agent.stats.size() + 2 > columns;
-        const auto& stats = compact ? agent.compact_stats : agent.stats;
-        append_agent_row(stats, "[ic-status]" + literal_status_text(stats) + "[/]");
-    }
+    append_agent_rows(status_message, previous_passed_buffer.empty());
     if (status_message.empty()) {
         return nullptr;
     }

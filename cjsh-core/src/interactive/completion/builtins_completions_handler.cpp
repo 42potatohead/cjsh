@@ -661,7 +661,7 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                                      ValueType::Text, name, ValueSeparator::Either);
         };
         add_doc("cjshopt-agent-mode-session", "Choose a display name and configure the session",
-                {make_subcommand("off", "Stop the session and remove its configuration"),
+                {make_subcommand("off", "Stop all sessions and remove their configuration"),
                  std::move(protocol),
                  session_value("--command", "Specify the server command", "COMMAND"),
                  session_value("--trigger-prefix", "Select the session with this prefix", "PREFIX"),
@@ -670,6 +670,9 @@ const std::unordered_map<std::string, CommandDoc>& builtin_command_docs() {
                  make_option("--steer", "Send messages during a turn if the server supports it"),
                  session_value("--model", "Require this model before sending a prompt", "MODEL"),
                  session_value("--resume", "Resume this session in its original directory", "ID")});
+
+        add_doc("cjshopt-agent-mode-resume", "Choose and load a saved agent session",
+                {session_value("--id", "Load the session with this ID", "ID")});
 
         add_doc("cjshopt-agent-mode-key", "Configure the agent activation key",
                 {make_subcommand("default", "Restore the default Alt+A binding"),

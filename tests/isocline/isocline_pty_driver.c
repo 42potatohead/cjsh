@@ -159,6 +159,23 @@ static bool notification_runoff_handler(ic_keycode_t key, void* arg) {
     return true;
 }
 
+static bool styled_notification_handler(ic_keycode_t key, void* arg) {
+    (void)arg;
+    if (key != IC_KEY_F6) {
+        return false;
+    }
+    if (!ic_queue_notification("PLAIN [b]raw[/b]") ||
+        !ic_queue_styled_notification("[b]BOLD[/b] \\[b] back\\\\slash")) {
+        exit(9);
+    }
+    return true;
+}
+
+static bool styled_notification_submit_handler(const char* input, void* arg) {
+    (void)input;
+    return styled_notification_handler(IC_KEY_F6, arg);
+}
+
 static bool notification_submit_handler(const char* input, void* arg) {
     (void)input;
     (void)arg;
@@ -1056,6 +1073,11 @@ static int run_case(const char* scenario) {
         inline_right_text = "NOTICE-RIGHT";
         (void)ic_set_status_hint_mode(IC_STATUS_HINT_PERSISTENT);
         ic_set_unhandled_key_handler(notification_runoff_handler, NULL);
+        if (strcmp(scenario, "notification_styled") == 0) {
+            ic_set_unhandled_key_handler(styled_notification_handler, NULL);
+            ic_set_check_for_continuation_or_return_callback(styled_notification_submit_handler,
+                                                             NULL);
+        }
         (void)ic_bind_key(IC_KEY_F6, IC_KEY_ACTION_RUNOFF);
         if (strcmp(scenario, "notification_completion") == 0) {
             initial_input = "pla";

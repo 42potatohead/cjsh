@@ -46,22 +46,37 @@ struct Config {
     std::string review_key;
 };
 
-bool submit(Config& config, const std::string& query, const std::string& entry);
-void drain();
 struct Display {
+    // The name is empty if only one session runs.
+    std::string name;
     std::chrono::steady_clock::time_point started;
     std::string action;
     std::string detail;
     std::string stats;
     std::string compact_stats;
+    // Ctrl+C on an empty prompt interrupts this session.
+    bool interruptible{false};
 };
 
-const Display& display();
-void review();
-bool interrupt();
-void stop();
-std::string status();
-bool running();
+bool submit(Config& options, const std::string& query, const std::string& entry);
+// Load a saved session, or list the saved sessions if the ID is empty. Return an error message.
+std::string resume(Config& options, const std::string& id);
+void drain();
+std::vector<Display> displays();
+
+// Answer the most urgent request of these sessions.
+void review(const std::vector<std::string>& names);
+
+// An empty name selects all sessions.
+bool interrupt(const std::string& name = {});
+void stop(const std::string& name = {});
+bool running(const std::string& name = {});
+
+// Interrupt the busy session that the user used last.
+bool interrupt_recent();
+// Return the running session that the user used last, or an empty name.
+std::string recent(const std::vector<std::string>& names);
+std::string status(const std::string& name);
 bool busy();
 bool owns_child(pid_t pid);
 void check_child_exit();

@@ -2877,6 +2877,16 @@ def _part_2(binary: str) -> None:
         if "\x1b[?2004l" in output[:second]:
             raise AssertionError(f"{scenario}: notification released terminal modes: {output!r}")
 
+    actual, output = run_case(
+        binary, "notification_styled", b"\x1b[17~\r", capture_output=True
+    )
+    # The first copy is above the prompt. The second copy follows the submitted line.
+    styled = re.findall(
+        r"PLAIN \[b\]raw\[/b\]\r\n\x1b\[1mBOLD\x1b\[[0-9;]*m \[b\] back\\slash\r\n", output
+    )
+    if actual != "ab" or len(styled) != 2:
+        raise AssertionError(f"styled notifications: got {actual!r}, output {output!r}")
+
     insert = run_case(binary, "insert_backspace", b"ab\x7fcd\r")
     if insert != "acd":
         raise AssertionError(f"insert_backspace expected 'acd', got {insert!r}")

@@ -81,6 +81,9 @@ void apply_key_bindings();
 // Handle an isocline runoff key. Returns true only when the feature consumed it.
 bool handle_runoff_key(ic_keycode_t key);
 
+// Whether Ctrl+C on an empty prompt interrupts a busy session.
+bool interrupt_key_installed();
+
 // Run agent assistance from the command palette.
 bool handle_palette_entry();
 

@@ -56,6 +56,17 @@ def send(**message):
     print(json.dumps(message, ensure_ascii=False), flush=True)
 
 
+# Two servers can share a workspace. Each server keeps its control files in its own directory.
+WORKSPACE = os.getcwd()
+
+
+def hold(name):
+    """Wait until the test writes to the FIFO, if the test created it."""
+    if Path(name).exists():
+        with open(name, "rb", buffering=0) as gate:
+            gate.read(1)
+
+
 def serve():
     """The test controls progress through a FIFO while cjsh owns the terminal."""
     if Path("reserved").exists():
@@ -86,11 +97,11 @@ def serve():
                      params=dict(threadId=thread, turn=dict(id=str(turn), status=status)))
             elif action == b"a":
                 send(id="r1", method="item/commandExecution/requestApproval",
-                     params=dict(context, command="printf safe", cwd=os.getcwd(), reason="fixture",
+                     params=dict(context, command="printf safe", cwd=WORKSPACE, reason="fixture",
                                  networkApprovalContext=dict(host="example.invalid", protocol="https"),
                                  environmentId="remote-fixture"))
                 send(id=73, method="item/permissions/requestApproval",
-                     params=dict(context, permissions=dict(network=dict(enabled=True)), cwd=os.getcwd()))
+                     params=dict(context, permissions=dict(network=dict(enabled=True)), cwd=WORKSPACE))
             elif action == b"p":
                 send(method="item/started", params=dict(context, item=dict(
                     id="patch", type="fileChange", changes=[dict(path="sample.txt", diff="+approved")])))
@@ -124,7 +135,7 @@ def serve():
                 send(method="fixture/sync", id="sync", params={})
             elif action == b"l":
                 send(id="late", method="item/commandExecution/requestApproval",
-                     params=dict(context, command="printf late", cwd=os.getcwd()))
+                     params=dict(context, command="printf late", cwd=WORKSPACE))
             elif action == b"M":
                 send(method="item/started", params=dict(context, item=dict(
                     id="cmd", type="commandExecution", command="printf demo")))
@@ -203,6 +214,13 @@ def serve():
                     send(method="item/completed", params=dict(context, item=item))
                 send(method="item/completed", params=dict(context, item=dict(
                     type="agentMessage", id="summary", text="Finished tools")))
+            elif action == b"D":
+                text = Path("reply.md").read_text(encoding="utf-8")
+                for at in range(0, len(text), 7):
+                    send(method="item/agentMessage/delta",
+                         params=dict(context, itemId="document", delta=text[at:at + 7]))
+                send(method="item/completed", params=dict(context, item=dict(
+                    type="agentMessage", id="document", text=text)))
             elif action == b"t":
                 for _ in range(1024):
                     send(method="item/agentMessage/delta",
@@ -234,7 +252,7 @@ def serve():
                     send(method="item/agentMessage/delta",
                          params=dict(context, delta=("x" * 100 + "\n") * 4000))
                 send(id="limit", method="item/commandExecution/requestApproval",
-                     params=dict(context, command="printf after-load", cwd=os.getcwd()))
+                     params=dict(context, command="printf after-load", cwd=WORKSPACE))
                 Path("flooded").touch()
             elif action == b"x":
                 return
@@ -295,21 +313,47 @@ def serve():
                         secondary=dict(usedPercent=8, windowDurationMins=10080))))
                 else:
                     send(id=request["id"], error=dict(code=-32601, message="No account limits"))
+            elif method == "thread/list":
+                assert os.path.samefile(params["cwd"], WORKSPACE) and params["sortKey"] == "recency_at"
+                if Path("refuse-list").exists():
+                    send(id=request["id"], error=dict(code=-32601, message="No list"))
+                    continue
+                if "cursor" not in params:
+                    hold("hold-list")
+                saved = json.loads(Path("saved.json").read_text())
+                start = int(params.get("cursor", 0))
+                more = str(start + 2) if len(saved) > start + 2 else None
+                send(id=request["id"], result=dict(data=saved[start:start + 2], nextCursor=more))
             elif method == "thread/read":
-                cwd = os.getcwd() if params["threadId"] == thread else "/"
-                send(id=request["id"], result=dict(thread=dict(id=params["threadId"], cwd=cwd)))
+                known = params["threadId"] == thread or Path("saved.json").exists()
+                info = dict(id=params["threadId"], cwd=WORKSPACE if known else "/",
+                            preview="Saved question")
+                send(id=request["id"], result=dict(thread=info))
             elif method == "thread/resume":
-                assert params["threadId"] == thread and "cwd" not in params
-                send(id=request["id"], result=dict(thread=dict(id=thread, cwd=os.getcwd()),
+                assert "cwd" not in params
+                thread = params["threadId"]
+                send(id=request["id"], result=dict(thread=dict(id=thread, cwd=WORKSPACE),
                                                    model="auto", reasoningEffort="medium"))
+                send(method="thread/tokenUsage/updated", params=dict(
+                    threadId=thread, turnId="old", tokenUsage=dict(total=dict(totalTokens=777))))
+            elif method == "thread/turns/list":
+                assert params == dict(threadId=thread, limit=1)
+                if not Path("saved.json").exists():
+                    send(id=request["id"], error=dict(code=-32601, message="Unknown method"))
+                    continue
+                send(id=request["id"], result=dict(data=[dict(id="old", items=[
+                    dict(type="userMessage", content=[dict(type="text", text="Saved question")]),
+                    dict(type="agentMessage", text="Saved **answer**\n\n- one\n- two")])]))
             elif method == "thread/start":
-                assert os.path.samefile(params["cwd"], ".")
+                hold("hold-thread")
+                assert os.path.samefile(params["cwd"], WORKSPACE)
                 model = "other" if Path("wrong-model").exists() else params.get("model", "auto")
-                send(id=request["id"], result=dict(thread=dict(id=thread, cwd=os.getcwd()), model=model,
+                send(id=request["id"], result=dict(thread=dict(id=thread, cwd=WORKSPACE), model=model,
                                                    reasoningEffort="low" if model == "tiny" else None))
             elif method == "turn/start":
                 assert params["threadId"] == thread
                 turn += 1
+                hold("hold-turn")
                 info = dict(id=str(turn), status="inProgress")
                 send(id=request["id"], result=dict(turn=info))
                 send(method="turn/started", params=dict(threadId=thread, turn=info))
@@ -381,13 +425,13 @@ def acp_server():
                 update("config_option_update", configOptions=[
                     dict(category="model", id="model", type="select", currentValue="fast"),
                     dict(category="thought_level", id="depth", type="select", currentValue="high")])
-                update("usage_update", used=400, size=8000, cost=dict(amount=0.012, currency="USD"))
+                update("usage_update", used=400, size=8000, cost=dict(amount=0.011999999999999999, currency="USD"))
                 update("tool_call", toolCallId="list", kind="read", title="Inspect files",
                        status="in_progress")
             if action == b"R":
                 update("tool_call", toolCallId="one", title="read", kind="read", status="pending")
                 update("tool_call_update", toolCallId="one", status="in_progress",
-                       locations=[dict(path=os.path.join(os.getcwd(), "notes.txt"))])
+                       locations=[dict(path=os.path.join(WORKSPACE, "notes.txt"))])
                 update("tool_call", toolCallId="two", title="compile", status="pending")
                 update("tool_call_update", toolCallId="one", status="completed",
                        content=[dict(type="content", content=dict(type="text", text="private file"))])
@@ -429,24 +473,42 @@ def acp_server():
                 if not Path("load-only").exists():
                     caps["resume"] = {}
                 result(request, protocolVersion=1, agentCapabilities=dict(
-                    loadSession=True, sessionCapabilities=caps))
+                    loadSession=not Path("resume-only").exists(), sessionCapabilities=caps))
             elif method == "session/list":
-                if "cursor" not in params:
+                if Path("refuse-list").exists():
+                    send(jsonrpc="2.0", id=request["id"], error=dict(code=-32603, message="No list"))
+                elif Path("saved.json").exists():
+                    start = int(params.get("cursor", 0))
+                    saved = json.loads(Path("saved.json").read_text())
+                    more = dict(nextCursor=str(start + 2)) if len(saved) > start + 2 else {}
+                    result(request, sessions=saved[start:start + 2], **more)
+                elif "cursor" not in params:
                     result(request, sessions=[], nextCursor="page2")
                 else:
                     assert params["cursor"] == "page2"
-                    cwd = "/" if Path("wrong-cwd").exists() else os.getcwd()
+                    cwd = "/" if Path("wrong-cwd").exists() else WORKSPACE
                     result(request, sessions=[dict(sessionId=session, cwd=cwd)])
             elif method in ("session/new", "session/resume", "session/load"):
-                assert os.path.samefile(params["cwd"], ".") and params["mcpServers"] == []
+                assert os.path.samefile(params["cwd"], WORKSPACE) and params["mcpServers"] == []
                 if method != "session/new":
-                    assert params["sessionId"] == session
+                    assert params["sessionId"] == session or Path("saved.json").exists()
+                    session = params["sessionId"]
                 if Path("no-login").exists():
                     send(jsonrpc="2.0", id=request["id"],
                          error=dict(code=-32000, message="Login required"))
                     continue
                 if method == "session/load":
-                    chunk("old transcript")
+                    for event, text in [("user_message_chunk", "first question"),
+                                        ("agent_message_chunk", "old transcript"),
+                                        ("user_message_chunk", "last "),
+                                        ("user_message_chunk", "question"),
+                                        ("agent_message_chunk", "old transcript, part two"),
+                                        ("tool_call", None),
+                                        ("agent_message_chunk", "last "),
+                                        ("agent_message_chunk", "answer")]:
+                        update(event, content=dict(type="text", text=text)) if text else update(
+                            event, toolCallId="old", title="old tool", status="completed")
+                    update("usage_update", used=700, size=8000)
                 result(request, sessionId="different" if Path("wrong-id").exists() else session,
                        configOptions=[dict(id="effort", type="select", currentValue="default")],
                        models=dict(currentModelId="auto", availableModels=[dict(modelId="small")]))
@@ -485,12 +547,26 @@ def acp_server():
                 chunk("permission reply")
 
 
+def wait_for_usage(shell, start, timeout=4):
+    """Return the usage row that follows a reply, and check that the status rows are gone."""
+    row = re.compile(r"\n {10}(Model .*) · \d+(?:s|m \d+s)\n+cjsh> \n?(.*)".encode())
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        shell.pump()
+        text = normalize_terminal_output(bytes(shell.output[start:]))
+        if match := row.search(text):
+            assert text.count(match[1]) == 1 or b"[" in text, text[-400:]
+            assert not match[2].startswith(b"Model "), text[-400:]
+            return match[1].decode()
+    raise AssertionError(f"missing usage row: {text[-400:]!r}")
+
+
 def complete_turn(shell, gate):
     start = len(shell.output)
     gate.write(b"f")
-    # The idle prompt shows the model directly below the input.
-    shell.wait_for_normalized(b"cjsh> \nModel ", start=start)
+    usage = wait_for_usage(shell, start)
     assert b"Turn completed" not in shell.output[start:]
+    return usage
 
 
 def check_acp(binary, root):
@@ -541,7 +617,7 @@ def check_acp(binary, root):
             shell.wait_for_normalized(b"Turn interrupted")
             sent = [r.get("method") for r in requests(case)]
             assert sent.count("session/prompt") == (3 if app == "agy" else 2), sent
-            assert sent.count("session/resume" if app == "agy" else "session/new") == 1
+            assert sent.count("session/load" if app == "agy" else "session/new") == 1
             shell.run_command(b"history -w saved")
             history = (case / "saved").read_text().splitlines()
             assert history.count("@@ first") == 1 and history.count("@@ second") == 1
@@ -603,7 +679,7 @@ def check_session_options(binary, root):
         "unavailable": b"did not offer the requested model",
         "wrong-model": b"did not select the requested model",
     }
-    for scenario in ("load-only", "codex", *errors):
+    for scenario in ("load-only", "resume-only", "codex", *errors):
         case = root / scenario
         case.mkdir()
         (case / scenario).touch()
@@ -642,13 +718,19 @@ def check_session_options(binary, root):
                 assert requests(case)[-1]["method"] == "turn/start"
             else:
                 shell.wait_for_normalized(b"  ACP got literal message")
+                method = "session/resume" if scenario == "resume-only" else "session/load"
                 assert [r["method"] for r in requests(case)][-3:] == [
-                    "session/load", "session/set_model", "session/prompt"]
+                    method, "session/set_model", "session/prompt"]
+                # Only the end of the replayed conversation is useful.
                 assert b"old transcript" not in shell.output
+                recap = b"> last question\n          last answer\n" in normalize_terminal_output(
+                    bytes(shell.output))
+                assert recap == (scenario == "load-only")
                 shell.enter_text(b"@@ preserve me")
                 shell.wait_for_normalized(b"busy")
                 shell.write(b"\x15")
-            assert usage_fields(shell, case) == "Model small"
+            usage = "Model small · Context 700/8000 tokens" if scenario == "load-only" else "Model small"
+            assert usage_fields(shell, case) == usage
 
 
 def requests(root):
@@ -746,15 +828,19 @@ def check_live_status(binary, root):
         assert (root / "draft").read_text() == "intact"
         gate.write(b"a")
         shell.wait_for_normalized(b"alt-v (2 pending)")
-        complete_turn(shell, gate)
+        usage = complete_turn(shell, gate)
         start = len(shell.output)
         stats = usage_fields(shell, root)
+        assert usage == stats, usage
         assert stats == "Model small · Effort high · Tokens 12345 · Quota 5h 0% left", stats
-        assert b"Running [" not in normalize_terminal_output(bytes(shell.output[start:]))
+        text = normalize_terminal_output(bytes(shell.output[start:])).replace(b"\r", b"\n")
+        assert b"Running [" not in text and b"\nModel " not in text, text
         assert sum(r.get("method") == "account/rateLimits/read" for r in requests(root)) == 1
-        start = len(shell.output)
+        # The next turn shows the usage again while it runs.
         gate.write(b"E")
-        shell.wait_for_normalized("Model auto · Tokens 12345".encode(), start=start)
+        start = len(shell.output)
+        shell.enter_text(b"@@ observe again")
+        shell.wait_for_normalized("\nModel auto · Tokens 12345".encode(), start=start)
         assert usage_fields(shell, root) == "Model auto · Tokens 12345 · Quota 5h 0% left"
         shell.run_command(b"cjshopt agent-mode stop")
         start = len(shell.output)
@@ -795,7 +881,7 @@ def check_acp_status(binary, root):
         gate.write(b"M")
         shell.wait_for_normalized(b"Inspect files", start=start)
         shell.wait_for_normalized(b"Context 400/8000 tokens", start=start)
-        shell.wait_for_normalized(b"Cost 0.012 USD", start=start)
+        shell.wait_for_normalized(b"Cost 0.0120 USD", start=start)
         shell.wait_for_normalized("Model fast · Effort high".encode(), start=start)
         shell.wait_for_normalized(b"[1s]: Inspect files", start=start)
         output = bytes(shell.output[start:])
@@ -814,7 +900,7 @@ def check_acp_status(binary, root):
         assert b"private file" not in output
         complete_turn(shell, gate)
         stats = usage_fields(shell, root)
-        assert stats == "Model fast · Context 400/8000 tokens · Cost 0.012 USD", stats
+        assert stats == "Model fast · Context 400/8000 tokens · Cost 0.0120 USD", stats
 
 
 def check_exit_guard(binary, root):
@@ -1035,6 +1121,349 @@ def check_cancel(binary, root):
         assert methods[-1] == "turn/steer"
 
 
+CTRL_C = b"\x03"
+ESCAPE = b"\x1b[27u"
+
+
+def release(path):
+    with open(path, "wb", buffering=0) as gate:
+        gate.write(b"g")
+
+
+def methods(root):
+    return [r.get("method") for r in requests(root)]
+
+
+def check_interrupt_key(binary, root):
+    with fixture(binary, root) as (shell, gate):
+        shell.enter_text(b"@@ interrupt")
+        shell.wait_for_normalized(b"received turn 1")
+        shell.wait_for_normalized(b"]  Ctrl+C to interrupt")
+        # With text on the prompt, the key clears only that text.
+        start = len(shell.output)
+        shell.paste(b"half a command")
+        shell.write(CTRL_C)
+        shell.wait_for_next_prompt(start, cancelled=True)
+        shell.run_command(b"true")
+        assert "turn/interrupt" not in methods(root)
+        shell.write(CTRL_C)
+        shell.wait_for_normalized(b"Interrupting [")
+        shell.wait_for_normalized(b"interrupt ack")
+        assert methods(root).count("turn/interrupt") == 1
+        # The harness decides when the turn ends. A second key press starts a new line.
+        start = len(shell.output)
+        shell.write(CTRL_C)
+        shell.wait_for_normalized(b"has not confirmed the interrupt", start=start)
+        assert methods(root).count("turn/interrupt") == 1
+        start = len(shell.output)
+        gate.write(b"i")
+        shell.wait_for_normalized(b"Turn interrupted.", start=start)
+        wait_for_usage(shell, start)
+        shell.write(CTRL_C)
+        shell.wait_for_next_prompt(start, cancelled=True)
+        shell.run_command(b"set -o vi")
+        for turn in (2, 3):
+            shell.enter_text(b"@@ vi mode")
+            shell.wait_for_normalized(b"received turn %d" % turn)
+            shell.write(ESCAPE + CTRL_C)
+            # The fixture refuses the interrupt of the second turn.
+            shell.wait_for_normalized(b"did not accept" if turn == 2 else b"Interrupting [")
+            if turn == 2:
+                complete_turn(shell, gate)
+        assert methods(root).count("turn/interrupt") == 3
+
+
+def check_early_interrupt(binary, root):
+    for stage in ("hold-thread", "hold-turn"):
+        case = root / stage
+        case.mkdir()
+        os.mkfifo(case / stage)
+        with fixture(binary, case) as (shell, gate):
+            shell.enter_text(b"@@ too soon")
+            shell.wait_for_normalized(b"Starting [")
+            shell.wait_for_file(str(case / "requests"))
+            shell.write(CTRL_C)
+            shell.wait_for_normalized(b"Interrupting [")
+            release(case / stage)
+            if stage == "hold-turn":
+                # cjsh sends the interrupt when the turn has an ID.
+                shell.wait_for_normalized(b"interrupt ack")
+                assert methods(case)[-1] == "turn/interrupt"
+                continue
+            shell.wait_for_normalized(b"to recover your draft")
+            assert "turn/start" not in methods(case)
+            start = len(shell.output)
+            shell.write(REVIEW)
+            shell.wait_for_normalized(b"@@ too soon", start=start)
+            shell.write(b"\r")
+            shell.wait_for_normalized(b"received turn 1", start=start)
+            assert methods(case).count("thread/start") == 1
+
+
+MARKDOWN = """# Result
+
+Use **bold**, *care* and `git status`.
+
+```python
+def answer():
+    return "yes"  # done
+```
+
+| Name | Count |
+|------|------:|
+| one | 1 |
+| second | 20 |
+
+- [cjsh](https://example.com/cjsh)
+"""
+
+
+def check_markdown(binary, root):
+    for color in (True, False):
+        case = root / str(color)
+        case.mkdir()
+        (case / "reply.md").write_text(MARKDOWN)
+        with fixture(binary, case, color=color) as (shell, gate):
+            shell.enter_text(b"@@ document")
+            shell.wait_for_normalized(b"received turn 1")
+            start = len(shell.output)
+            gate.write(b"D")
+            shell.wait_for_normalized(b"example.com/cjsh", start=start)
+            complete_turn(shell, gate)
+            output = bytes(shell.output[start:])
+            text = normalize_terminal_output(output).decode()
+            if not color:
+                for line in MARKDOWN.splitlines():
+                    assert line in text, (line, text)
+                assert b"\x1b[1m" not in output and b"38;2;" not in output
+                continue
+            for row in ("Result", "Use bold, care and git status.", "  def answer():",
+                        '      return "yes"  # done', "Name   │ Count", "one    │     1",
+                        "second │    20", "- https://example.com/cjsh"):
+                assert re.search(rf"(?: {{10}}|\d\d:\d\d:\d\d  ){re.escape(row)}\n", text), (row, text)
+            # The status row shows the source of a line that is not complete.
+            printed = re.sub(r"Writing reply \[.*", "", text)
+            for source in ("**", "`", "# Result", "|"):
+                assert source not in printed, (source, printed)
+            assert re.search(rb"\x1b\[[0-9;]*1m[^\x1b]*bold", output), output
+            # The keyword and the string have the colors of the syntax highlighter.
+            assert re.search(rb"38;2;189;147;249m(?:\x1b\[1m)?def", output), output
+            assert re.search(rb"38;2;241;250;140m[^\x1b]*\"yes\"", output), output
+
+
+def saved_sessions(case, protocol):
+    """Save three sessions of this directory and one session of another directory."""
+    now = int(time.time())
+    saved = []
+    for name, age, cwd in [("older", 7200, case), ("foreign", 1, "/"), ("newest", 65, case),
+                           ("yester", 90000, case)]:
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now - age))
+        saved.append(
+            dict(id=name, preview=f"Task {name}\nmore text", cwd=str(cwd), recencyAt=now - age)
+            if protocol == "codex" else
+            dict(sessionId=name, title=f"Task {name}", cwd=str(cwd), updatedAt=stamp + ".123Z"))
+    (case / "saved.json").write_text(json.dumps(saved))
+
+
+def check_saved_sessions(binary, root):
+    for protocol in ("codex", "acp"):
+        case = root / protocol
+        case.mkdir()
+        saved_sessions(case, protocol)
+        codex = protocol == "codex"
+        with fixture(binary, case, name="work", protocol=protocol) as (shell, gate):
+            # Escape closes the menu and changes nothing.
+            shell.run_command(b"cjshopt agent-mode resume")
+            shell.wait_for_normalized(b"resume session:")
+            shell.wait_for_normalized(b"yester")
+            text = normalize_terminal_output(bytes(shell.output)).decode()
+            rows = re.findall(r"Task (\w+).*?(\d+[mhd] \d+[smh]) ago", text)
+            assert [name for name, _ in rows[:3]] == ["newest", "older", "yester"], rows
+            assert rows[0][1].startswith("1m ") and rows[1][1] == "2h 0m" and rows[2][1] == "1d 1h"
+            assert "foreign" not in text
+            shell.write(ESCAPE)
+            opening = ("thread/resume", "thread/start") if codex else ("session/load", "session/new")
+            assert not set(opening) & set(methods(case))
+            start = len(shell.output)
+            shell.run_command(b"cjshopt agent-mode resume work")
+            shell.wait_for_normalized(b"yester", start=start)
+            shell.write(DOWN + b"\r")
+            shell.wait_for_normalized(b"[work] Resumed: ", start=start)
+            shell.wait_for_normalized(b"          > " + (b"Saved question" if codex else b"last question"),
+                                      start=start)
+            shell.wait_for_normalized(b"          - two" if codex else b"          last answer",
+                                      start=start)
+            assert methods(case).count("initialize") == 1
+            # The restored session shows its usage at the idle prompt.
+            usage = ("Model auto · Effort medium · Tokens 777" if codex else
+                     "Model auto · Effort default · Context 700/8000 tokens")
+            shell.wait_for_normalized(f"cjsh> \n{usage}".encode(), start=start)
+            sent = requests(case)[-3 if codex else -1]["params"]
+            assert sent["threadId" if codex else "sessionId"] == "older"
+            start = len(shell.output)
+            shell.enter_text(b"continue", SEND)
+            shell.wait_for_normalized(b"received turn 1" if codex else b"ACP got continue", start=start)
+            start = len(shell.output)
+            shell.run_command(b"cjshopt agent-mode resume")
+            shell.wait_for_normalized(b"finish the current turn", start=start)
+            assert complete_turn(shell, gate) == usage
+            # Another conversation needs another server process.
+            start = len(shell.output)
+            shell.run_command(b"cjshopt agent-mode resume")
+            shell.wait_for_normalized(b"current session", start=start)
+            shell.write(b"\r")
+            shell.wait_for_normalized(b"[work] Resumed: ", start=start)
+            assert methods(case).count("initialize") == 2 and (case / "eof").exists()
+            shell.enter_text(b"and here", SEND)
+            shell.wait_for_normalized(b"received turn 1" if codex else b"ACP got and here", start=start)
+            sent = requests(case)[-1]["params"]
+            assert sent["threadId" if codex else "sessionId"] == "newest"
+            complete_turn(shell, gate)
+            start = len(shell.output)
+            shell.run_command(b"cjshopt agent-mode resume --id yester")
+            shell.wait_for_normalized(b"[work] Resumed: ", start=start)
+            shell.run_command(b"cjshopt agent-mode status > status")
+            assert "ID yester" in (case / "status").read_text()
+            (case / "refuse-list").touch()
+            start = len(shell.output)
+            shell.run_command(b"cjshopt agent-mode resume")
+            shell.wait_for_normalized(b"cannot list saved sessions", start=start)
+            shell.enter_text(b"still open", SEND)
+            shell.wait_for_normalized(b"received turn 1" if codex else b"ACP got still open", start=start)
+
+
+def check_resume_options(binary, root):
+    saved_sessions(root, "codex")
+    with fixture(binary, root) as (shell, gate):
+        for arguments, message in [
+            (b"unknown", b"No session has the name 'unknown'"), (b"codex work", b"Supply one session name"),
+            (b"--id", b"Supply one session ID"), (b"--id a --id b", b"Supply one session ID"),
+        ]:
+            start = len(shell.output)
+            shell.run_command(b"cjshopt agent-mode resume " + arguments)
+            shell.wait_for_normalized(message, start=start)
+        assert not (root / "server.pid").exists()
+        # A list that arrives while the user types must not open a menu.
+        os.mkfifo(root / "hold-list")
+        shell.run_command(b"cjshopt agent-mode resume")
+        shell.wait_for_normalized(b"Listing sessions [")
+        shell.paste(b"printf kept > draft")
+        release(root / "hold-list")
+        shell.wait_for_normalized(b"Press alt-v to choose a saved session.")
+        assert b"resume session:" not in shell.output
+        start = len(shell.output)
+        shell.write(REVIEW)
+        shell.wait_for_normalized(b"resume session:", start=start)
+        shell.write(ESCAPE + b"\r")
+        shell.wait_for_next_prompt(start)
+        assert (root / "draft").read_text() == "kept"
+        # Ctrl+C ends the wait for the list.
+        start = len(shell.output)
+        shell.run_command(b"cjshopt agent-mode resume")
+        shell.wait_for_normalized(b"Listing sessions [", start=start)
+        shell.write(CTRL_C)
+        shell.wait_for_normalized(b"Interrupting [", start=start)
+        idle = len(shell.output)
+        release(root / "hold-list")
+        (root / "hold-list").unlink()
+        shell.wait_for_normalized(b"complete: tab", start=idle)
+        shell.enter_text(b"@@ start here")
+        shell.wait_for_normalized(b"received turn 1", start=start)
+        assert b"resume session:" not in normalize_terminal_output(bytes(shell.output[start:]))
+        complete_turn(shell, gate)
+        (root / "saved.json").write_text("[]")
+        shell.run_command(b"cjshopt agent-mode resume")
+        shell.wait_for_normalized(b"no saved session in this directory")
+        start = len(shell.output)
+        shell.run_command(b"mkdir next && cd next && cjshopt agent-mode resume")
+        shell.wait_for_normalized(b"The session uses another directory.", start=start)
+
+
+def check_several_sessions(binary, root):
+    other = root / "other"
+    other.mkdir()
+    os.mkfifo(other / "gate")
+    server = shlex.join([sys.executable, str(Path(__file__).resolve()), "--acp", str(other)])
+    config = (f"cjshopt agent-mode session open --protocol acp --command {shlex.quote(server)} "
+              "--trigger-prefix '@o' --key alt-g --review-key alt-v --steer\n")
+    with fixture(binary, root, name="work", config=config) as (shell, gate), \
+            open(other / "gate", "r+b", buffering=0) as other_gate:
+        for command, message in [
+            (b"session third --protocol acp --command x --trigger-prefix @o --key alt-g --review-key alt-v",
+             b"Session 'open' uses this prefix."),
+            (b"session third --protocol acp --command x --trigger-prefix @3 --key alt-v --review-key alt-g",
+             b"for another purpose"),
+            (b"resume", b"Supply a session name"), (b"stop third", b"No session has the name 'third'"),
+            (b"interrupt", b"No turn accepts an interrupt"),
+        ]:
+            start = len(shell.output)
+            shell.run_command(b"cjshopt agent-mode " + command)
+            shell.wait_for_normalized(message, start=start)
+        # The first configured session receives the first message without a prefix.
+        shell.enter_text(b"alpha", SEND)
+        shell.wait_for_normalized(b"  ACP got alpha")
+        assert b"[open]" not in shell.output
+        start = len(shell.output)
+        shell.enter_text(b"@@ beta")
+        shell.wait_for_normalized(b"received turn 1", start=start)
+        text = normalize_terminal_output(bytes(shell.output[start:]))
+        assert re.search(rb"\[work\]\n\d\d:\d\d:\d\d  received turn 1\n", text), text[-400:]
+        shell.wait_for_normalized(b"\nwork: Model auto", start=start)
+        shell.wait_for_normalized(b"\nopen: Model auto", start=start)
+        # Only the session that Ctrl+C interrupts shows the key.
+        shell.wait_for_normalized(b"\nwork: Writing reply [1s]  Ctrl+C to interrupt\n", start=start)
+        start = len(shell.output)
+        shell.wait_for_normalized(b"\nopen: Writing reply [", start=start)
+        assert not re.search(rb"open: Writing reply \[\d+s\]  Ctrl",
+                             normalize_terminal_output(bytes(shell.output[start:])))
+        start = len(shell.output)
+        other_gate.write(b"d")
+        shell.wait_for_normalized("[open]\n  • Edited sample.txt\n".encode(), start=start)
+        shell.wait_for_normalized(b"Keep this indent", start=start)
+        text = normalize_terminal_output(bytes(shell.output[start:]))
+        assert text.count(b"[open]\n") == 1, text
+        # The send key continues the session that the user used last. A prefix selects a session.
+        shell.enter_text(b"more", SEND)
+        shell.wait_for_normalized(b"steered", start=start)
+        assert requests(root)[-1]["method"] == "turn/steer"
+        shell.enter_text(b"@osteer it", SEND)
+        shell.wait_for_normalized(b"ACP steered", start=start)
+        # The review key opens the oldest request first.
+        gate.write(b"a")
+        shell.wait_for_normalized(b"Permissions for this turn", start=start)
+        other_gate.write(b"a")
+        shell.wait_for_normalized(b"test edit", start=start)
+        for reply in (b"reply to r1", b"reply to 73", b"permission reply"):
+            shell.write(REVIEW + DOWN + b"\r")
+            shell.wait_for_normalized(reply, start=start)
+        # Ctrl+C interrupts one session at a time, and the last used session is first.
+        start = len(shell.output)
+        shell.write(CTRL_C)
+        shell.wait_for_normalized(b"[open] Turn interrupted.", start=start)
+        assert "turn/interrupt" not in methods(root)
+        shell.write(CTRL_C)
+        shell.wait_for_normalized(b"work: Interrupting [", start=start)
+        gate.write(b"i")
+        shell.wait_for_normalized(b"[work] Turn interrupted.", start=start)
+        shell.run_command(b"cjshopt agent-mode stop open")
+        assert (other / "eof").exists() and not (root / "eof").exists()
+        shell.run_command(b"cjshopt agent-mode status > status")
+        status = (root / "status").read_text()
+        assert "Session: open  stopped" in status and "Session: work  idle" in status, status
+        # A subshell must not hold the pipes of a server or control a session.
+        shell.run_command(b"(cjshopt agent-mode stop; cjshopt agent-mode status > inner)")
+        assert not (root / "eof").exists()
+        shell.run_command(b"cjshopt agent-mode session work off")
+        assert (root / "eof").exists()
+        start = len(shell.output)
+        shell.enter_text(b"@o gamma", SEND)
+        shell.wait_for_normalized(b"ACP got gamma", start=start)
+        os.kill(int((other / "server.pid").read_text()), 0)
+        shell.run_command(b"cjshopt agent-mode session off")
+        shell.run_command(b"cjshopt agent-mode status > status")
+        assert "Session:" not in (root / "status").read_text()
+
+
 def check_scope(binary, root):
     with fixture(binary, root) as (shell, gate):
         shell.enter_text(b"@@ decisions")
@@ -1071,7 +1500,7 @@ def check_pasted_keys(binary, root):
         shell.write(REVIEW + DOWN * 2 + b"\r")
         shell.wait_for_normalized(b"to confirm")
         shell.paste(REVIEW)
-        shell.write(b"\x03")
+        shell.write(b"\x15")
         start = len(shell.output)
         shell.write(REVIEW)
         shell.wait_for_normalized(b"Allow once", start=start)
@@ -1085,10 +1514,10 @@ def check_resume(binary, root):
     with fixture(binary, root, options="--resume fixture-thread") as (shell, gate):
         shell.enter_text(b"@@ resume explicitly")
         shell.wait_for_normalized(b"received turn 1")
-        assert usage_fields(shell, root) == "Model auto · Effort medium"
+        assert usage_fields(shell, root) == "Model auto · Effort medium · Tokens 777"
         assert [r["method"] for r in requests(root)] == [
             "initialize", "initialized", "thread/read", "thread/resume",
-            "account/rateLimits/read", "turn/start"]
+            "account/rateLimits/read", "thread/turns/list", "turn/start"]
         shell.run_command(b"cjshopt agent-mode stop")
         start = len(shell.output)
         shell.enter_text(b"@@ fresh")
@@ -1114,8 +1543,12 @@ def check_mismatch(binary, root):
         assert "keep local" not in (root / "saved").read_text()
 
         shell.run_command(b"cjshopt agent-mode stop")
-        shell.run_command(b"cjshopt agent-mode session local --protocol codex --command ./missing "
-                          b"--trigger-prefix @@ --key alt-g --review-key alt-v")
+        local = (b"cjshopt agent-mode session local --protocol codex --command ./missing "
+                 b"--trigger-prefix @@ --key alt-g --review-key alt-v")
+        shell.run_command(local)
+        shell.wait_for_normalized(b"Session 'codex' uses this prefix.")
+        shell.run_command(b"cjshopt agent-mode session codex off")
+        shell.run_command(local)
         shell.enter_text(b"printf intact > draft", SEND)
         shell.wait_for_normalized(b"could not start the agent")
         start = len(shell.output)
@@ -1352,7 +1785,7 @@ def check_pressure(binary, root):
         shell.wait_for_file(str(root / "long-done"))
         shell.write(b"ok\n")
         shell.wait_for(b"omitted", timeout=15, start=start)
-        shell.wait_for_normalized(b"cjsh> \nModel ", timeout=15, start=start)
+        wait_for_usage(shell, start, timeout=15)
         assert b"unbroken" in shell.output[start:] and b"omitted" in shell.output[start:]
         assert len(shell.output) - start < 600000
 
@@ -1415,11 +1848,10 @@ def main():
     if sys.argv[1:] == ["--screen"]:
         screen()
         return
-    if sys.argv[1:] == ["--acp"]:
-        acp_server()
-        return
-    if sys.argv[1:] == ["--server"]:
-        serve()
+    if sys.argv[1] in ("--acp", "--server"):
+        if len(sys.argv) > 2:
+            os.chdir(sys.argv[2])
+        (acp_server if sys.argv[1] == "--acp" else serve)()
         return
     if sys.argv[1:] == ["--answer"]:
         sys.stdin.buffer.read()
@@ -1434,7 +1866,9 @@ def main():
                   check_helper_exit,
                   check_resume, check_mismatch, check_disabled, check_editing, check_search_recall,
                   check_literal_editing, check_acp, check_acp_without_updates, check_steering_order,
-                  check_session_options):
+                  check_session_options, check_interrupt_key, check_early_interrupt,
+                  check_markdown, check_saved_sessions, check_resume_options,
+                  check_several_sessions):
         with tempfile.TemporaryDirectory(prefix="cjsh-session-") as directory:
             check(executable, Path(directory))
             print(f"{check.__name__} passed", flush=True)

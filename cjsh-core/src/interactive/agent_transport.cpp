@@ -36,6 +36,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -65,17 +66,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using cjsh_filesystem::safe_close;
 
-// A subshell can run builtins after fork without an exec.
-std::array<int, 5> private_fds{-1, -1, -1, -1, -1};
-
-void close_in_subshell() {
-    for (int& fd : private_fds) {
-        if (fd >= 0) {
-            (void)close(fd);
-            fd = -1;
-        }
-    }
-}
+// The main thread changes this list. A child of fork reads it without a lock or an allocation.
+std::vector<std::pair<const Transport*, std::array<int, 5>>> private_fds;
 
 struct Pipe {
     int fds[2]{-1, -1};
@@ -163,6 +155,18 @@ pid_t launch(const std::vector<std::string>& command, int input, int output, int
 }
 }  // namespace
 
+// A subshell can run builtins after fork without an exec.
+void Transport::close_in_subshell() {
+    for (auto& entry : private_fds) {
+        for (int& fd : entry.second) {
+            if (fd >= 0) {
+                (void)close(fd);
+                fd = -1;
+            }
+        }
+    }
+}
+
 bool Transport::start(const std::vector<std::string>& command, Receiver receive) {
     if (command.empty() || command.front().empty() || !receive || pid_ >= 0) {
         return false;
@@ -183,7 +187,7 @@ bool Transport::start(const std::vector<std::string>& command, Receiver receive)
     errors_ = std::exchange(err.fds[0], -1);
     wake_pipe_[0] = std::exchange(wakeup.fds[0], -1);
     wake_pipe_[1] = std::exchange(wakeup.fds[1], -1);
-    private_fds = {input_, output_, errors_, wake_pipe_[0], wake_pipe_[1]};
+    private_fds.push_back({this, {input_, output_, errors_, wake_pipe_[0], wake_pipe_[1]}});
     stopping_ = false;
     try {
         worker_ = with_signals_blocked(
@@ -329,7 +333,9 @@ void Transport::stop() {
     if (worker_.joinable()) {
         worker_.join();
     }
-    private_fds.fill(-1);
+    private_fds.erase(std::remove_if(private_fds.begin(), private_fds.end(),
+                                     [this](const auto& entry) { return entry.first == this; }),
+                      private_fds.end());
     safe_close(std::exchange(input_, -1));
     safe_close(std::exchange(output_, -1));
     safe_close(std::exchange(errors_, -1));

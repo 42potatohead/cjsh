@@ -668,9 +668,7 @@ ic_private char* ic_editline(ic_env_t* env, const char* prompt_text,
     // now been released, so drain it without invoking any more render callbacks.
     if (env->notifications != NULL) {
         ic_term_abort_input_region(env);
-        term_write(env->term, sbuf_string(env->notifications));
-        sbuf_free(env->notifications);
-        env->notifications = NULL;
+        ic_term_write_notifications(env);
     }
     term_flush(env->term);
     term_set_track_output(env->term, true);

@@ -96,9 +96,8 @@ struct SessionConfig {
 };
 
 struct Settings {
-    std::optional<SessionConfig> session;
-    std::optional<ic_keycode_t> installed_send;
-    std::optional<ic_keycode_t> installed_review;
+    std::vector<SessionConfig> sessions;
+    std::set<ic_keycode_t> installed_session_keys;
     std::string fallback_prefix{"@ "};
     bool enabled{true};
     bool disabled_for_startup{false};
@@ -533,16 +532,57 @@ bool agent_interrupt_requested(std::string* typeahead) {
     return interrupted;
 }
 
-bool session_matches(std::string_view buffer) {
-    const auto& session = settings().session;
-    if (!session || buffer.substr(0, session->config.prefix.size()) != session->config.prefix) {
-        return false;
+// Find the session with the longest prefix that starts the input. An executor can have a longer
+// one.
+SessionConfig* find_prefix_session(std::string_view buffer) {
+    SessionConfig* match = nullptr;
+    for (auto& session : settings().sessions) {
+        const auto& prefix = session.config.prefix;
+        if (buffer.substr(0, prefix.size()) == prefix &&
+            (match == nullptr || prefix.size() > match->config.prefix.size())) {
+            match = &session;
+        }
     }
-    const auto match = find_prefix_executor(buffer);
-    return !match || match->prefix_length < session->config.prefix.size();
+    const auto executor = find_prefix_executor(buffer);
+    return match != nullptr && executor && executor->prefix_length >= match->config.prefix.size()
+               ? nullptr
+               : match;
 }
 
-bool run_agent(bool require_prefix, bool persistent = false) {
+SessionConfig* find_session(const std::string& name) {
+    auto& sessions = settings().sessions;
+    const auto match = std::find_if(sessions.begin(), sessions.end(), [&](const auto& session) {
+        return session.config.name == name;
+    });
+    return match == sessions.end() ? nullptr : &*match;
+}
+
+// List the sessions that use this send key or review key. Without a key, list all sessions.
+std::vector<std::string> session_names(ic_keycode_t SessionConfig::* field = nullptr,
+                                       ic_keycode_t key = IC_KEY_NONE) {
+    std::vector<std::string> names;
+    for (const auto& session : settings().sessions) {
+        if (field == nullptr || session.*field == key) {
+            names.push_back(session.config.name);
+        }
+    }
+    return names;
+}
+
+// Without a prefix, a shared send key continues the session that the user used last.
+SessionConfig* find_key_session(std::string_view buffer, ic_keycode_t key) {
+    if (auto* session = find_prefix_session(buffer)) {
+        return session;
+    }
+    const auto names = session_names(&SessionConfig::key, key);
+    if (names.empty()) {
+        return nullptr;
+    }
+    const auto recent = agent_session::recent(names);
+    return find_session(recent.empty() ? names.front() : recent);
+}
+
+bool run_agent(bool require_prefix, std::optional<ic_keycode_t> send_key = std::nullopt) {
     g_pending_warning.clear();
     const char* raw_buffer = ic_get_buffer();
     if (raw_buffer == nullptr) {
@@ -552,8 +592,11 @@ bool run_agent(bool require_prefix, bool persistent = false) {
     if (trim_copy(buffer).empty()) {
         return finish_empty_agent_request(buffer);
     }
-    if (persistent || (require_prefix && session_matches(buffer))) {
-        auto& config = settings().session->config;
+    auto* session = send_key         ? find_key_session(buffer, *send_key)
+                    : require_prefix ? find_prefix_session(buffer)
+                                     : nullptr;
+    if (session != nullptr) {
+        auto& config = session->config;
         std::string query = buffer;
         if (query.rfind(config.prefix, 0) == 0) {
             query.erase(0, config.prefix.size());
@@ -688,6 +731,13 @@ bool run_agent(bool require_prefix, bool persistent = false) {
     return prompt::advance_with_transient_final_prompt(suggestions[selected].command);
 }
 
+bool uses_session_prefix(const std::string& prefix) {
+    const auto& sessions = settings().sessions;
+    return std::any_of(sessions.begin(), sessions.end(), [&](const auto& session) {
+        return trim_copy(session.config.prefix) == trim_copy(prefix);
+    });
+}
+
 void release_binding(std::optional<ic_keycode_t> key) {
     if (!key.has_value() || has_custom_keybinding(*key)) {
         return;
@@ -716,11 +766,16 @@ void print_usage() {
         "      Use --steer only if the server accepts input during a turn.",
         "      Without --steer, cjsh keeps your draft while the server is busy.",
         "      Use --model to require a specific model before cjsh sends a prompt.",
-        "      Confirm a grant with the review key. Ctrl+C still controls the editor or job.",
-        "  interrupt                 Interrupt the current turn and keep the conversation",
-        "  stop                      End the session and retain its configuration",
-        "  session off               End the session and remove its configuration",
-        "  list|status               Show executors, session, directory, requests and keys",
+        "      Confirm a grant with the review key.",
+        "      Configure more sessions with other names and prefixes. They can share keys.",
+        "  resume [<name>] [--id <id>]",
+        "      Choose a saved session of this directory, or load the session with this ID.",
+        "  interrupt [<name>]        Interrupt the turn and keep the conversation",
+        "                            Ctrl+C on an empty prompt also interrupts the turn.",
+        "  stop [<name>]             End the session and retain its configuration",
+        "  session <name> off        End the session and remove its configuration",
+        "  session off               End and remove all sessions",
+        "  list|status               Show executors, sessions, directories, requests and keys",
         "  on|off                    Enable or disable agent assistance",
         "  key <key|default|off|status> Configure the activation key (default: alt-a)",
         "  clear [--default|--trigger-prefix <prefix>|--all] Remove executor configuration",
@@ -728,7 +783,7 @@ void print_usage() {
         "",
         "History includes submitted queries with their prefixes. The default executor uses '@ '.",
         "Persistent agents can use tools under their own permission policy.",
-        "The session keeps its original directory. Stop it before you change projects.",
+        "A session keeps its original directory. Stop it before you change projects.",
         "",
         "Executor protocol:",
         "  Print a JSON array of objects with string fields `command` and `description`.",
@@ -741,6 +796,7 @@ void print_usage() {
         "Example:",
         "  cjshopt agent-mode session work --protocol codex --command 'codex app-server' \\",
         "    --trigger-prefix '@@' --key alt-g --review-key alt-v --steer",
+        "  cjshopt agent-mode resume work",
         "  cjshopt agent-mode set --trigger-prefix 'ask:' \\",
         "    --system-prompt 'Prefer portable commands and flag destructive behavior.' \\",
         "    --command '/path/to/agent-executor'",
@@ -762,10 +818,10 @@ void print_status() {
         std::cout << " (overridden by a custom command binding)";
     }
     std::cout << '\n';
-    if (state.session) {
-        const auto& options = *state.session;
-        std::cout << "Session: " << options.config.name << "  " << agent_session::status();
-        if (!agent_session::running() && !options.config.model.empty()) {
+    for (const auto& options : state.sessions) {
+        const auto& name = options.config.name;
+        std::cout << "Session: " << name << "  " << agent_session::status(name);
+        if (!agent_session::running(name) && !options.config.model.empty()) {
             std::cout << "  Requested model " << options.config.model;
         }
         if (!options.config.resume_id.empty()) {
@@ -824,12 +880,89 @@ int session_error(const std::string& reason) {
     return 1;
 }
 
+int unknown_session(const std::string& name) {
+    return session_error("No session has the name '" + prompt::caret_notation(name, false) + "'.");
+}
+
+int remove_session(const std::string& name) {
+    auto& sessions = settings().sessions;
+    const auto* session = find_session(name);
+    if (session == nullptr) {
+        return unknown_session(name);
+    }
+    agent_session::stop(name);
+    (void)sessions.erase(sessions.begin() + (session - sessions.data()));
+    apply_key_bindings();
+    return 0;
+}
+
+int resume_session(const std::vector<std::string>& args) {
+    std::string name;
+    std::string id;
+    for (size_t i = 2; i < args.size(); ++i) {
+        if (args[i].rfind("--id", 0) == 0) {
+            const auto value = option_value(args, &i, "--id");
+            if (!id.empty() || !value || trim_copy(*value).empty() || value->size() > 256 ||
+                prompt::caret_notation(*value, false) != *value ||
+                !agent_json::valid_utf8(*value)) {
+                return session_error("Supply one session ID with --id.");
+            }
+            id = *value;
+        } else if (name.empty() && !args[i].empty()) {
+            name = args[i];
+        } else {
+            return session_error("Supply one session name.");
+        }
+    }
+    const auto names = session_names();
+    if (names.empty()) {
+        return session_error("Configure a session before you resume one.");
+    }
+    if (name.empty()) {
+        name = names.size() == 1 ? names.front() : agent_session::recent(names);
+    }
+    if (name.empty()) {
+        return session_error("Several sessions are available. Supply a session name.");
+    }
+    auto* session = find_session(name);
+    if (session == nullptr) {
+        return unknown_session(name);
+    }
+    if (!settings().enabled || config::is_posix_mode()) {
+        return session_error("Agent assistance is off.");
+    }
+    if (!config::interactive_mode || cjsh_env::startup_active()) {
+        return session_error("Resume a session from the interactive prompt.");
+    }
+    const auto error = agent_session::resume(session->config, id);
+    return error.empty() ? 0 : session_error(error);
+}
+
+// Run a session command with an optional name.
+int control_session(const std::vector<std::string>& args) {
+    const std::string name = args.size() == 3 ? args[2] : "";
+    if (args.size() > 3) {
+        return session_error("Supply one session name.");
+    }
+    if (args.size() == 3 && find_session(name) == nullptr) {
+        return unknown_session(name);
+    }
+    if (args[1] == "stop") {
+        agent_session::stop(name);
+        return 0;
+    }
+    return agent_session::interrupt(name) ? 0 : session_error("No turn accepts an interrupt.");
+}
+
 int configure_session(const std::vector<std::string>& args) {
     if (args.size() == 3 && args[2] == "off") {
         agent_session::stop();
-        settings().session.reset();
+        settings().sessions.clear();
         apply_key_bindings();
         return 0;
+    }
+    if (args.size() == 4 && args[3] == "off") {
+        return remove_session(args[2]);
     }
     if (args.size() < 3 || args[2].empty() || args[2] == "off" || args[2].front() == '-' ||
         args[2].size() > 64 || args[2].find_first_of("[]") != std::string::npos ||
@@ -891,6 +1024,13 @@ int configure_session(const std::vector<std::string>& args) {
             return session_error("Choose a different session prefix.");
         }
     }
+    for (const auto& session : settings().sessions) {
+        if (session.config.name != config.name &&
+            trim_copy(session.config.prefix) == trim_copy(config.prefix)) {
+            return session_error("Session '" + session.config.name +
+                                 "' uses this prefix. Choose a different session prefix.");
+        }
+    }
     auto valid_key = [&](const std::string& spec, ic_keycode_t& key) {
         return ic_parse_key_spec(spec.c_str(), &key) && IC_KEY_NO_MODS(key) != IC_KEY_ENTER &&
                (IC_KEY_MODS(key) != 0 || key >= IC_KEY_F1 || key < 32) && key != IC_KEY_CTRL_C &&
@@ -901,10 +1041,21 @@ int configure_session(const std::vector<std::string>& args) {
         !valid_key(config.review_key, options.review) || options.key == options.review) {
         return session_error("Choose two different available keys for the session.");
     }
-    if (agent_session::running()) {
+    for (const auto& session : settings().sessions) {
+        if (session.config.name != config.name &&
+            (session.review == options.key || session.key == options.review)) {
+            return session_error("Session '" + session.config.name +
+                                 "' uses one of these keys for another purpose.");
+        }
+    }
+    if (agent_session::running(config.name)) {
         return session_error("Stop the current session before you change its configuration.");
     }
-    settings().session = std::move(options);
+    if (auto* session = find_session(config.name)) {
+        *session = std::move(options);
+    } else {
+        settings().sessions.push_back(std::move(options));
+    }
     apply_key_bindings();
     return 0;
 }
@@ -944,8 +1095,7 @@ int set_executor(const std::vector<std::string>& args) {
                      {"Omit --trigger-prefix to configure the fallback executor."}});
         return 1;
     }
-    if (settings().session && trigger_prefix &&
-        trim_copy(*trigger_prefix) == trim_copy(settings().session->config.prefix)) {
+    if (trigger_prefix && uses_session_prefix(*trigger_prefix)) {
         return session_error("Choose a prefix that differs from the session prefix.");
     }
     std::vector<std::string> parsed_command = cjsh_env::parse_shell_command(*command_text);
@@ -1023,8 +1173,8 @@ int configure_key(const std::vector<std::string>& args) {
                           "Unmodified Enter automatically invokes matching trigger prefixes."}});
             return 1;
         }
-        if (settings().session &&
-            (settings().session->key == key || settings().session->review == key)) {
+        if (!session_names(&SessionConfig::key, key).empty() ||
+            !session_names(&SessionConfig::review, key).empty()) {
             return session_error("Choose a key that differs from the session keys.");
         }
         new_key = key;
@@ -1170,10 +1320,10 @@ void apply_key_bindings() {
     Settings& state = settings();
     release_binding(state.installed_activation_key);
     state.installed_activation_key.reset();
-    release_binding(state.installed_send);
-    release_binding(state.installed_review);
-    state.installed_send.reset();
-    state.installed_review.reset();
+    for (const auto key : state.installed_session_keys) {
+        release_binding(key);
+    }
+    state.installed_session_keys.clear();
     if (state.installed_enter) {
         release_binding(IC_KEY_ENTER);
         state.installed_enter = false;
@@ -1187,25 +1337,23 @@ void apply_key_bindings() {
     }
     // Give a key-only executor a prefix for history recall. Preserve explicit prefixes.
     state.fallback_prefix = "@ ";
-    while ((state.session &&
-            trim_copy(state.session->config.prefix) == trim_copy(state.fallback_prefix)) ||
+    while (uses_session_prefix(state.fallback_prefix) ||
            std::any_of(state.executors.begin(), state.executors.end(), [&](const auto& executor) {
                return executor.trigger_prefix &&
                       trim_copy(*executor.trigger_prefix) == trim_copy(state.fallback_prefix);
            })) {
         state.fallback_prefix.insert(0, "@");
     }
-    if (state.session) {
-        auto install = [](ic_keycode_t key, std::optional<ic_keycode_t>& installed) {
+    for (const auto& session : state.sessions) {
+        for (const auto key :
+             {session.key, session.review, static_cast<ic_keycode_t>(IC_KEY_CTRL_C)}) {
             if (!has_custom_keybinding(key) && ic_bind_key(key, IC_KEY_ACTION_RUNOFF)) {
-                installed = key;
+                (void)state.installed_session_keys.insert(key);
             }
-        };
-        install(state.session->key, state.installed_send);
-        install(state.session->review, state.installed_review);
+        }
     }
-    if ((state.session || !state.executors.empty()) && !has_custom_keybinding(IC_KEY_ENTER) &&
-        ic_bind_key(IC_KEY_ENTER, IC_KEY_ACTION_RUNOFF)) {
+    if ((!state.sessions.empty() || !state.executors.empty()) &&
+        !has_custom_keybinding(IC_KEY_ENTER) && ic_bind_key(IC_KEY_ENTER, IC_KEY_ACTION_RUNOFF)) {
         state.installed_enter = true;
     }
 }
@@ -1219,17 +1367,27 @@ bool handle_runoff_key(ic_keycode_t key) {
         const char* input = ic_get_buffer();
         return input && matching_trigger_prefix_length(input) && run_agent(true);
     }
-    if (state.installed_send == key) {
-        return run_agent(false, true);
-    }
-    if (state.installed_review == key) {
-        agent_session::review();
-        return true;
+    if (state.installed_session_keys.count(key) != 0) {
+        if (key == IC_KEY_CTRL_C) {
+            // Ctrl+C clears the input first, as it does without a session.
+            const char* input = ic_get_buffer();
+            return input != nullptr && *input == '\0' && agent_session::interrupt_recent();
+        }
+        const auto reviewed = session_names(&SessionConfig::review, key);
+        if (!reviewed.empty()) {
+            agent_session::review(reviewed);
+            return true;
+        }
+        return run_agent(false, key);
     }
     if (state.installed_activation_key.has_value() && key == *state.installed_activation_key) {
         return run_agent(false);
     }
     return false;
+}
+
+bool interrupt_key_installed() {
+    return settings().installed_session_keys.count(IC_KEY_CTRL_C) != 0;
 }
 
 bool handle_palette_entry() {
@@ -1244,8 +1402,8 @@ std::optional<std::size_t> matching_trigger_prefix_length(std::string_view buffe
     if (!settings().enabled || config::is_posix_mode()) {
         return std::nullopt;
     }
-    if (session_matches(buffer)) {
-        return settings().session->config.prefix.size();
+    if (const auto* session = find_prefix_session(buffer)) {
+        return session->config.prefix.size();
     }
     const auto match = find_prefix_executor(buffer);
     return match.has_value() ? std::optional<std::size_t>(match->prefix_length) : std::nullopt;
@@ -1260,12 +1418,11 @@ int command(const std::vector<std::string>& args) {
     if (subcommand == "session") {
         return configure_session(args);
     }
-    if (subcommand == "stop" && args.size() == 2) {
-        agent_session::stop();
-        return 0;
+    if (subcommand == "resume") {
+        return resume_session(args);
     }
-    if (subcommand == "interrupt" && args.size() == 2) {
-        return agent_session::interrupt() ? 0 : session_error("No turn accepts an interrupt.");
+    if (subcommand == "stop" || subcommand == "interrupt") {
+        return control_session(args);
     }
     if (subcommand == "set") {
         return set_executor(args);
@@ -1310,7 +1467,7 @@ int command(const std::vector<std::string>& args) {
             return 1;
         }
         agent_session::stop();
-        settings().session.reset();
+        settings().sessions.clear();
         settings().executors.clear();
         settings().enabled = true;
         settings().disabled_for_startup = false;

@@ -624,6 +624,14 @@ def check_dialect_blocks(check):
               f"  later() {{ {STATUS}; {probe}; }}\n  later\n}}\n"
               f"{STATUS}; later; {STATUS}; cjshopt dialect functions",
               (f"{target}\n{result}\n{session}\n" * 2) + f"later: {target}\n", session)
+    group = "( a & y=$!; jobs; print ok >a; wait $y )"
+    for source in ("command", "file", "stdin", "eval", "dot"):
+        for body in (group, f"( {group} )"):
+            for suffix in ("", "; :"):
+                marker = "+" if source == "command" and not suffix else " "
+                check(f"Zsh job marker in a scoped {source} block with {body}{suffix}",
+                      "mkfifo a; a(){ read x <a; }; " + f"cjshopt dialect zsh {{ {body}; }}{suffix}",
+                      f"[2]  {marker} running    a\n", "zsh", source=source)
     check("nested blocks parse each body and restore the sticky session",
           """cjshopt dialect sh --sticky
 cjshopt dialect bash {

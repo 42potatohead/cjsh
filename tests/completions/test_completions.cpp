@@ -4453,6 +4453,18 @@ static bool test_builtin_docs() {
                     "firstboot doc should be unavailable after its marker is created");
     }
 
+    for (const auto dialect : {config::ShellDialect::Zsh, config::ShellDialect::Cjsh,
+                               config::ShellDialect::Bash, config::ShellDialect::Posix}) {
+        const config::ScopedDialect scope(dialect);
+        const auto* jobs_doc = builtin_completions::lookup_builtin_command_doc("jobs");
+        EXPECT_TRUE(jobs_doc != nullptr, test_name, "Expected a jobs completion");
+        for (const auto* name : {"-d", "-Z"}) {
+            EXPECT_TRUE(has_entry(jobs_doc, name, builtin_completions::EntryKind::Option) ==
+                            (dialect == config::ShellDialect::Zsh),
+                        test_name, "Only Zsh completes jobs -d and -Z");
+        }
+    }
+
     const auto* cjshopt_doc = builtin_completions::lookup_builtin_command_doc("cjshopt");
     EXPECT_TRUE(cjshopt_doc != nullptr, test_name, "cjshopt doc should exist");
     EXPECT_TRUE(

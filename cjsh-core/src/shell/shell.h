@@ -137,6 +137,9 @@ enum class ShellOption : std::uint8_t {
     FunctionArgZero,
     Rcs,
     Beep,
+    CheckJobs,
+    CheckRunningJobs,
+    AutoContinue,
     AutoList,
     BgNice,
     ListTypes,
@@ -172,6 +175,31 @@ class ZshTrapScope;
 struct ZshState {
     config::ZshOptionState options;
     ZshTrapScope* trap_scope = nullptr;
+    char* const* process_argv = nullptr;
+    void set_job_title(std::string_view title) const;
+
+    struct TerminalSize {
+        int rows = -1;
+        int columns = -1;
+        int default_rows = 24;
+        int default_columns = 80;
+
+        int dimension(const std::string& name) const {
+            if (rows < 0) {
+                return 0;
+            }
+            if (name == "LINES") {
+                return rows > 0 ? rows : default_rows;
+            }
+            return columns > 0 ? columns : default_columns;
+        }
+    } terminal;
+
+    std::vector<int> foreground_jobs;
+    std::vector<std::pair<pid_t, int>> background_reports;
+    bool update_job_marks = true;
+    std::optional<std::uint64_t> jobs_checked_at;
+
     // Simple commands trace to the caller's descriptor. Functions use their own stderr.
     struct Trace {
         int output = STDERR_FILENO;
@@ -219,6 +247,19 @@ struct ZshState {
     Location definition_location(std::string_view file, size_t line) const;
 };
 
+// A shell command can occupy a job number without appearing in the jobs listing.
+class ZshJobScope {
+   public:
+    explicit ZshJobScope(bool reuse, bool source = false);
+    ~ZshJobScope();
+    ZshJobScope(const ZshJobScope&) = delete;
+    ZshJobScope& operator=(const ZshJobScope&) = delete;
+
+   private:
+    ZshState* owner = nullptr;
+    bool update_marks = false;
+};
+
 class ZshEvaluation {
    public:
     explicit ZshEvaluation(std::string_view context, std::string_view name = {},
@@ -229,6 +270,7 @@ class ZshEvaluation {
 
    private:
     ZshState* owner_ = nullptr;
+    std::optional<ZshJobScope> job;
 };
 
 struct ShellOptionDescriptor {

@@ -659,6 +659,39 @@ A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
 - Use `typeset -F 2 amount=1.234` to display `1.23`. Arithmetic still uses `1.234`. The default is ten decimal places.
 - The final command of a foreground script pipeline runs in the current shell when job control is off. For example, `echo result | read x` sets `x`.
 
+Use `&|` or `&!` to start a background pipeline and disown it immediately.
+The parameter `$!` gives the last process ID. Before the first background job, it gives zero.
+The `jobs` builtin omits disowned jobs. The `wait` builtin returns 127 for a disowned process ID.
+Use `disown` to detach the current job or `disown %1` to detach job 1.
+The shell warns you if the job remains suspended.
+Use `setopt AUTO_CONTINUE` to resume a suspended job when you disown it.
+Use `%name` to select a job by command prefix. Use `%?text` to match part of a command.
+Zsh uses the lowest available job number. An enclosing command can reserve a number until it returns.
+Use `jobs -d` for working directories, `jobs -l` for process IDs or `jobs -p` for process group IDs.
+A suspended job stays current when you start a background job.
+Use `fg` to resume the current job with terminal access.
+Use `bg` to resume it in the background.
+You can give `fg` or `bg` several job names. The shell processes them in order.
+The command `fg %1 %2` waits for each job and returns the status of the last one.
+If the shell cannot find a specified job, it stops at that operand and returns 127.
+Without job control, `fg` and `bg` return 1.
+The command `wait %1` resumes a suspended job 1 in the background and returns its exit status.
+Use `unsetopt NOTIFY` to defer notices until the next prompt or a call to `jobs`.
+The shell checks for suspended and running jobs before you exit with job control active.
+Use `unsetopt CHECK_RUNNING_JOBS` to check only suspended jobs.
+Use `unsetopt CHECK_JOBS` to disable both checks.
+The shell sends `SIGHUP` to running jobs when it exits. Use `unsetopt HUP` to prevent this signal.
+The command `jobs -s` lists suspended jobs. The command `jobs -r` lists running jobs.
+Use `jobs -Z title` to change the process title. The command preserves `$0` and the positional parameters.
+The integer parameters `LINES` and `COLUMNS` report the terminal size.
+You can assign a positive value to override either dimension.
+Assign zero or a negative value to restore that dimension from the terminal.
+Without a terminal, these parameters keep the values that you assign.
+
+A child exit does not interrupt a redirection that waits for the other end of a FIFO.
+For a list with `&&` or `||`, only the last pipeline can run in the background.
+If the shell skips that pipeline, it keeps the previous value of `$!`.
+
 By default, a scalar such as `s="one two"` gives one argument in `print -r -- $s`.
 Unquoted parameter values do not generate filenames unless you enable `GLOB_SUBST`.
 When a filename pattern starts with `%?`, Zsh treats the first question mark as a literal. Later wildcards still match filenames.

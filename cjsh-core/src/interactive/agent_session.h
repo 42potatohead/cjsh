@@ -54,6 +54,8 @@ struct Display {
     std::string detail;
     std::string stats;
     std::string compact_stats;
+    // The text that ends an idle session, such as "@@ /quit to leave".
+    std::string leave;
     // Ctrl+C on an empty prompt interrupts this session.
     bool interruptible{false};
 };

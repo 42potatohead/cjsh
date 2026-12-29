@@ -884,7 +884,7 @@ std::string activity_message(const std::string& label, std::chrono::steady_clock
 }
 
 namespace {
-// Add an activity row for each busy agent session, and a usage row while the usage applies.
+// Add an activity row for each busy agent session, and a usage row for each open session.
 void append_agent_rows(std::string& message, bool empty_input) {
     const auto agents = agent_session::displays();
     const size_t columns = agents.empty() ? 0 : ic_term_columns();
@@ -924,7 +924,12 @@ void append_agent_rows(std::string& message, bool empty_input) {
         if (!agent.stats.empty()) {
             const bool compact = columns > 0 && name.size() + agent.stats.size() + 2 > columns;
             const std::string stats = name + (compact ? agent.compact_stats : agent.stats);
-            append(stats, "[ic-status]" + literal_status_text(stats) + "[/]");
+            std::string styled = literal_status_text(stats);
+            if (!agent.leave.empty() && empty_input &&
+                stats.size() + agent.leave.size() + 4 <= columns) {
+                styled += "  " + literal_status_text(agent.leave);
+            }
+            append(stats, "[ic-status]" + styled + "[/]");
         }
     }
 }

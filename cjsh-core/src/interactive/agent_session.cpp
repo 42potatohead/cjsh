@@ -113,6 +113,12 @@ void mark_used(Session& session) {
     session.wake_editor();
 }
 
+// The caller holds the session lock. The user opens this conversation or continues it.
+void join(Session& session) {
+    mark_used(session);
+    session.joined = true;
+}
+
 Session* start(const Config& options) {
     std::unique_ptr<Session, EndSession> session(new Session(options));
     auto* target = session.get();
@@ -317,7 +323,7 @@ void choose_value(Session& session) {
         return;
     }
     const auto started = session.started;
-    mark_used(session);
+    join(session);
     if (!session.turn.empty()) {
         session.started = started;
     }
@@ -338,7 +344,7 @@ void choose_session(Session& session) {
     if (!session.failed && current.empty()) {
         session.resume_id = selected->id;
         session.saved_title = selected->title;
-        mark_used(session);
+        join(session);
         (void)session.restore();
         return;
     }
@@ -411,7 +417,7 @@ bool start_conversation(const Config& configured, const std::string& entry) {
         // The server continues an active goal, so a new conversation needs another process.
         if (!session->failed && !session->goal_active() &&
             session->directory == working_directory()) {
-            mark_used(*session);
+            join(*session);
             session->saved_entries.push_back(entry);
             if (session->busy()) {
                 // The conversation that opens now has no message.
@@ -429,7 +435,7 @@ bool start_conversation(const Config& configured, const std::string& entry) {
         close(*previous);
     }
     std::lock_guard<std::mutex> guard(session->mutex);
-    mark_used(*session);
+    join(*session);
     session->selected = std::move(selected);
     session->saved_entries.push_back(entry);
     session->warming = true;
@@ -559,7 +565,7 @@ bool submit(Config& options, const std::string& query, const std::string& entry)
         return false;
     }
     if (opening(*session)) {
-        mark_used(*session);
+        join(*session);
         session->warming = false;
         session->query = query;
         session->entry = entry;
@@ -577,7 +583,7 @@ bool submit(Config& options, const std::string& query, const std::string& entry)
                       ". Press Tab after / to see the commands.");
     }
     const auto started = session->started;
-    mark_used(*session);
+    join(*session);
     if (!session->turn.empty()) {
         session->started = started;
     }
@@ -612,7 +618,7 @@ std::string resume(Config& options, const std::string& id) {
             return "The session uses another directory. Stop it before you resume a session.";
         }
         if (!session->failed && id.empty() && !session->warming) {
-            mark_used(*session);
+            join(*session);
             session->saved.clear();
             session->last_cursor.clear();
             session->choosing = false;
@@ -630,7 +636,7 @@ std::string resume(Config& options, const std::string& id) {
         close(*previous);
     }
     std::lock_guard<std::mutex> guard(session->mutex);
-    mark_used(*session);
+    join(*session);
     session->resume_id = id;
     session->listing = id.empty();
     (void)initialize(*session);

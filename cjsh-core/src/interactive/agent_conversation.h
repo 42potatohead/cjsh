@@ -135,8 +135,8 @@ struct Session : Transcript {
     bool listing{false};
     bool choosing{false};
     bool offered{false};
-    // The usage row stays below the prompt after a resume, until the next turn ends.
-    bool resumed{false};
+    // The user opened this conversation. Its status row stays until the user leaves the session.
+    bool joined{false};
     // The last exchange of a restored conversation.
     std::string last_request, last_reply;
     bool request_open{false};

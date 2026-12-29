@@ -567,7 +567,6 @@ bool Session::renew() {
     }
     saved.clear();
     choosing = false;
-    resumed = false;
     overrides.clear();
     const auto choice = selected.find("model");
     model = choice == selected.end() ? config.model : choice->second;

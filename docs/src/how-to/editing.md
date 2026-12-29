@@ -470,7 +470,7 @@ cjsh supplies these commands for every server. They replace server commands with
 | `/new`, `/clear` | Start a new conversation in the current directory. Keep the model and the other settings that you selected. |
 | `/resume` | [Choose a saved session](#resume-a-saved-session) of this directory. |
 | `/status` | Show the directory, the settings, the usage and the conversation ID. |
-| `/quit`, `/exit` | End the session and keep the shell. |
+| `/quit`, `/exit` | Leave the session and keep the shell. The status line of the session clears. |
 
 These commands change a setting. Without a value, each command opens a menu if the server supplies the choices.
 
@@ -528,8 +528,16 @@ Model small · Effort low · Tokens 12345 · Quota 5h 75% left, 7d 92% left
 - ACP servers can report context use, context capacity and cost.
 - cjsh omits unavailable figures.
 
-When the turn ends, both lines clear and cjsh prints the figures below the reply.
-After you resume a saved session, the status line shows its figures until the next turn ends.
+When the turn ends, cjsh prints its figures and its duration below the reply.
+The activity line clears. The other line stays until you leave the session, so you can see that the conversation is open.
+
+```text
+Model small · Effort low · Tokens 12345  @@ /quit to leave
+```
+
+- To continue the conversation, type the prefix and a message.
+- To leave the session, use `/quit` or `/exit` after the prefix, or run `cjshopt agent-mode stop`. The server stops and keeps the conversation. Use `/resume` to continue it later.
+- If several sessions are open, each one has a line with its name.
 
 On narrow terminals, cjsh shortens the labels and marks clipped text with `...`.
 Run `cjshopt agent-mode status` to see all available figures.

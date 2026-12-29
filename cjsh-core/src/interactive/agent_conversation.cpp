@@ -205,11 +205,16 @@ Display Session::snapshot() const {
     Display display;
     display.name = config.name;
     display.started = started;
-    if (busy() || resumed) {
-        display.stats = stats();
-        display.compact_stats = stats(true);
-    }
+    display.stats = stats();
+    display.compact_stats = stats(true);
     if (!busy()) {
+        if (!joined || thread.empty()) {
+            return {};
+        }
+        if (display.stats.empty()) {
+            display.stats = display.compact_stats = "Idle";
+        }
+        display.leave = config.prefix + (config.prefix.back() == ' ' ? "" : " ") + "/quit to leave";
         return display;
     }
     if (cancelling) {
@@ -431,14 +436,13 @@ void Session::finish_turn(const std::string& status) {
     if (status != "completed") {
         notice(status == "interrupted" ? "Turn interrupted." : "Turn failed.");
     }
-    // The usage leaves the status rows, so print it once below the reply.
+    // The status row shows only the latest usage, so print the usage of each turn below its reply.
     const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::steady_clock::now() - started);
     const auto usage = stats();
     put(std::string(margin, ' ') +
         style("cjsh-agent-dim", usage + (usage.empty() ? "" : " · ") +
                                     duration_text(static_cast<long>(elapsed.count()))));
-    resumed = false;
     turn.clear();
     active_turn.clear();
     interrupted_turn.clear();
@@ -558,7 +562,6 @@ bool Session::listed(const Value& result) {
 }
 
 void Session::recap() {
-    resumed = true;
     notice(saved_title.empty() ? "Resumed the saved session." : "Resumed: " + saved_title);
     const auto text = label_text(Stream{}.clean(last_request), text_columns() - 2);
     if (!text.empty()) {

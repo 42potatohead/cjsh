@@ -695,18 +695,28 @@ def acp_server():
 
 
 def wait_for_usage(shell, start, timeout=4):
-    """Return the usage row that follows a reply, and check that the status rows are gone."""
+    """Return the usage row that follows a reply, and check that cjsh prints it once."""
     # A redraw of the prompt can precede the row without a line break.
-    row = re.compile(r" {10}(Model .*) · \d+(?:s|m \d+s)\n+cjsh> \n?(.*)".encode())
+    row = re.compile(r" {10}(Model .*) · \d+(?:s|m \d+s)\n+cjsh> ".encode())
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         shell.pump()
         text = normalize_terminal_output(bytes(shell.output[start:]))
         if match := row.search(text):
-            assert text.count(match[1]) == 1 or b"[" in text, text[-400:]
-            assert not match[2].startswith(b"Model "), text[-400:]
+            assert len(row.findall(text)) == 1, text[-400:]
             return match[1].decode()
     raise AssertionError(f"missing usage row: {text[-400:]!r}")
+
+
+def idle_row(shell):
+    """Return the status row of the open session below a new prompt."""
+    start = len(shell.output)
+    shell.run_command(b"true")
+    shell.pump()
+    text = normalize_terminal_output(bytes(shell.output[start:]))
+    rows = re.findall(r"^(.*\S)  (\S+ /quit to leave)$".encode(), text, re.MULTILINE)
+    assert b"Ctrl+C to interrupt" not in text, text
+    return b"  ".join(rows[-1]).decode() if rows else ""
 
 
 def complete_turn(shell, gate):
@@ -984,7 +994,17 @@ def check_live_status(binary, root):
         assert usage == stats, usage
         assert stats == "Model small · Effort high · Tokens 12345 · Quota 5h 0% left", stats
         text = normalize_terminal_output(bytes(shell.output[start:])).replace(b"\r", b"\n")
-        assert b"Running [" not in text and b"\nModel " not in text, text
+        assert b"Running [" not in text, text
+        # The user can continue the conversation, so its row stays until the user leaves.
+        assert idle_row(shell) == stats + "  @@ /quit to leave"
+        # Text on the prompt hides the hint and keeps the row.
+        start = len(shell.output)
+        shell.paste(b"echo half")
+        shell.wait_for_normalized(b"echo half", start=start)
+        shell.wait_for_normalized(b"Tokens 12345", start=start + shell.output[start:].rfind(b"half"))
+        text = normalize_terminal_output(bytes(shell.output[start:])).rpartition(b"half")[2]
+        assert b"to leave" not in text, text
+        shell.write(b"\x15")
         assert sum(r.get("method") == "account/rateLimits/read" for r in requests(root)) == 1
         # The next turn shows the usage again while it runs.
         gate.write(b"E")
@@ -1588,6 +1608,48 @@ def check_warm_start(binary, root):
         shell.write(b"@@ /rev\t")
         shell.wait_for_normalized(b"@@ /review ", start=start)
         shell.write(b"\x15")
+
+
+def check_open_sessions(binary, root):
+    """An idle session keeps its status row until the user leaves it."""
+    other = root / "other"
+    other.mkdir()
+    os.mkfifo(other / "gate")
+    server = shlex.join([sys.executable, str(Path(__file__).resolve()), "--acp", str(other)])
+    config = (f"cjshopt agent-mode session open --protocol acp --command {shlex.quote(server)} "
+              "--trigger-prefix 'ai ' --key alt-g --review-key alt-v\n")
+    with fixture(binary, root, name="work", config=config) as (shell, gate), \
+            open(other / "gate", "r+b", buffering=0) as other_gate:
+        # The completion key opens an ACP conversation, but the user did not send a message.
+        shell.write(b"ai /\t")
+        shell.wait_for_normalized(b"/review (")
+        shell.write(ESCAPE)
+        shell.write(b"\x15")
+        assert idle_row(shell) == ""
+        assert "session/new" in methods(other)
+        shell.enter_text(b"ai hello")
+        shell.wait_for_normalized(b"ACP got hello")
+        start = len(shell.output)
+        other_gate.write(b"f")
+        wait_for_usage(shell, start)
+        assert idle_row(shell) == "Model auto · Effort default  ai /quit to leave"
+        shell.enter_text(b"@@ hello")
+        shell.wait_for_normalized(b"received turn 1")
+        start = len(shell.output)
+        gate.write(b"f")
+        wait_for_usage(shell, start)
+        # Each open session has a row with its own name and prefix.
+        assert idle_row(shell).startswith("work: Model auto"), idle_row(shell)
+        start = len(shell.output)
+        shell.run_command(b"true")
+        shell.wait_for_normalized(b"\nopen: Model auto", start=start)
+        shell.wait_for_normalized(b"  ai /quit to leave\nwork: Model auto", start=start)
+        ask(shell, b"@@ /new", b"Started a new conversation.")
+        assert idle_row(shell).startswith("work: Model auto"), idle_row(shell)
+        ask(shell, b"@@ /quit", b"[work] Session ended.")
+        assert idle_row(shell) == "Model auto · Effort default  ai /quit to leave"
+        ask(shell, b"ai /quit", b"[open] Session ended.")
+        assert idle_row(shell) == ""
 
 
 def check_acp_settings(binary, root):
@@ -2525,7 +2587,7 @@ def main():
                   check_markdown, check_saved_sessions, check_resume_options,
                   check_several_sessions, check_prefix_space, check_codex_commands,
                   check_held_message, check_codex_settings, check_completion,
-                  check_warm_start, check_acp_settings, check_new_applies_settings):
+                  check_warm_start, check_open_sessions, check_acp_settings, check_new_applies_settings):
         with tempfile.TemporaryDirectory(prefix="cjsh-session-") as directory:
             check(executable, Path(directory))
             print(f"{check.__name__} passed", flush=True)

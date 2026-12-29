@@ -294,8 +294,7 @@ std::vector<std::string> VariableManager::read_dynamic_array(std::string_view na
         return flags::get_positional_parameters();
     }
     if (name == "keymaps") {
-        return {"visual", "viopp",   "command", ".safe", "vicmd",
-                "main",   "isearch", "viins",   "emacs"};
+        return shell->zsh.editor.keymap_names();
     }
     if (name == "dirstack") {
         const auto& stack = shell->get_directory_stack();

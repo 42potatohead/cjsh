@@ -279,7 +279,7 @@ int zsh_functions(Built_ins& state, const std::vector<std::string>& args) {
 }
 
 // Sorted lexicographically by name so all entries sharing a first byte are contiguous.
-constexpr std::array<BuiltinEntry, 90> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 92> kBuiltins = {{
     {".", [](Built_ins&, const std::vector<std::string>& a) { return ::source_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {":", &invoke_colon_builtin, kFlagPosixSpecial},
@@ -309,6 +309,15 @@ constexpr std::array<BuiltinEntry, 90> kBuiltins = {{
          return ::bind_command(a, BuiltinDispatch::owner_shell(s));
      },
      kFlagPosixRestricted | kFlagNoZsh},
+    {"bindkey", [](Built_ins& s, const std::vector<std::string>& a) {
+        auto& owner = *BuiltinDispatch::owner_shell(s);
+        if (builtin_handle_help(a, {"Usage: bindkey [-M KEYMAP] [-rs] [KEY [WIDGET] ...]",
+                                    "List or change key bindings in Zsh mode.",
+                                    "Use -r to remove bindings. Use -s to bind a sequence of keys."})) {
+            return 0;
+        }
+        return owner.zsh.editor.bindkey(a, owner);
+    }, kFlagZsh},
     {"break", [](Built_ins&, const std::vector<std::string>& a) { return ::break_command(a); },
      kFlagPosixSpecial | kFlagNoSpecialAbort},
     {"builtin", &BuiltinDispatch::invoke_builtin, kFlagPosixRestricted},
@@ -533,6 +542,15 @@ constexpr std::array<BuiltinEntry, 90> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>&
                           a) { return ::which_command(a, BuiltinDispatch::owner_shell(s)); },
      kFlagPosixRestricted},
+    {"zle", [](Built_ins& s, const std::vector<std::string>& a) {
+        auto& owner = *BuiltinDispatch::owner_shell(s);
+        if (builtin_handle_help(a, {"Usage: zle [-lL] | -N WIDGET [FUNCTION] | WIDGET [ARGUMENT ...]",
+                                    "Register, list or run Zsh line editor widgets.",
+                                    "Use -D to remove a widget. Use -A to copy a widget."})) {
+            return 0;
+        }
+        return owner.zsh.editor.zle(a, owner);
+    }, kFlagZsh},
     {"zmodload", [](Built_ins& s, const std::vector<std::string>& a) {
         auto& owner = *BuiltinDispatch::owner_shell(s);
         return owner.zsh.modules.command(a, owner);

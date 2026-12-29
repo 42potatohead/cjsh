@@ -31,7 +31,10 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cwchar>
 #include <cwctype>
+#include <string>
+#include <string_view>
 
 #include "shell.h"
 
@@ -82,7 +85,7 @@ bool needs_escapes(std::string_view text) {
     const bool raw = shell->get_shell_option(ShellOption::PrintEightBit);
     while (!text.empty()) {
         const auto ch = next(text, !raw);
-        if (!ch.printable && !(raw && ch.value >= 0x80)) {
+        if (!ch.printable && (!raw || ch.value < 0x80)) {
             return true;
         }
         text.remove_prefix(ch.length);

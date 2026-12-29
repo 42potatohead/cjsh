@@ -33,6 +33,7 @@
 #include <termios.h>
 #include <unistd.h>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>

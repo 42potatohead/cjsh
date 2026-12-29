@@ -93,7 +93,7 @@ void append_zsh_message(std::ostream& out, const ErrorInfo& error, std::string_v
         }
     }
     if (!source.empty()) {
-        out << prompt::caret_notation(std::string(source), false) << ':';
+        out << prompt::caret_notation(source, false) << ':';
     }
     if (!error.command_used.empty()) {
         out << prompt::caret_notation(error.command_used, false) << ':';

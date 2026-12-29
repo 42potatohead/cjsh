@@ -52,6 +52,7 @@
 #include "variable_manager.h"
 
 class ParameterExpansionEvaluator;
+struct ZshMatchOptions;
 
 class ShellScriptInterpreter {
    public:
@@ -171,7 +172,7 @@ class ShellScriptInterpreter {
         const std::function<std::string(const std::string&)>& operand_expander = {},
         size_t name_end = 0,
         const std::function<std::string(const std::string&)>& pattern_expander = {},
-        std::vector<std::string>* elements = nullptr);
+        std::vector<std::string>* elements = nullptr, const ZshMatchOptions* options = nullptr);
 
     std::string get_variable_value(const std::string& var_name);
 
@@ -184,7 +185,8 @@ class ShellScriptInterpreter {
     long long evaluate_value_subscript(std::string_view expr);
     std::pair<long long, long long> zsh_subscript(
         std::string_view expr, long long size, std::string_view target = {},
-        std::optional<std::string_view> scalar = std::nullopt, long long* raw_start = nullptr);
+        std::optional<std::string_view> scalar = std::nullopt, long long* raw_start = nullptr,
+        bool* present = nullptr);
     // Report an error of a command and return its status.
     int handle_runtime_exception(const std::runtime_error& error);
 
@@ -457,9 +459,10 @@ class ShellScriptInterpreter {
                                   std::vector<ProcessSubstitution>* substitutions);
     // How a field with an unquoted pattern becomes path names.
     enum class Pathnames : std::uint8_t {
-        Off,       // The pattern stays as text.
-        All,       // Each match becomes a field.
-        OneMatch,  // More than one match keeps the pattern as text.
+        Off,           // The pattern stays as text.
+        All,           // Each match becomes a field.
+        ArrayElement,  // Zsh also expands assignment prefixes after colons.
+        OneMatch,      // More than one match keeps the pattern as text.
     };
     void expand_word_fields(const syntax::Word& word, std::string_view source,
                             std::vector<std::string>& out,

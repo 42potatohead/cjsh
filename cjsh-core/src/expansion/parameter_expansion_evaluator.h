@@ -36,6 +36,15 @@
 #include <string>
 #include <vector>
 
+struct ZshMatchOptions {
+    std::string flags;
+    size_t occurrence = 1;
+
+    bool has(char flag) const {
+        return flags.find(flag) != std::string::npos;
+    }
+};
+
 class ParameterExpansionEvaluator {
    public:
     using VariableReader = std::function<std::string(const std::string&)>;
@@ -58,7 +67,8 @@ class ParameterExpansionEvaluator {
                                 PatternEndpoints pattern_endpoints = nullptr,
                                 WordExpander pattern_word_expander = nullptr);
     // NAME_END is the offset after the parameter, or 0 when the caller did not find it.
-    std::string expand(const std::string& param_expr, size_t name_end = 0);
+    std::string expand(const std::string& param_expr, size_t name_end = 0,
+                       const ZshMatchOptions* options = nullptr);
 
    private:
     enum class CaseChange : std::uint8_t {
@@ -84,8 +94,10 @@ class ParameterExpansionEvaluator {
                                      bool longest);
     std::string pattern_match_suffix(const std::string& value, const std::string& pattern,
                                      bool longest);
+    std::string remove_pattern(const std::string& value, const std::string& pattern, bool prefix,
+                               bool longest, const ZshMatchOptions* options);
     std::string pattern_substitute(const std::string& value, const std::string& replacement_expr,
-                                   bool global);
+                                   bool global, const ZshMatchOptions* options);
     std::string case_convert(const std::string& value, const std::string& pattern,
                              CaseChange change, bool all_chars);
     bool try_evaluate_substring(const std::string& param_expr, size_t colon_pos,

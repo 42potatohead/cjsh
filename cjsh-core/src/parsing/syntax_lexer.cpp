@@ -1160,11 +1160,19 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
         pos_ = after;
         return scan_single_quoted(begin, WordPartKind::DollarSingleQuoted);
     }
-    const bool zsh_prefix = rules_.dialect == config::ShellDialect::Zsh &&
-                            (ch == '#' || ch == '+') && after + 1 < source_.size() &&
-                            is_valid_identifier_start(source_[after + 1]);
-    if (is_valid_identifier_start(ch) || zsh_prefix) {
-        pos_ = after + 1;
+    size_t name = after;
+    if (rules_.dialect == config::ShellDialect::Zsh) {
+        name += zsh_parameter_prefix(source_.substr(after)).size;
+        if (name < source_.size() && (source_[name] == '#' || source_[name] == '+') &&
+            name + 1 < source_.size() && is_valid_identifier_start(source_[name + 1])) {
+            ++name;
+        }
+    }
+    if (name >= source_.size()) {
+        return std::nullopt;
+    }
+    if (is_valid_identifier_start(source_[name])) {
+        pos_ = name + 1;
         while (pos_ < source_.size() && is_valid_identifier_char(source_[pos_])) {
             ++pos_;
         }
@@ -1179,8 +1187,9 @@ std::optional<WordPart> Parser::scan_dollar(bool in_double_quotes) {
                 pos_ = *close + 1;
             }
         }
-    } else if (is_digit(ch) || std::string_view("@*#?-$!").find(ch) != std::string_view::npos) {
-        pos_ = after + 1;
+    } else if (is_digit(source_[name]) ||
+               std::string_view("@*#?-$!").find(source_[name]) != std::string_view::npos) {
+        pos_ = name + 1;
     } else {
         return std::nullopt;
     }
@@ -1261,7 +1270,12 @@ WordPart Parser::scan_braced_parameter(size_t begin, size_t body, bool in_double
         if (!zsh_parameter_flags(rest).empty()) {
             pos_ = op = source_.size() - rest.size();
         }
-        op += zsh_split_prefix(rest);
+        op += zsh_parameter_prefix(rest).size;
+        if (op + 1 < source_.size() && source_[op] == '#' &&
+            (is_valid_identifier_char(source_[op + 1]) || source_[op + 1] == '@' ||
+             source_[op + 1] == '*')) {
+            ++op;
+        }
     }
     if (op < source_.size() && is_valid_identifier_char(source_[op])) {
         const auto name_char = is_digit(source_[op]) ? is_digit : is_valid_identifier_char;
@@ -1484,6 +1498,9 @@ WordPart Parser::scan_backquote(bool in_double_quotes) {
 WordPart Parser::scan_nested_list(size_t begin, size_t body_begin, WordPartKind kind) {
     const DepthGuard guard = enter(begin);
     const bool in_double_bracket = std::exchange(in_double_bracket_, false);
+    // A leading parenthesis starts a command inside the substitution.
+    const RestoreFlag restore_glob{allow_zsh_glob_word_,
+                                   std::exchange(allow_zsh_glob_word_, false)};
     // A ) closes this body, so a } is not the end of a ${ list; } substitution here.
     const RestoreFlag restore_nofork{nofork_body_, std::exchange(nofork_body_, false)};
     // A newline inside the substitution reads only the here-documents that

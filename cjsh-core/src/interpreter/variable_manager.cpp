@@ -1460,12 +1460,14 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (scalar_slice && shell && shell->get_interpreter()) {
             const auto offsets = string_utils::character_offsets(result.value);
             const auto size = static_cast<long long>(offsets.size() - 1);
-            const auto [begin, end] =
-                shell->get_interpreter()->zsh_subscript(parsed_index, size, {}, result.value);
+            bool present = false;
+            const auto [begin, end] = shell->get_interpreter()->zsh_subscript(
+                parsed_index, size, {}, result.value, nullptr, &present);
             const auto first = std::max(0LL, begin);
             const auto last = std::min(end, size - 1);
             if (first > last) {
-                return {};
+                // Zsh keeps an empty scalar element set unless the subscript is zero.
+                return {{}, present};
             }
             const auto pos = offsets[static_cast<size_t>(first)];
             return {include_value

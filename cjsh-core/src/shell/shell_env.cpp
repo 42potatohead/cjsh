@@ -89,6 +89,7 @@ extern "C" char** environ;
 #include "syntax_parser.h"
 #include "version_command.h"
 #include "word_scanner.h"
+#include "zsh_text.h"
 
 // bridge shell-visible variables, the inherited process environment, and parser
 // state. startup bootstraps through getenv/setenv before importing variables;
@@ -740,16 +741,12 @@ bool value_needs_ansi_quote(std::string_view value) {
 }
 
 std::string quote_ansi_value(std::string_view value, AnsiQuoteStyle style) {
+    if (style == AnsiQuoteStyle::ZshReadable) {
+        return "$'" + zsh_text::visible(value, true) + "'";
+    }
     std::string result = "$'";
     for (size_t i = 0; i < value.size();) {
         const auto byte = static_cast<unsigned char>(value[i]);
-        if (style == AnsiQuoteStyle::ZshReadable && (byte < 32 || byte == 127) && byte != '\n' &&
-            byte != '\t') {
-            result += "\\C-";
-            result += static_cast<char>(byte ^ 64);
-            ++i;
-            continue;
-        }
         const char* escape = nullptr;
         switch (byte) {
             case 0:
@@ -800,7 +797,17 @@ std::string quote_ansi_value(std::string_view value, AnsiQuoteStyle style) {
             ++i;
             continue;
         }
-        if (const size_t length = printable_length(value, i); length != 0) {
+        size_t length = 0;
+        if (style == AnsiQuoteStyle::Zsh) {
+            const auto ch =
+                zsh_text::next(value.substr(i), shell->get_shell_option(ShellOption::Multibyte));
+            if (ch.printable) {
+                length = ch.length;
+            }
+        } else {
+            length = printable_length(value, i);
+        }
+        if (length != 0) {
             result.append(value, i, length);
             i += length;
             continue;
@@ -892,22 +899,21 @@ std::string quote_backslash_value(std::string_view value) {
     for (size_t i = 0; i < value.size(); ++i) {
         const char c = value[i];
         if (zsh) {
-            if (c == '\0') {
-                result += "$'\\0'";
-                continue;
-            }
-            const size_t length = printable_length(value, i);
-            if (length == 0) {
-                result += quote_ansi_value(value.substr(i, 1));
-                continue;
-            }
-            if (length > 1) {
-                result.append(value, i, length);
-                i += length - 1;
+            const auto ch =
+                zsh_text::next(value.substr(i), shell->get_shell_option(ShellOption::Multibyte));
+            if (!ch.printable || ch.length > 1) {
+                const auto part = value.substr(i, ch.length);
+                if (ch.printable) {
+                    result.append(part);
+                } else {
+                    result += quote_ansi_value(part, AnsiQuoteStyle::Zsh);
+                }
+                i += ch.length - 1;
                 continue;
             }
         }
-        const bool extra = zsh ? (c == '#' || (c == '=' && i == 0))
+        const bool extra = zsh ? (c == '#' || (c == '=' && i == 0) ||
+                                  (c == '~' && shell->get_shell_option(ShellOption::Extglob)))
                                : (c == '!' || c == ',' || (c == '#' && i == 0));
         if (extra ||
             std::string_view(" \t\n\"$&'()*;<>?[\\]^`{|}").find(c) != std::string_view::npos ||

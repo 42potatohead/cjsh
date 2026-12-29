@@ -788,6 +788,24 @@ std::string ShellScriptInterpreter::expand_redirection_target(const syntax::Word
     return {};
 }
 
+namespace cjsh::tree_detail {
+std::optional<std::string> zsh_equals_expansion(std::string_view value, bool delimited) {
+    if (value.empty() || (value.size() == 1 && !delimited) || value.front() != '=' ||
+        !config::is_zsh_mode() || !shell->get_shell_option(ShellOption::Equals)) {
+        return std::nullopt;
+    }
+    const std::string command(value.substr(1));
+    auto path = cjsh_filesystem::find_executable_in_path(command);
+    if (!path.empty()) {
+        return path;
+    }
+    if (shell->get_shell_option(ShellOption::Failglob)) {
+        throw InterpreterError(command + " not found", InterpreterError::Kind::GlobNoMatch);
+    }
+    return std::nullopt;
+}
+}  // namespace cjsh::tree_detail
+
 std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
                                                       std::string_view source, bool pattern,
                                                       bool expand_tilde, bool escape_slash) {
@@ -797,7 +815,7 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
         const auto& part = word.parts.front();
         const std::string_view text =
             source.substr(part.span.begin, part.span.end - part.span.begin);
-        if (!expand_tilde || text.empty() || text.front() != '~') {
+        if (!expand_tilde || text.empty() || (text.front() != '~' && text.front() != '=')) {
             return std::string(text);
         }
     }
@@ -864,11 +882,17 @@ std::string ShellScriptInterpreter::expand_match_word(const syntax::Word& word,
             part.kind == syntax::WordPartKind::DollarSingleQuoted ||
             part.kind == syntax::WordPartKind::Escape ||
             (config::is_zsh_mode() && pattern && part.kind == syntax::WordPartKind::Parameter &&
-             !shell->get_shell_option(ShellOption::GlobSubst));
+             !zsh_expansion_prefix(parameter_name(text))
+                  .glob.value_or(shell->get_shell_option(ShellOption::GlobSubst)));
         append(value, quoted);
     };
     for (const auto& part : word.parts) {
         append_part(append_part, part);
+    }
+    if (expand_tilde && word.span.begin < word.span.end && source[word.span.begin] == '=') {
+        if (auto path = zsh_equals_expansion(result)) {
+            return std::move(*path);
+        }
     }
     return result;
 }
@@ -878,17 +902,35 @@ bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::st
     // An assignment value expands a tilde prefix at its start and after each
     // unquoted colon (POSIX, Bash 5.3). The prefix ends at / or :.
     const size_t value_start = out.size();
+    // A colon ends the command name even when a quote or expansion supplied it.
+    // Only a literal equals sign can start a new lookup.
+    std::optional<size_t> command_start;
+    const auto finish_command = [&](size_t end, bool delimited) {
+        if (command_start) {
+            const size_t length = end - *command_start;
+            if (auto path = zsh_equals_expansion(
+                    std::string_view(out).substr(*command_start, length), delimited)) {
+                out.replace(*command_start, length, *path);
+            }
+            command_start.reset();
+        }
+    };
     // False when an expansion or a quoted part stands directly before the literal. Then the
     // first character of the literal does not start the value or follow an unquoted colon,
     // also when the part before it gave no text: a=${empty}~ keeps the tilde.
     bool literal_before = true;
     const auto append_literal = [&](std::string_view text, bool last_part) {
         for (size_t i = 0; i < text.size();) {
-            const bool after_colon =
-                i > 0 ? text[i - 1] == ':'
-                      : literal_before && out.size() > value_start && out.back() == ':';
+            const bool after_colon = i > 0 ? text[i - 1] == ':'
+                                           : (literal_before || config::is_zsh_mode()) &&
+                                                 out.size() > value_start && out.back() == ':';
             const bool leading =
                 literal_before && out.size() == value_start && skipped_part_ == nullptr;
+            if (text[i] == ':' && command_start) {
+                finish_command(out.size(), true);
+            } else if (text[i] == '=' && (leading || after_colon) && config::is_zsh_mode()) {
+                command_start = out.size();
+            }
             if (text[i] == '~' && (leading || after_colon)) {
                 const size_t stop = text.find_first_of("/:", i);
                 const size_t end = stop == std::string_view::npos ? text.size() : stop;
@@ -930,6 +972,7 @@ bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::st
         if (part.kind != syntax::WordPartKind::Escape || part_text != "\\\n") {
             literal_before = false;
         }
+        const size_t before = out.size();
         const bool expanded =
             part.kind == syntax::WordPartKind::Parameter && &part != skipped_part_ &&
                     operand_may_hold_tilde(
@@ -946,6 +989,13 @@ bool ShellScriptInterpreter::expand_word_value(const syntax::Word& word, std::st
         if (!expanded) {
             return false;
         }
+        if (command_start) {
+            const auto colon = out.find(':', before);
+            if (colon != std::string::npos) {
+                finish_command(colon, true);
+            }
+        }
     }
+    finish_command(out.size(), false);
     return true;
 }

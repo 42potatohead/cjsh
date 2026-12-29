@@ -1010,17 +1010,15 @@ std::pair<long long, long long> zsh_word_range(std::string_view value, const std
         }
         pos = end + (separator.empty() ? 1 : separator.size());
     }
-    if (index < 0 && !separator.empty() && !value.empty() && pos == value.size()) {
-        ++index;
-        if (index == 0) {
-            return {0, -1};
-        }
+    if (!separator.empty() && pos == value.size()) {
+        words.push_back(value.substr(pos));
     }
-    const long long offset =
-        index < 0 ? static_cast<long long>(words.size()) + index : std::max(index, 1LL) - 1;
-    if (offset < 0 || static_cast<size_t>(offset) >= words.size()) {
+    if (words.empty()) {
         return {0, -1};
     }
+    const auto count = static_cast<long long>(words.size());
+    const auto offset =
+        index < 0 ? std::max(count + index, 0LL) : std::clamp(index, 1LL, count) - 1;
     const auto word = words[static_cast<size_t>(offset)];
     const auto start = static_cast<long long>(string_utils::character_count(
         value.substr(0, static_cast<size_t>(word.data() - value.data()))));
@@ -1032,7 +1030,7 @@ std::pair<long long, long long> zsh_word_range(std::string_view value, const std
 // Return zero-based, inclusive endpoints. A single subscript evaluates only once.
 std::pair<long long, long long> ShellScriptInterpreter::zsh_subscript(
     std::string_view expr, long long size, std::string_view target,
-    std::optional<std::string_view> scalar, long long* raw_start) {
+    std::optional<std::string_view> scalar, long long* raw_start, bool* present) {
     const bool assignment = !target.empty();
     if (assignment && (expr == "@" || expr == "*")) {
         return {0, size - 1};
@@ -1056,6 +1054,9 @@ std::pair<long long, long long> ShellScriptInterpreter::zsh_subscript(
     const auto last_separator = scalar ? zsh_word_separator(last_part) : std::nullopt;
     const auto end = comma == std::string_view::npos ? start : evaluate(last_part);
     const bool zero_based = shell->get_shell_option(ShellOption::KshArrays);
+    if (present != nullptr) {
+        *present = zero_based || first_separator || start != 0 || end != 0;
+    }
     if (!zero_based && start == 0 && end == 0) {
         if (assignment && expr.substr(0, 2) == "(I") {
             return {scalar ? size - 1 : -1, -1};
@@ -1068,10 +1069,15 @@ std::pair<long long, long long> ShellScriptInterpreter::zsh_subscript(
         }
     }
     const auto index = [&](long long n) { return n < 0 ? size + n : n - (zero_based ? 0 : 1); };
-    auto first = start == 0 && end != 0 ? 0 : index(start);
+    const bool zero_start =
+        start == 0 && (end != 0 || (!scalar && comma != std::string_view::npos && size > 0));
+    auto first = zero_start ? 0 : index(start);
     if (first_separator) {
         const auto word = zsh_word_range(*scalar, *first_separator, start);
         if (comma == std::string_view::npos) {
+            if (present && first_separator->empty() && word.second < word.first) {
+                *present = false;
+            }
             return word;
         }
         first = word.first;
@@ -1143,7 +1149,7 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
     const std::string& param_expr,
     const std::function<std::string(const std::string&)>& operand_expander, size_t name_end,
     const std::function<std::string(const std::string&)>& pattern_expander,
-    std::vector<std::string>* elements) {
+    std::vector<std::string>* elements, const ZshMatchOptions* options) {
     if (elements == nullptr && is_valid_identifier(param_expr) &&
         (!shell || !shell->get_shell_option(ShellOption::Nounset))) {
         return variable_manager.get_variable_value(param_expr);
@@ -1255,12 +1261,12 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
                 string_utils::first_character(cjsh_env::get_ifs_delimiters_view(ifs_storage));
             elements->assign(1, string_utils::join_strings(*elements, separator));
             context.element = &elements->front();
-            elements->front() = param_evaluator_->expand(param_expr, name_end);
+            elements->front() = param_evaluator_->expand(param_expr, name_end, options);
             return {};
         }
         for (auto& value : *elements) {
             context.element = &value;
-            value = param_evaluator_->expand(param_expr, name_end);
+            value = param_evaluator_->expand(param_expr, name_end, options);
         }
         return {};
     }

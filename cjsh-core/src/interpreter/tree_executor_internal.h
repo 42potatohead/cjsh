@@ -39,7 +39,9 @@
 #include <utility>
 #include <vector>
 
+#include "grammar_rules.h"
 #include "interpreter.h"
+#include "parameter_expansion_evaluator.h"
 #include "parser.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
@@ -76,14 +78,20 @@ struct ShellScriptInterpreter::ArrayFields {
     bool numeric_sort = false;
     bool ignore_case = false;
     bool index_order = false;
-    bool keep_matches = false;
+    ZshMatchOptions match;
+    std::string_view occurrence;
     bool key_values = false;
     bool preserve_empty = false;
     bool nested = false;
+    bool measure = false;
+    char words = '\0';
     bool indirect_value = false;
     bool parameter_type = false;
     bool implicit_element = false;
     bool unquote = false;
+    bool visible = false;
+    bool flagged = false;
+    bool join_quoted = false;
 };
 
 namespace cjsh::tree_detail {
@@ -314,6 +322,8 @@ struct JoinedParameterSource {
     }
 };
 
+syntax::ZshParameterPrefix zsh_expansion_prefix(std::string_view name);
+std::vector<std::string> split_expansion(std::string_view text, std::string_view ifs);
 std::optional<JoinedParameterSource> joined_parameter_source(std::string_view text);
 bool posix_parameter_supported(std::string_view expression);
 
@@ -333,7 +343,8 @@ std::vector<std::string> zsh_search(const VariableManager& variables, const Patt
                                     const ArrayFields& array, std::string_view key,
                                     std::optional<size_t>* position = nullptr);
 bool is_zsh_modifier(std::string_view operation);
-std::string zsh_modifiers(std::string value, std::string_view modifiers);
+std::optional<std::string> zsh_equals_expansion(std::string_view value, bool delimited = false);
+size_t zsh_word_count(const ArrayFields& array, const std::vector<std::string>& values);
 void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associative);
 void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values, bool quoted);
 

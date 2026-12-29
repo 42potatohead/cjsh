@@ -255,7 +255,9 @@ bool is_simple_case_literal_match(std::string_view value, std::string_view patte
         matched = true;
         return true;
     }
-    if (syntax::may_have_zsh_pattern(pattern) || (!pattern.empty() && pattern.front() == '~') ||
+    if (syntax::may_have_zsh_pattern(pattern) ||
+        (!pattern.empty() &&
+         (pattern.front() == '~' || (pattern.front() == '=' && config::is_zsh_mode()))) ||
         pattern.find_first_of("\\'\"?[()|+@!") != std::string_view::npos) {
         return false;
     }

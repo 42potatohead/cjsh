@@ -29,9 +29,12 @@
 #include "grammar_rules.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <iterator>
+#include <optional>
 #include <string_view>
+#include <system_error>
 
 #include "shell.h"
 #include "shell_dialect.h"
@@ -153,7 +156,7 @@ std::string_view zsh_parameter_flags(std::string_view& expr) {
     size_t end = 1;
     while (end < expr.size() && expr[end] != ')') {
         const char ch = expr[end++];
-        if (ch == 'j' || ch == 's' || ch == 'Z') {
+        if (ch == 'j' || ch == 's' || ch == 'Z' || ch == 'I') {
             if (end == expr.size()) {
                 return {};
             }
@@ -164,7 +167,8 @@ std::string_view zsh_parameter_flags(std::string_view& expr) {
             end = close + 1;
         } else if (ch == 'q' && end < expr.size() && (expr[end] == '-' || expr[end] == '+')) {
             ++end;
-        } else if (std::string_view("t@kvPuULCoOqfzQpMbnia").find(ch) == std::string_view::npos) {
+        } else if (std::string_view("t@kvPuULCoOqfzQVpMRSBENbniawW").find(ch) ==
+                   std::string_view::npos) {
             return {};
         }
     }
@@ -189,10 +193,82 @@ size_t zsh_number_pattern_size(std::string_view text) {
     return end != std::string_view::npos && text[end] == '>' ? end + 1 : 0;
 }
 
-bool is_zsh_glob_qualifier(std::string_view suffix) {
-    return suffix.size() > 2 && suffix.front() == '(' && suffix.back() == ')' &&
-           suffix.substr(1, suffix.size() - 2).find_first_not_of("./@*xDN") ==
-               std::string_view::npos;
+std::optional<ZshGlobQualifiers> zsh_glob_qualifiers(std::string_view suffix) {
+    if (suffix.size() <= 2 || suffix.front() != '(' || suffix.back() != ')') {
+        return std::nullopt;
+    }
+    suffix.remove_prefix(1);
+    suffix.remove_suffix(1);
+    ZshGlobQualifiers result;
+    bool invert = false;
+    bool follow = false;
+    while (!suffix.empty()) {
+        const char flag = suffix.front();
+        if (flag == ':') {
+            result.modifiers = suffix;
+            break;
+        }
+        suffix.remove_prefix(1);
+        switch (flag) {
+            case '^':
+                invert = !invert;
+                break;
+            case '-':
+                follow = !follow;
+                break;
+            case 'D':
+                result.dots = !invert;
+                break;
+            case 'N':
+                result.nullglob = !invert;
+                break;
+            case 'n':
+                result.numeric = !invert;
+                break;
+            case 'o':
+            case 'O':
+                if (suffix.empty() ||
+                    std::string_view("nNm").find(suffix.front()) == std::string_view::npos) {
+                    return std::nullopt;
+                }
+                result.order = suffix.front();
+                result.reverse = result.order != 'N' && ((flag == 'O') != invert);
+                suffix.remove_prefix(1);
+                break;
+            case '[': {
+                const auto close = suffix.find(']');
+                if (close == std::string_view::npos) {
+                    return std::nullopt;
+                }
+                const auto range = suffix.substr(0, close);
+                const auto comma = range.find(',');
+                const auto index = [](std::string_view text, long long& value) {
+                    if (text.empty()) {
+                        return true;
+                    }
+                    const auto* end = text.data() + text.size();
+                    const auto parsed = std::from_chars(text.data(), end, value);
+                    return parsed.ec == std::errc{} && parsed.ptr == end;
+                };
+                if (range.empty() || !index(range.substr(0, comma), result.first)) {
+                    return std::nullopt;
+                }
+                if (comma == std::string_view::npos) {
+                    result.last = result.first;
+                } else if (!index(range.substr(comma + 1), result.last)) {
+                    return std::nullopt;
+                }
+                suffix.remove_prefix(close + 1);
+                break;
+            }
+            default:
+                if (std::string_view("./@*xF").find(flag) == std::string_view::npos) {
+                    return std::nullopt;
+                }
+                result.filters.push_back({flag, invert, follow});
+        }
+    }
+    return result;
 }
 
 bool has_zsh_ksh_glob_operator(std::string_view text) {

@@ -30,6 +30,7 @@
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -84,6 +85,33 @@ def exercise(binary, home):
             if (result.returncode, result.stdout, result.stderr) != (0, expected, ""):
                 raise AssertionError(f"{args[0]} wrote {result.stdout!r} {result.stderr!r} for {pattern}")
             checks += 1
+
+    privileged = "yes" if os.geteuid() == 0 else "no"
+    group = "yes" if os.getegid() == 0 else "no"
+    for pattern, expected in (
+        ("%(0!.yes.no):%(0#.yes.no):%(0g.yes.no)", f"{privileged}:{privileged}:{group}"),
+        ("%(1j.busy.idle):%(0e.active.inactive)", "idle:active"),
+        ("abcd%(4l.long.short)", "abcdlong"),
+        ("%N:%x:%i:%I:%L", "prompt:prompt:1:1:4"),
+        ("%U%S%Bbold%b%s%u", "\x1b[4m\x1b[7m\x1b[1mbold\x1b[0m\x1b[4m\x1b[7m\x1b[27m\x1b[24m"),
+        ("%F{#zz0}bad", "\x1b[39mbad"),
+        ("%8<..<short%<<", "short"),
+        ("prefix%5<unfinished", "prefix"),
+        ("prefix%(", "prefix"),
+        ("%(?.<" * 128 + ".no)" * 128, "<" * 127),
+    ):
+        result = subprocess.run([*shells[0], "-c", 'SHLVL=4; print -P -- "$1"', "prompt", pattern],
+                                cwd=home, env=env, capture_output=True, text=True, timeout=10)
+        if (result.returncode, result.stdout, result.stderr) != (0, expected + "\n", ""):
+            raise AssertionError(f"Prompt {pattern[:50]} gave {result.stdout!r} {result.stderr!r}")
+        checks += 1
+
+    result = subprocess.run([*shells[0], "-c", "print -P '%w|%W|%T|%*'"],
+                            cwd=home, env=env, capture_output=True, text=True, timeout=10, check=True)
+    if not re.fullmatch(r"[A-Z][a-z]{2} [ 0-3]\d\|\d\d/\d\d/\d\d\|\d\d:\d\d\|\d\d:\d\d:\d\d\n",
+                        result.stdout):
+        raise AssertionError(f"Unexpected date or time in the prompt {result.stdout!r}")
+    checks += 1
 
     with patch.dict(os.environ, env, clear=True):
         session = Session(binary, str(home), cwd=str(home), prompt_vars=True,

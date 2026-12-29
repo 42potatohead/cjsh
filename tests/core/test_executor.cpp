@@ -39,11 +39,13 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "arithmetic_evaluator.h"
 #include "cjsh_filesystem.h"
 #include "exec.h"
+#include "flags.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "parser.h"
@@ -52,6 +54,7 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "test_support.h"
+#include "variable_manager.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -424,6 +427,119 @@ int main() {
               "SubscriptError returns status 1 and stops the line in native mode");
 
         reset_interpreter();
+    }
+
+    {
+        const auto measure = [&](const char* workload, const std::string& script,
+                                 const char* expected) {
+            const auto correct = [&] {
+                return cjsh_env::get_shell_variable_value("result") == expected;
+            };
+            check(shell->execute(script) == 0 && correct(), workload);
+            int status = 0;
+            test_support::report_function_time("Shell::execute", workload,
+                                               [&] { status |= shell->execute(script); });
+            check(status == 0 && correct(), workload);
+        };
+        measure("arithmetic", R"sh(
+            result=0
+            i=1
+            while [ "$i" -le 32 ]; do
+                result=$((result+i))
+                i=$((i+1))
+            done
+        )sh",
+                "528");
+        measure("branching", R"sh(
+            result=0
+            i=1
+            while [ "$i" -le 30 ]; do
+                if [ $((i%3)) -eq 0 ]; then result=$((result+10))
+                elif [ $((i%2)) -eq 0 ]; then result=$((result+1))
+                fi
+                i=$((i+1))
+            done
+        )sh",
+                "110");
+        measure("function_calls", R"sh(
+            add_pair() { local first="$1" second="$2"; result=$((result+first+second)); }
+            result=0
+            i=1
+            while [ "$i" -le 16 ]; do
+                add_pair "$i" 3
+                i=$((i+1))
+            done
+        )sh",
+                "184");
+        measure("indexed_array", R"sh(
+            arr=(4 7 11 13 17)
+            result=0
+            i=0
+            while [ "$i" -lt 16 ]; do
+                offset=$((i%4))
+                value=${arr[offset]}
+                result=$((result+value))
+                for part in "${arr[@]:offset:2}"; do result=$((result+part)); done
+                i=$((i+1))
+            done
+        )sh",
+                "472");
+        measure("parameter_expansion", R"sh(
+            result=
+            suffix=
+            i=1
+            while [ "$i" -le 16 ]; do
+                file=/src/lib/item$i.ext
+                base=${file##*/}
+                stem=${base%.ext}
+                result=${stem/item/file}-${suffix:-ok}
+                i=$((i+1))
+            done
+        )sh",
+                "file16-ok");
+        measure("printf_v", R"sh(
+            result=
+            i=1
+            while [ "$i" -le 16 ]; do
+                printf -v result '%s-%04d' row "$i"
+                i=$((i+1))
+            done
+        )sh",
+                "row-0016");
+    }
+    {
+        // Select one element near the end. Copying every element costs 32 times as much.
+        auto& variables = shell->get_interpreter()->get_variable_manager();
+        const auto prepare = [&](const std::string& name, size_t size) {
+            std::vector<std::string> values(size, "other");
+            values[size - 2] = name;
+            check(variables.set_indexed_array_elements(name, values), "create the slice input");
+        };
+        prepare("medium", 1024);
+        prepare("large", 32768);
+        const std::string medium = R"(result="${medium[@]:1022:1}")";
+        const std::string large = R"(result="${large[@]:32766:1}")";
+        check(shell->execute(medium) == 0 && variables.get_variable_value("result") == "medium" &&
+                  shell->execute(large) == 0 && variables.get_variable_value("result") == "large",
+              "each indexed slice selects only the requested element");
+        const double growth = test_support::paired_growth(
+            medium, large,
+            [](std::string_view script) { (void)shell->execute(std::string(script)); });
+        check(growth < 4, "a single indexed slice avoids a copy of the entire array");
+
+        const auto positional_time = [&](size_t size) {
+            std::vector<std::string> values(size, "other");
+            values[size - 2] = "selected";
+            const flags::ScopedPositionalParameters parameters(std::move(values));
+            const std::string script = R"(result="${@: -2:1}")";
+            check(
+                shell->execute(script) == 0 && variables.get_variable_value("result") == "selected",
+                "a positional slice selects only the requested argument");
+            return test_support::fastest_run([&] { (void)shell->execute(script); });
+        };
+        const double baseline = positional_time(1024);
+        check(positional_time(32768) < 4 * baseline,
+              "a single positional slice avoids a copy of all arguments");
     }
 
     shell.reset();

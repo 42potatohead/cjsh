@@ -45,6 +45,17 @@ date where available and the tag date otherwise, in the tag's local time zone.
   Remove `--script-extension-interpreter`, `--no-script-extension-interpreter`, and `cjshopt script-extension-interpreter` from your configuration.
   Add a shebang or specify the shell when you run the script.
 
+### Fixed
+
+- `Ctrl+C` stops an agent executor that ignores the interrupt. The executor has two seconds to exit, and a second `Ctrl+C` stops it immediately.
+  cjsh does not wait for a detached process that keeps the output of the executor open.
+- An agent executor gets one interrupt for each `Ctrl+C`, not a continuous series.
+- Limit the output that cjsh keeps from an agent executor to 4 MiB for each stream. cjsh stops an executor that writes more to standard output.
+- Accept an agent response after log lines such as `[INFO] loading model` or JSON log records.
+- Keep empty arguments in the agent executor command and in `BROWSER`.
+- Keep an escaped space at the end of a suggested command.
+- `cjshopt agent-mode set` reports an option without a value. It no longer ignores the option.
+
 ## [2.2.1] - 2026-12-28
 
 ### Added

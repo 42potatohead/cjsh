@@ -31,6 +31,7 @@
 
 #include <cerrno>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -171,7 +172,11 @@ struct CommandOutput {
     int exit_code;
     bool success;
     std::string error_output;
+    bool output_limit_reached{false};
 };
+
+// The most bytes that cjsh keeps from each output stream of an executor.
+inline constexpr size_t kMaxExecutorOutput = size_t{4} * 1024 * 1024;
 
 // Run one builtin in this process with stdout captured, instead of in a forked child.
 // The caller must know that the builtin writes only a small, bounded amount of output
@@ -230,6 +235,9 @@ CommandOutput capture_spawned_output(const std::vector<std::string>& args,
                                      const std::vector<std::string>& environment);
 
 // Capture stderr separately so diagnostics do not become part of the stdout protocol.
+// Each true result of the cancellation callback is one request. The first request sends SIGINT.
+// A second request, or an executor that does not exit in time, stops the process group with
+// SIGKILL. Too much stdout has the same effect as a request. Capture keeps the newest stderr.
 CommandOutput execute_command_vector_for_output_with_progress(
     const std::vector<std::string>& args, const std::function<void()>& progress_callback,
     unsigned int progress_interval_ms = 250,

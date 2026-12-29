@@ -335,6 +335,8 @@ cjshopt agent-mode set \
 ```
 
 Replace `/path/to/agent-executor` with a command that reads standard input and writes the JSON response.
+cjsh runs the command as you write it and adds no options. Your options and the configuration of the
+agent set the model, the tools, and the permissions.
 
 Then type:
 
@@ -344,7 +346,12 @@ Then type:
 
 Press `Enter`, pick a suggestion with `Up`/`Down`, and press `Tab` or `Enter` to load it into the
 editor for review. `Esc` keeps the original buffer. Press `Alt+A` to invoke the agent on the current
-buffer, or use **Ask agent** from the command palette. Other controls:
+buffer, or use **Ask agent** from the command palette.
+
+Press `Ctrl+C` to stop the executor and restore your request. The executor has two seconds to exit.
+Press `Ctrl+C` again to stop it immediately.
+
+Other controls:
 
 ```bash
 cjshopt agent-mode status
@@ -357,6 +364,24 @@ cjshopt agent-mode reset
 Start with `--no-agent` to keep agent mode off even when configured. cjsh sends the protocol,
 configured instructions, and request to the executor's standard input. Existing executors must
 read standard input instead of a final command argument.
+
+The JSON response must start on a new line. An executor can write log lines before it. cjsh stops an
+executor that writes more than 4 MiB to standard output.
+
+### Ask a follow-up question
+
+Each request starts a new executor. To continue a conversation, add a second prefix with a command
+that resumes it. This example uses the Codex CLI:
+
+```bash
+cjshopt agent-mode set --trigger-prefix '@@ ' --command 'codex exec -'
+cjshopt agent-mode set --trigger-prefix '@+ ' --command 'codex exec resume --last -'
+```
+
+Use `@@ ` for a new conversation and `@+ ` to continue the most recent one in the same directory.
+Codex starts only in a trusted directory or a Git repository. Add `--skip-git-repo-check` to use it
+in other directories. Codex can also resume a conversation with a different sandbox. If you set
+options such as `--sandbox read-only`, put them in both commands, before `resume`.
 
 ## Open the buffer in a browser
 

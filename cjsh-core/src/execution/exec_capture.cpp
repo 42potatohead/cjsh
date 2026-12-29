@@ -93,6 +93,11 @@ namespace {
 // from the capture child has another pid, so the check does not apply to it.
 pid_t g_capture_parent = 0;
 
+// The time that an executor has to exit after SIGINT, and the time that its pipes have to close
+// after it exits.
+constexpr std::chrono::seconds kInterruptGrace{2};
+constexpr std::chrono::milliseconds kPipeCloseGrace{500};
+
 // A child that shares the group of the shell gets a pending exit signal one time. The shell
 // then waits a short time and leaves a child that ignores the signal, as a forked worker does.
 pid_t wait_for_substitution(pid_t pid, int* status, bool owns_group = true) {
@@ -131,6 +136,12 @@ pid_t wait_for_substitution(pid_t pid, int* status, bool owns_group = true) {
     }
 }
 
+void keep_newest_output(std::string& output) {
+    if (output.size() > kMaxExecutorOutput) {
+        output.erase(0, output.size() - kMaxExecutorOutput);
+    }
+}
+
 // capture a private child independently of interactive job tables. drain output
 // while the child runs so pipe capacity cannot block completion; polling additionally
 // supports progress, separate stderr, and interactive startup cancellation.
@@ -164,9 +175,8 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
 
     flush_standard_streams_before_fork();
 
-    // Keep terminal readers in the foreground group unless the caller needs separate cancellation.
-    const bool private_group = (shell && shell->monitor_groups_substitutions()) ||
-                               static_cast<bool>(cancellation_callback);
+    // Keep terminal readers in the foreground group unless the caller runs an executor.
+    const bool private_group = (shell && shell->monitor_groups_substitutions()) || separate_stderr;
     const pid_t parent_pid = getpid();
     pid_t pid = SignalHandler::fork_substitution_member();
     if (pid == -1) {
@@ -278,6 +288,8 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         bool io_failed = false;
         bool cancellation_requested = false;
         bool termination_forwarded = false;
+        std::optional<std::chrono::steady_clock::time_point> kill_at;
+        std::optional<std::chrono::steady_clock::time_point> abandon_at;
 
         // child exit and pipe EOF are separate events: descendants may still hold
         // writers open, and buffered output can remain after the direct child exits.
@@ -288,20 +300,36 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
                 termination_forwarded = true;
             }
             // Descendants can hold the pipes after the executor exits, so read Ctrl-C until then.
-            if (((!child_exited || !cancellation_requested) && cancellation_callback &&
-                 cancellation_callback()) ||
-                (!cancellation_requested && startup_cancellable &&
-                 SignalHandler::startup_interrupted())) {
+            const auto checked_at = std::chrono::steady_clock::now();
+            if ((!child_exited || !cancellation_requested) && cancellation_callback &&
+                cancellation_callback()) {
+                kill_at = cancellation_requested ? checked_at : checked_at + kInterruptGrace;
+            } else if (!cancellation_requested && result.output_limit_reached) {
+                kill_at = checked_at + kInterruptGrace;
+            }
+            if (!cancellation_requested &&
+                (kill_at || (startup_cancellable && SignalHandler::startup_interrupted()))) {
                 cancellation_requested = true;
                 if (kill(-pid, SIGINT) < 0 && !child_exited) {
                     (void)kill(pid, SIGINT);
                 }
             }
-            // A descendant can ignore or miss the interrupt and keep the pipes open.
-            // The direct child is not reaped yet, so its group ID is still reserved. Repeat the
-            // signal until the pipes close, because one signal can miss a new process.
-            if (cancellation_requested && child_exited && private_group) {
-                (void)kill(-pid, SIGKILL);
+            // An executor or a descendant can ignore or miss the interrupt and keep the pipes
+            // open. The direct child is not reaped yet, so its group ID is still reserved. Repeat
+            // the signal until the pipes close, because one signal can miss a new process.
+            if (cancellation_requested && private_group &&
+                (child_exited || (kill_at && checked_at >= *kill_at))) {
+                if (kill(-pid, SIGKILL) < 0 && !child_exited) {
+                    (void)kill(pid, SIGKILL);
+                }
+            }
+            // A descendant in another group can keep the pipes open after the executor ends.
+            if (kill_at && child_exited) {
+                if (!abandon_at) {
+                    abandon_at = checked_at + kPipeCloseGrace;
+                } else if (checked_at >= *abandon_at) {
+                    break;
+                }
             }
 
             int poll_result =
@@ -325,8 +353,19 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
                 char buffer[4096];
                 ssize_t bytes_read = read(descriptor.fd, buffer, sizeof(buffer));
                 if (bytes_read > 0) {
-                    std::string& destination = index == 0 ? result.output : result.error_output;
-                    destination.append(buffer, static_cast<size_t>(bytes_read));
+                    const auto size = static_cast<size_t>(bytes_read);
+                    if (index != 0) {
+                        result.error_output.append(buffer, size);
+                        // Remove old text in large steps, because each step moves the rest.
+                        if (result.error_output.size() >= 2 * kMaxExecutorOutput) {
+                            keep_newest_output(result.error_output);
+                        }
+                    } else if (!separate_stderr ||
+                               result.output.size() + size <= kMaxExecutorOutput) {
+                        result.output.append(buffer, size);
+                    } else {
+                        result.output_limit_reached = true;
+                    }
                 } else if (bytes_read == 0) {
                     cjsh_filesystem::safe_close(descriptor.fd);
                     descriptor.fd = -1;
@@ -373,8 +412,9 @@ CommandOutput execute_with_stdout_capture_impl(const std::function<int()>& child
         }
     }
 
+    keep_newest_output(result.error_output);
     result.exit_code = extract_exit_code(status);
-    result.success = (result.exit_code == 0);
+    result.success = result.exit_code == 0 && !result.output_limit_reached;
     return result;
 }
 

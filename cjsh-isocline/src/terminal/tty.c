@@ -309,6 +309,8 @@ ic_private code_t tty_editor_key(const tty_t* tty, code_t key) {
     }
     // Raw mode disables ISIG. Preserve the terminal interrupt binding for editor callbacks.
     const cc_t intr = tty->orig_ios.c_cc[VINTR];
+    // glibc defines _POSIX_VDISABLE in a private header that <unistd.h> includes.
+    // NOLINTNEXTLINE(misc-include-cleaner)
     return (tty->orig_ios.c_lflag & ISIG) != 0 && intr != _POSIX_VDISABLE && key == intr
                ? KEY_EVENT_INTERRUPT
                : key;

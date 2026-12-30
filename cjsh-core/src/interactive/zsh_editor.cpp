@@ -40,6 +40,8 @@
 #include <vector>
 
 #include "error_out.h"
+#include "isocline/isocline.h"
+#include "numeric_utils.h"
 #include "shell.h"
 #include "shell_env.h"
 
@@ -173,14 +175,81 @@ int ZshEditor::list_widgets(const std::vector<std::string>& args, size_t first, 
     return 0;
 }
 
+int ZshEditor::watch_descriptor(const std::vector<std::string>& args) {
+    bool list = false;
+    bool widget = false;
+    size_t i = 1;
+    for (; i < args.size() && args[i].size() > 1 && args[i].front() == '-'; ++i) {
+        if (args[i] == "--") {
+            ++i;
+            break;
+        }
+        if (args[i].find_first_not_of("FwL", 1) != std::string::npos) {
+            return zle_error("invalid option for -F");
+        }
+        list |= args[i].find('L') != std::string::npos;
+        widget |= args[i].find('w') != std::string::npos;
+    }
+    if (args.size() - i > (list ? 1U : 2U)) {
+        return zle_error("too many arguments for -F");
+    }
+    int fd = -1;
+    if (i < args.size()) {
+        // Zsh reads a decimal long and checks the resulting descriptor. An empty operand means 0.
+        long value = 0;
+        if ((!args[i].empty() && !numeric_utils::parse_long_strict(args[i], value)) ||
+            static_cast<int>(value) < 0) {
+            return zle_error("invalid file descriptor for -F: " + args[i]);
+        }
+        fd = static_cast<int>(value);
+    }
+    if (list || i == args.size()) {
+        bool found = false;
+        for (const auto& watch : handlers) {
+            if (fd < 0 || watch.fd == fd) {
+                std::cout << "zle -F " << (watch.widget ? "-w " : "") << watch.fd << ' '
+                          << watch.name << '\n';
+                found = true;
+            }
+        }
+        return fd < 0 || found ? 0 : 1;
+    }
+    const auto existing = std::find_if(handlers.begin(), handlers.end(),
+                                       [fd](const auto& item) { return item.fd == fd; });
+    if (i + 1 == args.size()) {
+        if (existing == handlers.end()) {
+            return zle_error("no handler for file descriptor " + std::to_string(fd));
+        }
+        if (editing) {
+            (void)ic_monitor_fd(fd, false);
+        }
+        handlers.erase(existing);
+    } else if (editing && !ic_monitor_fd(fd, true)) {
+        return zle_error("cannot monitor file descriptor " + std::to_string(fd));
+    } else if (existing != handlers.end()) {
+        *existing = {fd, args.back(), widget};
+    } else {
+        handlers.push_back({fd, args.back(), widget});
+    }
+    return 0;
+}
+
 int ZshEditor::zle(const std::vector<std::string>& args, Shell& owner) {
     owner.zsh.modules.load_editor();
     if (args.size() == 1) {
-        return 1;
+        return editing ? 0 : 1;
     }
     const auto& option = args[1];
-    if (option == "-I" || option == "-R") {
-        return 1;
+    for (size_t i = 1; i < args.size() && args[i].size() > 1 && args[i].front() == '-'; ++i) {
+        if (args[i].find('F') != std::string::npos) {
+            return watch_descriptor(args);
+        }
+        if (args[i].find_first_not_of("wL", 1) != std::string::npos) {
+            break;
+        }
+    }
+    if (option == "-I" || option == "-R" || option == "-M" || option == "-K") {
+        return editing ? dispatch(args, owner) : 1;
     }
     (void)widgets();
     if (option.size() > 1 && option.front() == '-' &&
@@ -200,7 +269,8 @@ int ZshEditor::zle(const std::vector<std::string>& args, Shell& owner) {
         }
     }
     if (option != "-N" && option != "-C" && option != "-A" && option != "-D") {
-        return zle_error("cannot call a widget outside the line editor");
+        return editing ? dispatch(args, owner)
+                       : zle_error("cannot call a widget outside the line editor");
     }
     const size_t first = args.size() > 2 && args[2] == "--" ? 3 : 2;
     const auto count = args.size() - first;
@@ -237,6 +307,7 @@ int ZshEditor::zle(const std::vector<std::string>& args, Shell& owner) {
         if (!completion_widget(args[first + 1])) {
             return zle_error(args[first + 1] + ": not a completion widget");
         }
+        owner.zsh.modules.load_completion();
         functions[name] = Widget{args.back(), args[first + 1], false};
     } else {
         functions[name] = Widget{args.back(), {}, false};

@@ -948,6 +948,9 @@ static bool test_editline_buffer_api_without_editor(void) {
 
     EXPECT_FALSE(ic_set_cursor_pos(1), "cursor set should fail without editor");
     EXPECT_FALSE(ic_request_submit(), "submit request should fail without editor");
+    EXPECT_FALSE(ic_request_interrupt(), "interrupt needs an active editor");
+    EXPECT_TRUE(ic_recursive_edit() == IC_READLINE_DISPOSITION_ERROR,
+                "recursive input needs an editor");
     EXPECT_FALSE(ic_execute_key_action(IC_KEY_ACTION_CURSOR_UP),
                  "editor action should fail without editor");
     EXPECT_FALSE(ic_current_loop_refresh_status(), "status refresh should fail without editor");
@@ -2467,11 +2470,16 @@ struct tty_s {
     ssize_t cpush_count;
     stringbuf_t* typeahead_replay;
     ssize_t typeahead_replay_pos;
+    size_t prepended_count;
     bool typeahead_capture_mode;
     bool typeahead_crlf_swapped;
     long esc_initial_timeout;
     unsigned long key_serial;
     long esc_timeout;
+    stringbuf_t* key_bytes;
+    bool reading_key;
+    bool key_from_queue;
+    bool defer_prepend;
 };
 
 static bool test_tty_escape_delay_setting(void) {
@@ -2523,13 +2531,64 @@ static bool test_tty_replay_keeps_zero_bytes(void) {
     const uint8_t bytes[] = {'a', 0, 'b'};
     EXPECT_TRUE(tty_replay_typeahead(&tty_probe, bytes, sizeof(bytes)),
                 "queue the full byte range");
+    uint8_t next = 0;
+    EXPECT_TRUE(tty_readc_noblock(&tty_probe, &next, 0) && next == 'a', "read the first byte");
+    EXPECT_TRUE(tty_prepend_input(&tty_probe, bytes, sizeof(bytes)), "insert a binary sequence");
+    EXPECT_TRUE(tty_prepend_input(&tty_probe, (const uint8_t*)"x", 1), "insert a second sequence");
+    EXPECT_TRUE(tty_prepended_count(&tty_probe) == 4, "exclude typeahead from the count");
+    EXPECT_TRUE(tty_readc_noblock(&tty_probe, &next, 0) && next == 'x', "read the newest sequence");
     for (size_t i = 0; i < sizeof(bytes); ++i) {
         uint8_t byte = 0;
         EXPECT_TRUE(tty_readc_noblock(&tty_probe, &byte, 0) && byte == bytes[i],
                     "read queued bytes in order");
     }
+    EXPECT_TRUE(tty_prepended_count(&tty_probe) == 0, "consume both inserted sequences");
+    EXPECT_TRUE(tty_readc_noblock(&tty_probe, &next, 0) && next == 0, "preserve the zero byte");
+    EXPECT_TRUE(tty_readc_noblock(&tty_probe, &next, 0) && next == 'b', "preserve the last byte");
     EXPECT_TRUE(tty_typeahead_replay_count(&tty_probe) == 0, "empty the queue after the last byte");
     sbuf_free(tty_probe.typeahead_replay);
+    return true;
+}
+
+static bool test_tty_continuation_wakeup(void) {
+    ic_env_t* env = ensure_env();
+    EXPECT_TRUE(env != NULL, "initialize the editor");
+    struct tty_s tty = {0};
+    tty.fd_in = -1;
+    tty.readline_event = 1;
+    tty_cpush_char(&tty, 0);
+    tty_t* saved = env->tty;
+    env->tty = &tty;
+    uint8_t byte = 1;
+    const bool read = !ic_read_continuation_byte(0, NULL) && ic_read_continuation_byte(0, &byte);
+    env->tty = saved;
+    EXPECT_TRUE(read && byte == 0 && tty.readline_event == 1,
+                "read a NUL byte before the pending editor notification");
+    return true;
+}
+
+static bool test_tty_deferred_callback_input(void) {
+    struct tty_s tty = {0};
+    int channel[2];
+    EXPECT_TRUE(pipe(channel) == 0, "open an input pipe");
+    tty.fd_in = channel[0];
+    tty.typeahead_replay = new_stringbuf();
+    const uint8_t bytes[] = {'a', 0, 'b'};
+    uint8_t next = 0;
+    bool ordered = tty_prepend_input(&tty, bytes, sizeof(bytes));
+    tty_defer_prepended_input(&tty);
+    ordered = ordered && !tty_input_pending(&tty) && !tty_readc_noblock(&tty, &next, 0) &&
+              tty_prepended_count(&tty) == sizeof(bytes) && write(channel[1], "xy", 2) == 2 &&
+              tty_readc_noblock(&tty, &next, 0) && next == 'x';
+    for (size_t i = 0; i < sizeof(bytes); ++i) {
+        ordered = ordered && tty_readc_noblock(&tty, &next, 0) && next == bytes[i];
+    }
+    ordered = ordered && tty_prepended_count(&tty) == 0 && tty_readc_noblock(&tty, &next, 0) &&
+              next == 'y' && !tty_input_pending(&tty);
+    close(channel[0]);
+    close(channel[1]);
+    sbuf_free(tty.typeahead_replay);
+    EXPECT_TRUE(ordered, "read one terminal byte before the input from a descriptor callback");
     return true;
 }
 
@@ -6791,6 +6850,18 @@ static bool test_history_visitor_and_edge_cases(void) {
     (void)ic_enable_history_directory(true);
     const char* beta = test_history_get(env->history, 0);
     EXPECT_STREQ(beta, "beta cmd", "a directory-filtered read should return matching entry");
+    const char* view[] = {"first", "second", NULL};
+    EXPECT_TRUE(ic_history_set_view(view, "/beta"), "The editor must accept a temporary history.");
+    EXPECT_STREQ(test_history_get(env->history, 0), "second",
+                 "The newest entry must appear first.");
+    EXPECT_STREQ(test_history_get(env->history, 1), "first",
+                 "The editor must retain the first entry.");
+    EXPECT_TRUE(ic_history_set_view(view + 2, NULL), "The editor must accept an empty history.");
+    EXPECT_TRUE(test_history_count(env->history) == 0,
+                "An empty history must hide earlier entries.");
+    EXPECT_TRUE(ic_history_set_view(NULL, NULL), "The editor must restore the previous history.");
+    EXPECT_STREQ(test_history_get(env->history, 0), "beta cmd",
+                 "The original command must remain.");
     EXPECT_TRUE(test_history_get(env->history, 5) == NULL,
                 "out-of-range directory-filtered read should return NULL");
     EXPECT_TRUE(test_history_get(env->history, -1) == NULL, "a negative index should return NULL");
@@ -6890,6 +6961,8 @@ static const test_case_t kTests[] = {
     {"push_raw_input_preconditions", test_push_raw_input_preconditions},
     {"tty_character_pushback_capacity_guard", test_tty_character_pushback_capacity_guard},
     {"tty_replay_keeps_zero_bytes", test_tty_replay_keeps_zero_bytes},
+    {"tty_continuation_wakeup", test_tty_continuation_wakeup},
+    {"tty_deferred_callback_input", test_tty_deferred_callback_input},
     {"tty_discards_both_pushback_queues", test_tty_discards_both_pushback_queues},
     {"push_raw_input_null_pointer_rejected", test_push_raw_input_null_pointer_rejected},
     {"tty_capture_pending_raw_preconditions", test_tty_capture_pending_raw_preconditions},

@@ -1182,6 +1182,10 @@ std::vector<std::pair<std::string, std::string>> setup_user_system_vars(
 
     if (config::is_zsh_mode()) {
         auto& variables = cjsh_env::env_vars();
+        variables.try_emplace("HISTSIZE", "30");
+        variables.try_emplace("SAVEHIST", "0");
+        variables.try_emplace("KEYTIMEOUT", "40");
+        variables.try_emplace("WORDCHARS", "*?_-.[]~=/&;!#$%^(){}<>");
         if (pw != nullptr) {
             variables.insert_or_assign("USERNAME", pw->pw_name);
         }

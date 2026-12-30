@@ -432,7 +432,7 @@ For a bare name such as `setup.cjsh`, cjsh searches `PATH`.
 Use `cjsh setup.cjsh` to run a readable script in a new cjsh process without execute permission.
 Use `source ./setup.cjsh` to run it in the current shell.
 
-`fc` reads, edits, and replays history only in an interactive shell.
+Outside Zsh mode, `fc` reads, edits, and replays history only in an interactive shell.
 In non-POSIX modes, its explicit `-c` and `--command` forms remain available in non-interactive shells.
 POSIX mode rejects `-c` and `--command`.
 A negative history number counts back from the current entry. Use `fc -e -` to replay without an editor.
@@ -646,7 +646,36 @@ When the outer session invokes one later, cjsh enters its sticky dialect and res
 
 ### Zsh
 
-Zsh mode uses the cjsh interpreter. You need Zsh only for live comparisons.
+Use `cjsh --dialect zsh` for the subset of Zsh 5.9 that this reference describes.
+cjsh runs scripts and interactive commands with its own interpreter.
+It uses its own startup files and does not read `.zshrc` automatically.
+Only live comparisons require a separate Zsh installation.
+
+By default, `ZSH_VERSION` reports `5.9` for compatibility.
+That value does not guarantee support for every Zsh option, module, or plugin.
+`zmodload` selects features that cjsh implements internally. It cannot load external module libraries.
+
+The [plugin tests](https://github.com/cjshell/cjsh/blob/master/tests/zsh/test_zsh_plugins.py) run the Zsh initialization script from each installed tool.
+
+| Tool | Tested behavior |
+| --- | --- |
+| Atuin | Record commands and search history with Ctrl+R or the Up key. |
+| Starship | Render a prompt and preserve the previous command's exit status. |
+| zoxide | Change directories with `zi` and complete directory names with `z`. |
+| fzf | Select files, search history, and change directories with editor widgets. |
+| Oh My Posh | Render a prompt and preserve the previous command's exit status. |
+| direnv | Restore environment variables before a prompt and after a directory change. |
+
+Plugins share prompt variables and key bindings.
+For example, load fzf before Atuin to use Ctrl+R for Atuin and Ctrl+T for fzf.
+Starship enables `PROMPT_SUBST`. Oh My Posh disables it.
+To use both, save the Starship prompt before you initialize Oh My Posh.
+Let Oh My Posh set `PROMPT`.
+In a `precmd` hook, expand the saved prompt in a subshell with `PROMPT_SUBST` enabled.
+Assign the result to `RPROMPT`.
+
+#### Scripts and interactive commands
+
 A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
 
 - In a noninteractive shell, `set -u` ends the script with status 1 when a variable expansion needs an unset value.
@@ -672,9 +701,6 @@ A script can assign to `PIPESTATUS`. Use `pipestatus` to read pipeline results.
 - With job control off, a background job keeps file or pipe input.
   Zsh replaces terminal input with `/dev/null` before it applies redirections.
   In a background list with `&&` or `||`, this rule applies to the final pipeline.
-
-Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
-
 - Use `zmodload zsh/parameter` to inspect shell state.
   Reading a special parameter also loads that feature.
   For example, `${+functions[compdef]}` tests whether the function exists.
@@ -685,12 +711,59 @@ Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
 - Use a job number to read `jobstates`, `jobtexts`, and `jobdirs`.
   Use an event number to read `history`.
   The `historywords` array holds words from earlier commands.
+- Use `print -s` to add the arguments as one history event.
+  Use `print -S` to split a command into history words.
+  Use `print -z` to supply the initial text for the next prompt.
+  Use `read -z name` to remove the most recent saved line and assign its fields.
+  Use `getln name` or `read -rz name` to keep backslashes.
+  An empty stack gives status 1. Array reads assign the fields and return 1 unless they reach a delimiter.
+  Use `print -N` to separate and terminate output records with a null byte.
+- Use `history` or `fc -l` to list events.
+  For example, `fc -rl 1` lists the events in reverse order.
+  Add `-n` to omit numbers or `-m pattern` to select events.
+  Use `fc -s old=new 4` to run event 4 with the replacement.
+  Use `fc -e - 2 4` to run events 2 through 4 without an editor.
+  Use `-D` to display durations or `-t format` to select a time format.
+  Use `-i`, `-f`, `-E` or `-d` to select a standard time format.
+- Use `fc -p` to start a separate history list. Use `fc -P` to restore the previous list.
+  In a function, `fc -pa` restores the list when the function returns.
+  The Up key recalls entries from the active list, including commands from `print -s` and `print -S`.
+  Commands in a temporary list stay separate from the primary history file.
+  Use `fc -R file` to read events from a file.
+  In interactive shells, use `fc -W file` to write events or `fc -A file` to append them.
+  Add `-I` to write only new events from this session.
+  `HISTSIZE` limits the number of events in memory.
+- Set `HISTFILE` and a positive `SAVEHIST` to save an interactive Zsh history file.
+  By default, `APPEND_HISTORY` preserves entries from other sessions within the `SAVEHIST` limit.
+  Use `unsetopt APPEND_HISTORY` to replace the file with the active list.
+  Use `INC_APPEND_HISTORY` to append each command before execution.
+  Use `INC_APPEND_HISTORY_TIME` to save its duration after execution in the primary list.
+  Use `EXTENDED_HISTORY` to include timestamps and durations in the file.
 - Use `zmodload zsh/zleparameter` to inspect `keymaps` and `widgets`.
   For example, `${widgets[accept-line]}` reports `builtin`.
 - Use `zle -N widget function` to register a function as a widget.
   Use `zle -C widget builtin function` to register a completion widget.
   Use `zle -A widget alias` to copy a widget or `zle -D widget` to remove one.
   List user widgets with `zle -l`. Add `-a` to include built-in widgets.
+- Load `compinit` with `autoload -Uz compinit`. Run `compinit -D` to enable completion functions.
+  Register a function with `compdef function command`. Use `compdef -d command` to remove the registration.
+  The function can read `words`, `CURRENT`, `PREFIX`, `SUFFIX`, and `compstate` during completion.
+  Use `compadd -- word ...` to supply matches. Add `-S` to select the suffix or `-Q` to suppress quoting.
+  Use `compadd -a` for array values. Use `compadd -k` for keys.
+  Use `compadd -F patterns` to exclude words that match a pattern in the array.
+  Use `compadd -O result` to collect matching words without inserting them.
+  Use `compadd -A result` to collect the quoted matches.
+  Use `compadd -D labels` to keep the labels for matching words.
+  These three array operations return 1 because they add no matches to the editor.
+- Use `compdef -n` to preserve an existing registration.
+  Use `compdef -p` for patterns that run before the command function.
+  Use `compdef -P` for fallback patterns. A command function normally skips them.
+  Set `_compskip=all` in a pattern function to stop further completion functions.
+  Use `compdef -N` to resume command registration.
+  Use `compdef -k function complete-word key` to bind a completion function to a key.
+- Set `COMPLETE_IN_WORD` to match both the prefix and the suffix at the cursor.
+  Set `MENU_COMPLETE` to select a match on the first Tab.
+  Use `AUTO_MENU` to cycle through matches after an ambiguous completion.
 - Use `bindkey -M emacs '^R' search` to bind Ctrl+R to the `search` widget.
   Use `bindkey -M emacs` to list the bindings or `bindkey -M emacs -r '^R'` to remove one.
   Use `bindkey -p '^X'` to list longer sequences that start with Ctrl+X.
@@ -699,6 +772,44 @@ Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
   Use `bindkey -lL` or `zle -lL` to print reusable commands for keymaps or widgets.
   The `main` keymap selects `emacs` after `bindkey -e` and `viins` after `bindkey -v`.
   The `vicmd` keymap holds Vi command bindings.
+  Use `zle -f vichange` in a Vi command widget to record its keys and numeric argument.
+  The `vi-repeat-change` widget replays the keys with their current bindings.
+- The Zsh editor inserts only the characters you type for quotes, parentheses, brackets and braces.
+- A Zsh widget can edit `BUFFER` and the text on either side of the cursor.
+  Assign `LBUFFER` to move the cursor to the end of the replacement text.
+  Assign `RBUFFER` to keep the cursor in place.
+  The `CURSOR` parameter counts characters from zero.
+  Read `WIDGET`, `WIDGETFUNC`, `KEYS`, `KEYMAP`, and `LASTWIDGET` to identify the event.
+- Use `MARK` and `REGION_ACTIVE` to select text.
+  The `kill-region` widget moves that text to `CUTBUFFER`. The `yank` widget inserts it at the cursor.
+  Read `YANK_START` and `YANK_END` when `YANK_ACTIVE` is nonzero.
+  Use `zle -f kill` in a wrapper to combine successive cuts.
+  Use `zle -f yank` or `zle -f yankbefore` to mark the text that the widget inserted.
+- Set `NUMERIC` to supply a repeat count to the next widget.
+  Use `zle widget -n count` to override it for one call. Use `-N` to omit the count.
+  The `-K keymap` option selects a temporary keymap. The `-f nolast` option preserves `LASTWIDGET`.
+- Use `zle -U text` to queue input. The editor reads the most recent sequence first.
+  Read `KEYS_QUEUED_COUNT` to count the remaining bytes. The count excludes terminal input.
+  Read `PENDING` to count unread terminal bytes.
+- Set `PREDISPLAY` and `POSTDISPLAY` to show text around the buffer without editing it.
+  Read `BUFFERLINES` to get the input height at the last redraw.
+- Use `zle accept-line` to submit the line after the widget returns.
+  Use `zle push-line` to save the current line for the next prompt or `zle get-line` to retrieve it now.
+  Use `zle up-line` to move the cursor to the previous row.
+- Use `zle -F fd handler` to call a function when a file descriptor has input.
+  Add `-w` to call a widget that can edit the line.
+  Use `zle -FL` to list handlers or `zle -F fd` to remove a handler.
+- Use `zle recursive-edit` to read more input in the same buffer.
+  `ZLE_RECURSIVE` gives the number of nested edits.
+  Use `zle accept-line` to return to the calling widget.
+  Use `zle send-break` to cancel the current edit.
+- Use `zle -I` to invalidate the display and `zle -R` or `zle redisplay` to refresh it.
+  Use `zle -M text` to display a message.
+  Use `zle reset-prompt` to expand the prompts again.
+  The `zle_bracketed_paste` array contains the terminal sequences that enable and disable bracketed paste.
+- Register `zle-line-init` or `zle-line-finish` to run a widget at the start or end of editing.
+  Register `zle-keymap-select` to receive the previous keymap name when the keymap changes.
+  Use `zle -K keymap` to change the active keymap.
 - Load `zsh/mathfunc` with `zmodload` to call math functions in arithmetic expressions.
   Use `int` to truncate a value or `rint` to round it to the nearest integer.
   Each nested call counts toward the CJsShell limit of 128 arithmetic levels.
@@ -1113,7 +1224,7 @@ that declared the variable. Without a local variable, `readonly` marks the globa
 - The `shopt` registry supports a broad subset of Bash options. Unknown options fail.
 - CJSH bridges `bind -x`, `complete`, and `compgen` to the cjsh editor and completion engine alongside native `cjshopt` and `cjsh-widget`.
 - Native `printf -v NAME` assigns formatted text to a scalar or array element. Native `read -a NAME` assigns fields to an indexed array.
-- Zsh mode provides built-in modules. It does not load external module libraries or implement the Zsh completion language.
+- Zsh mode provides built-in modules. It does not load external module libraries.
 - Scoped dialects share one variable table and one set of global hooks (`PS1`, `DEBUG` trap).
   Two tools that overwrite the same hook still conflict unless composed.
   Passing an array directly between a 0-based (`cjsh` or `bash`) function and a 1-based (`zsh`) function shifts element indexes by one.

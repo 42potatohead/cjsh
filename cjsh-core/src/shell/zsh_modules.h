@@ -60,8 +60,10 @@ class ZshModules {
         ReadonlyArray
     };
     Parameter parameter(std::string_view name, bool autoload = true);
-    void load_editor() {
-        (void)active.try_emplace("zsh/zle");
+    void load_editor();
+    void load_completion();
+    bool has_compadd() const {
+        return disabled.count("b:compadd") == 0;
     }
     void hide_parameter(std::string_view name);
     std::vector<std::string_view> module_names() const;

@@ -482,6 +482,11 @@ ic_public bool ic_history_add_session(const char* entry, const char* cwd) {
     return env != NULL && history_push_session(env->history, entry, cwd);
 }
 
+ic_public bool ic_history_set_view(const char* const* entries, const char* cwd) {
+    ic_env_t* env = ic_get_env();
+    return env != NULL && history_set_view(env->history, entries, cwd);
+}
+
 ic_public void ic_history_add(const char* entry) {
     ic_history_add_with_metadata(entry, NULL, 0);
 }
@@ -1404,6 +1409,25 @@ ic_public void ic_set_default_highlighter(ic_highlight_fun_t* highlighter, void*
     }
     env->highlighter = highlighter;
     env->highlighter_arg = arg;
+}
+
+ic_public bool ic_monitor_fd(int fd, bool enabled) {
+    ic_env_t* env = ic_get_env();
+    return env != NULL && tty_monitor_fd(env->tty, fd, enabled);
+}
+
+ic_public int ic_take_ready_fd(short* events) {
+    ic_env_t* env = ic_get_env();
+    return env == NULL ? -1 : tty_take_ready_fd(env->tty, events);
+}
+
+ic_public void ic_set_editor_callback(ic_editor_fun_t* callback, void* arg) {
+    ic_env_t* env = ic_get_env();
+    if (env != NULL) {
+        tty_capture_keys(env->tty, callback != NULL);
+        env->editor_callback = callback;
+        env->editor_arg = arg;
+    }
 }
 
 ic_public void ic_set_unhandled_key_handler(ic_unhandled_key_fun_t* callback, void* arg) {

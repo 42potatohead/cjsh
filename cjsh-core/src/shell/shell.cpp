@@ -1285,44 +1285,32 @@ void Shell::apply_scoped_dialect_options(config::ShellDialect target,
     zsh.options = context ? context->zsh_options : config::ZshOptionState{};
     replace_script_options(shell_options, {});
     replace_script_options(explicit_shell_options, {});
-    extglob_override.reset();
-    const auto& profile = config::dialect_profile(target);
-    config::extglob_enabled = profile.option_default(profile.policy.extended_glob_option);
-    if (!context) {
-        return;
-    }
-    for (const auto& [option, value] : context->option_overrides) {
-        if (!is_session_interactive_option(option)) {
-            change_shell_option(option, value);
+    if (context) {
+        for (const auto& [option, value] : context->option_overrides) {
+            if (!is_session_interactive_option(option)) {
+                change_shell_option(option, value);
+            }
         }
     }
+    extglob_override = context ? context->extglob_override : std::nullopt;
+    const auto& policy = config::dialect_policy(target);
+    config::extglob_enabled =
+        !policy.posix_grammar && dialect_option(policy.extended_glob_option, target);
 }
 
-std::vector<std::pair<ShellOption, bool>> Shell::collect_scoped_option_overrides(
-    config::ShellDialect target) const {
-    std::vector<std::pair<ShellOption, bool>> overrides;
+void Shell::capture_scoped_dialect_options(config::StickyDialectContext& context) const {
+    context.zsh_options = zsh.options;
+    context.extglob_override = extglob_override;
+    context.option_overrides.clear();
     for (size_t i = 0; i < static_cast<size_t>(ShellOption::Count); ++i) {
         const auto option = static_cast<ShellOption>(i);
         if (!explicit_shell_options[i] || is_session_interactive_option(option)) {
             continue;
         }
-        if (option == ShellOption::Extglob) {
-            const bool current =
-                config::dialect_policy(target).extended_glob_option == ShellOption::Extglob
-                    ? config::extglob_enabled
-                    : shell_options[i];
-            if (current != config::dialect_profile(target).option_default(option)) {
-                overrides.emplace_back(option, current);
-            }
-            continue;
-        }
-        if (option == ShellOption::HistExpand) {
-            overrides.emplace_back(option, config::history_expansion_enabled);
-            continue;
-        }
-        overrides.emplace_back(option, shell_options[i]);
+        const bool value = option == ShellOption::HistExpand ? config::history_expansion_enabled
+                                                             : shell_options[i];
+        context.option_overrides.emplace_back(option, value);
     }
-    return overrides;
 }
 
 void Shell::restore_option_snapshot(const OptionSnapshot& snapshot) {
@@ -1383,11 +1371,13 @@ void Shell::change_shell_option(ShellOption option, bool value) {
         // An ignored startup -n must not suppress startup files or PATH setup.
         config::no_exec = false;
     }
-    if (option == config::dialect_policy().extended_glob_option) {
-        if (option == ShellOption::Extglob) {
+    const auto& policy = config::dialect_policy();
+    if (option == policy.extended_glob_option) {
+        // A single Zsh set command can select POSIX before it applies extendedglob.
+        if (option == ShellOption::Extglob && !policy.posix_grammar) {
             extglob_override = value;
         }
-        config::extglob_enabled = value && !config::is_posix_mode();
+        config::extglob_enabled = value && !policy.posix_grammar;
     } else if (option == ShellOption::HistExpand) {
         config::history_expansion_enabled = value;
     } else if (option == ShellOption::Vi) {

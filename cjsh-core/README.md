@@ -93,7 +93,8 @@ The shell uses the profile for both syntax checks and execution.
 3. Include the header in [`dialect_registry.h`](src/dialect/dialect_registry.h).
 4. Add the profile to `dialects` in enum order.
 5. Add each selector and its canonical name to `dialects` in [the dialect tests](../tests/core/test_shell_dialect.py).
-6. Test the new rules with `-n`, with execution, and inside [a nested scope](../tests/core/test_scoped_dialects.py).
+6. Add a command and its expected output to `PROBES` in [the scope tests](../tests/core/test_scoped_dialects.py).
+7. Test the new rules with `-n`, with execution, and inside a nested scope.
 
 For example, this profile inherits Bash behavior, disables here-strings, and enables `autocd` by default.
 

@@ -500,6 +500,7 @@ void test_errors() {
 void test_derived_profiles() {
     const config::DialectProfile base{config::shell_dialect(), "example", "Example",
                                       "Use Example semantics", "example-sh"};
+    const auto registered = config::parse_shell_dialect(base.name);
     auto bash = config::bash_profile(base);
     auto zsh = config::zsh_profile(base);
     for (const auto* profile : {&bash, &zsh}) {
@@ -536,7 +537,7 @@ void test_derived_profiles() {
                !error_of("cat <<< x", sh.grammar).empty(),
            "Native and POSIX derivatives select different defaults and redirections");
     expect(!base.option_default(ShellOption::Autocd) && !base.grammar.here_string &&
-               !config::parse_shell_dialect(base.name),
+               config::parse_shell_dialect(base.name) == registered,
            "Building a derivative leaves its input and the registry unchanged");
 }
 

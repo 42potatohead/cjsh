@@ -9,7 +9,7 @@ DIALECTS = Path("cjsh-core/src/dialect/dialect_registry.h")
 # These defaults live outside the help strings.
 DEFAULTS = {
     "style_def": "Built-in token styles. Use `preview` to inspect them or `--reset` to restore them.",
-    "dialect": "`cjsh` by default. Use `posix` (alias `sh`) or one of the experimental dialects (`bash` or `zsh`).",
+    "dialect": "`cjsh`. See [language compatibility](language-compatibility.md) for details.",
     "hint-delay": "0 milliseconds. Values above 5000 use 5000.",
     "line-wrap-marker": "`↵`. Use `''` to hide the marker.",
     "status-line-callback": "`off`",

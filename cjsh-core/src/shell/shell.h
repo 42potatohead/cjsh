@@ -299,8 +299,7 @@ class Shell {
     OptionSnapshot capture_option_snapshot() const;
     void apply_scoped_dialect_options(config::ShellDialect target,
                                       const config::StickyDialectPtr& context);
-    std::vector<std::pair<ShellOption, bool>> collect_scoped_option_overrides(
-        config::ShellDialect target) const;
+    void capture_scoped_dialect_options(config::StickyDialectContext& context) const;
     void restore_option_snapshot(const OptionSnapshot& snapshot);
 
     void apply_startup_options(const std::vector<std::pair<std::string, bool>>& options);

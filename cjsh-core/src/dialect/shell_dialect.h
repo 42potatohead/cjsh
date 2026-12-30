@@ -57,6 +57,7 @@ struct ZshOptionState {
 struct StickyDialectContext {
     ShellDialect dialect = ShellDialect::Cjsh;
     std::vector<std::pair<::ShellOption, bool>> option_overrides;
+    std::optional<bool> extglob_override;
     ZshOptionState zsh_options;
 };
 

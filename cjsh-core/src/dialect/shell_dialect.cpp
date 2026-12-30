@@ -67,9 +67,7 @@ struct DialectSelection {
 
     void capture_options() const {
         if (pending_options && shell) {
-            pending_options->zsh_options = shell->zsh.options;
-            pending_options->option_overrides =
-                shell->collect_scoped_option_overrides(pending_options->dialect);
+            shell->capture_scoped_dialect_options(*pending_options);
         }
     }
 };

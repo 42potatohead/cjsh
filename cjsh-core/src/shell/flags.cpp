@@ -41,12 +41,12 @@
 #include <vector>
 
 #include "agent_mode.h"
+#include "dialect_options.h"
 #include "error_out.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "usage.h"
-#include "dialect_options.h"
 
 // translate the invocation into startup configuration before a Shell exists.
 // return deferred shell options, display requests, and script arguments to cjsh.cpp;
@@ -171,7 +171,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     detect_login_mode(argv);
 
     const auto invocation = invocation_name(argc > 0 ? argv[0] : nullptr);
-    sh_invocation = invocation == "sh";
+    sh_invocation = config::posix_selector && invocation == "sh";
     auto selected_dialect = config::dialect_for_invocation(invocation);
 
     // Early diagnostics use the last selector. Successful startup collects all flags first.
@@ -256,8 +256,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                          "invalid option: +c",
                                          {get_usage()}});
                             result.should_exit = true;
-                            result.exit_code =
-                                config::dialect_policy(selected_dialect).invocation_error_status;
+                            result.exit_code = config::dialect_policy(selected_dialect)
+                                                   .errors.invocation_error_status;
                             return result;
                         }
                         // POSIX sh: -c is a boolean option; its command string is the
@@ -318,8 +318,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                          "invalid option: +" + std::string(1, flag),
                                          {get_usage()}});
                             result.should_exit = true;
-                            result.exit_code =
-                                config::dialect_policy(selected_dialect).invocation_error_status;
+                            result.exit_code = config::dialect_policy(selected_dialect)
+                                                   .errors.invocation_error_status;
                             return result;
                         }
                         if (flag == 's') {
@@ -346,7 +346,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                      {get_usage()}});
                         result.should_exit = true;
                         result.exit_code =
-                            config::dialect_policy(selected_dialect).invocation_error_status;
+                            config::dialect_policy(selected_dialect).errors.invocation_error_status;
                         return result;
                     }
                 }
@@ -481,7 +481,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 const std::string message = c == ':' ? "option requires an argument: " + option
                                                      : "invalid option: " + option;
                 parse_error({ErrorType::INVALID_ARGUMENT, "startup", message, {get_usage()}});
-                result.exit_code = config::dialect_policy(selected_dialect).invocation_error_status;
+                result.exit_code =
+                    config::dialect_policy(selected_dialect).errors.invocation_error_status;
                 result.should_exit = true;
                 return result;
             }
@@ -490,7 +491,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                              std::string(1, static_cast<char>(c)),
                              "Unrecognized option",
                              {"Check command line arguments"}});
-                result.exit_code = config::dialect_policy(selected_dialect).invocation_error_status;
+                result.exit_code =
+                    config::dialect_policy(selected_dialect).errors.invocation_error_status;
                 result.should_exit = true;
                 return result;
         }
@@ -506,7 +508,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                          "option requires an argument: -c",
                          {get_usage()}});
             result.should_exit = true;
-            result.exit_code = config::dialect_policy(selected_dialect).invocation_error_status;
+            result.exit_code =
+                config::dialect_policy(selected_dialect).errors.invocation_error_status;
             return result;
         }
         config::execute_command = true;
@@ -574,8 +577,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     // An exported SHELLOPTS turns its options on. A shell with other privileges than its user
     // does not trust the environment.
     if (const char* inherited = std::getenv("SHELLOPTS");
-        inherited != nullptr && config::uses_shell_option_variables() && !config::secure_mode &&
-        getuid() == geteuid() && getgid() == getegid()) {
+        inherited != nullptr && config::dialect_policy().variables.shell_option_variables &&
+        !config::secure_mode && getuid() == geteuid() && getgid() == getegid()) {
         std::vector<std::pair<std::string, bool>> options;
         std::istringstream names(inherited);
         for (std::string name; std::getline(names, name, ':');) {

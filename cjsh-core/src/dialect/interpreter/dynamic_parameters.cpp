@@ -44,15 +44,16 @@
 bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const {
     const auto& profile = config::active_profile();
     const auto* params = profile.parameters;
-    return profile.policy.extended_dynamic_vars &&
-           (name == "SECONDS" || (name == "RANDOM" && profile.policy.dynamic_random) ||
+    return profile.policy.variables.extended_dynamic_vars &&
+           (name == "SECONDS" || (name == "RANDOM" && profile.policy.variables.dynamic_random) ||
             (params && params->assignable && params->assignable(name))) &&
            !dynamic_parameter_unset(name);
 }
 
 // unset removes the special meaning of LINENO, as in Bash and yash.
 bool VariableManager::is_line_number(std::string_view name) const {
-    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0 && !hides_special_parameter(name);
+    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0 &&
+           !hides_special_parameter(name);
 }
 
 void VariableManager::enter_subshell() {
@@ -79,7 +80,7 @@ std::uint32_t VariableManager::next_random() const {
 
 bool VariableManager::is_dynamic_scalar(std::string_view name) const {
     const auto& policy = config::dialect_policy();
-    if (!policy.extended_dynamic_vars) {
+    if (!policy.variables.extended_dynamic_vars) {
         return false;
     }
     if (is_assignable_dynamic_scalar(name)) {
@@ -87,12 +88,13 @@ bool VariableManager::is_dynamic_scalar(std::string_view name) const {
         return find_local_frame(std::string(name)) >= local_variable_stack.size();
     }
     if (name == "COMP_WORDBREAKS") {
-        return policy.dynamic_comp_wordbreaks && unset_dynamic_scalars_.count(name) == 0 &&
+        return policy.variables.dynamic_comp_wordbreaks &&
+               unset_dynamic_scalars_.count(name) == 0 &&
                find_local_frame("COMP_WORDBREAKS") >= local_variable_stack.size() &&
                !has_global_scalar_binding("COMP_WORDBREAKS");
     }
     if (name == "UID" || name == "EUID" ||
-        ((name == "GID" || name == "EGID") && policy.group_parameters)) {
+        ((name == "GID" || name == "EGID") && policy.variables.group_parameters)) {
         return !hides_special_parameter(name) && !has_global_scalar_binding(std::string(name));
     }
     if (name == "HISTCMD") {

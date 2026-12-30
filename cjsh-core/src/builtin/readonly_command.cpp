@@ -62,13 +62,14 @@ struct ReadonlyFunctionState {
 bool is_builtin_readonly_var(const std::string& name) {
     if (name.size() == 1) {
         const unsigned char c = static_cast<unsigned char>(name[0]);
-        return (c >= '0' && c <= '9' && !config::dialect_policy().typeset_attributes) ||
+        return (c >= '0' && c <= '9' && !config::dialect_policy().variables.typeset_attributes) ||
                parameter_utils::is_special_parameter_char(name[0]);
     }
     if (config::is_posix_mode()) {
         return false;
     }
-    return (name == "PIPESTATUS" && config::uses_shell_option_variables()) || name == "CJSH_VERSION" ||
+    return (name == "PIPESTATUS" && config::dialect_policy().variables.readonly_pipestatus) ||
+           name == "CJSH_VERSION" ||
            (config::is_readonly_dialect_variable(name) &&
             !(shell && shell->get_interpreter() &&
               shell->get_interpreter()->get_variable_manager().hides_special_parameter(name)));
@@ -217,14 +218,14 @@ int readonly_command(const std::vector<std::string>& args) {
                                    "-f operates on shell functions instead of variables."})) {
         return 0;
     }
-    if (config::dialect_policy().typeset_attributes) {
+    if (config::dialect_policy().variables.typeset_attributes) {
         return declare_command(args, shell.get());
     }
     const auto list_as_declare = [](const char* options) {
         return declare_command({"declare", options}, shell.get());
     };
     if (args.size() == 1) {
-        if (config::dialect_policy().print_export_declarations) {
+        if (config::dialect_policy().builtin.print_export_declarations) {
             return list_as_declare("-r");
         }
         print_readonly_variables(false);
@@ -269,7 +270,8 @@ int readonly_command(const std::vector<std::string>& args) {
     }
 
     if (function_mode) {
-        if (config::dialect_policy().print_export_declarations && start_index >= args.size()) {
+        if (config::dialect_policy().builtin.print_export_declarations &&
+            start_index >= args.size()) {
             return list_as_declare("-fr");
         }
         if (print_mode || start_index >= args.size()) {
@@ -301,7 +303,7 @@ int readonly_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    if (config::dialect_policy().print_export_declarations && start_index >= args.size()) {
+    if (config::dialect_policy().builtin.print_export_declarations && start_index >= args.size()) {
         return list_as_declare(indexed_array_mode ? "-ar" : associative_array_mode ? "-Ar" : "-r");
     }
     if (print_mode && start_index >= args.size()) {

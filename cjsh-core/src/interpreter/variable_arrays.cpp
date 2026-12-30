@@ -145,7 +145,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
         throw InterpreterError(name + ": cannot assign an array to this parameter",
                                InterpreterError::Kind::Parameter);
     }
-    if (config::dialect_policy().dense_arrays && name.find('[') != std::string::npos) {
+    if (config::dialect_policy().variables.dense_arrays && name.find('[') != std::string::npos) {
         ParsedArrayReference parsed;
         if (!parse_array_reference(name, parsed) || !parsed.has_index || !writable(parsed.name)) {
             return false;
@@ -156,7 +156,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
                                    InterpreterError::Kind::Parameter);
         }
         return assign_parameter_range(parsed.name, parsed.index, elements, append,
-                                !force_global && is_local_variable(parsed.name));
+                                      !force_global && is_local_variable(parsed.name));
     }
     if (!writable(name) || !is_valid_identifier(name)) {
         return false;
@@ -187,8 +187,8 @@ bool VariableManager::assign_array_literal(const std::string& name,
                   : local_scope ? get_local_associative_array(name)
                                 : get_global_associative_array(name);
     if (array) {
-        if (config::dialect_policy().dense_arrays && !elements.empty() && !elements.front().key &&
-            elements.size() % 2 != 0) {
+        if (config::dialect_policy().variables.dense_arrays && !elements.empty() &&
+            !elements.front().key && elements.size() % 2 != 0) {
             // A new Zsh declaration keeps status zero even when an incomplete pair stops the input.
             throw InterpreterError("bad set of key/value pairs for associative array",
                                    InterpreterError::Kind::InputAbort, initializing ? 0 : 1);
@@ -212,7 +212,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
         record_array_write(name, frame);
         return true;
     }
-    if (config::dialect_policy().positional_parameters && name == "argv") {
+    if (config::dialect_policy().variables.positional_parameters && name == "argv") {
         auto arguments = append ? positional_array() : IndexedArray{};
         assign_indexed_elements(name, frame, arguments, elements);
         finish_indexed_assignment(name, frame, arguments);
@@ -326,7 +326,7 @@ void VariableManager::change_scalar_type(const std::string& name) {
 }
 
 void VariableManager::reset_parameter_attributes(const std::string& name, size_t frame,
-                                           bool keep_unique) {
+                                                 bool keep_unique) {
     const bool local = frame < local_variable_stack.size();
     auto& attributes = local ? local_attribute_stack[frame] : global_variable_attributes;
     const auto retain = AttrOrdinary | (keep_unique ? AttrUnique : AttrNone);
@@ -350,7 +350,7 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
     }
 
     const bool use_local = local_scope && !force_global && !local_variable_stack.empty();
-    if (config::dialect_policy().dense_arrays) {
+    if (config::dialect_policy().variables.dense_arrays) {
         if (name == "argv") {
             if (use_local) {
                 declare_local_unset(name);
@@ -487,7 +487,7 @@ std::string VariableManager::quote_associative_subscript(std::string reference) 
     ParsedArrayReference parsed;
     if (parse_array_reference(reference, parsed) && parsed.has_index &&
         is_associative_array(parsed.name)) {
-        if (config::dialect_policy().dense_arrays) {
+        if (config::dialect_policy().variables.dense_arrays) {
             return reference;
         }
         return parsed.name + '[' + cjsh_env::quote_shell_value(parsed.index) + ']';
@@ -500,7 +500,8 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     std::string resolved = resolve_nameref_reference(name);
     const std::string& array_name = resolved.empty() ? name : resolved;
 
-    if (array_name == "history" && config::active_profile().history && module_association(array_name)) {
+    if (array_name == "history" && config::active_profile().history &&
+        module_association(array_name)) {
         const auto& history = shell->dialect_history();
         std::vector<std::pair<std::string, std::string>> entries;
         const auto& list = history.events();
@@ -528,7 +529,7 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
         local_scope ? get_local_array(array_name) : get_global_array(array_name);
     if (indexed != nullptr) {
         entries.reserve(indexed->size());
-        const bool dense = config::dialect_policy().dense_arrays;
+        const bool dense = config::dialect_policy().variables.dense_arrays;
         for (const auto& [index, value] : *indexed) {
             if (dense) {
                 if (index >= static_cast<long long>(ExpansionEngine::MAX_EXPANSION_SIZE)) {
@@ -567,14 +568,14 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
     if (start < 0 && !indexed->empty()) {
         start = indexed->rbegin()->first + (start + 1);
     }
-    if (start < 0 && config::dialect_policy().dense_arrays) {
+    if (start < 0 && config::dialect_policy().variables.dense_arrays) {
         start = 0;
     }
     if (start < 0) {
         return values;
         start = 0;
     }
-    if (config::dialect_policy().dense_arrays && !indexed->empty() && count > 0 &&
+    if (config::dialect_policy().variables.dense_arrays && !indexed->empty() && count > 0 &&
         start <= indexed->rbegin()->first) {
         const auto available = indexed->rbegin()->first - start;
         if (count - 1 > available) {
@@ -597,8 +598,8 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
 }
 
 bool VariableManager::assign_parameter_range(const std::string& name, std::string_view subscript,
-                                       const std::vector<ArrayElement>& elements, bool append,
-                                       bool local_scope, bool unset) {
+                                             const std::vector<ArrayElement>& elements, bool append,
+                                             bool local_scope, bool unset) {
     const auto frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
     const bool numeric = config::is_numeric_positional(name);
     const bool positional = numeric || name == "argv";
@@ -764,7 +765,7 @@ std::optional<size_t> VariableManager::get_array_length(const std::string& var_n
     }
     const ArrayLookup array = lookup_array_join(var_name);
     if (array.indexed != nullptr) {
-        if (config::dialect_policy().dense_arrays && !array.indexed->empty()) {
+        if (config::dialect_policy().variables.dense_arrays && !array.indexed->empty()) {
             return static_cast<size_t>(array.indexed->rbegin()->first) + 1;
         }
         return array.indexed->size();
@@ -826,7 +827,7 @@ bool VariableManager::parse_array_reference_view(std::string_view target, std::s
 
     const std::string_view candidate_name = trimmed.substr(0, left_bracket);
     if (!is_valid_identifier(candidate_name) &&
-        !(candidate_name == "0" && config::dialect_policy().positional_parameters)) {
+        !(candidate_name == "0" && config::dialect_policy().variables.positional_parameters)) {
         return false;
     }
 
@@ -958,7 +959,7 @@ std::string VariableManager::join_array_values(const IndexedArray& array) const 
     const bool zsh_sparse = config::uses_one_based_arrays();
     std::string ifs_storage;
     const std::string_view separator =
-        config::dialect_policy().join_arrays_with_ifs
+        config::dialect_policy().expansion.join_arrays_with_ifs
             ? string_utils::first_character(cjsh_env::get_ifs_delimiters_view(ifs_storage))
             : std::string_view(" ");
     std::string joined;
@@ -998,7 +999,7 @@ std::string VariableManager::join_array_keys(const IndexedArray& array) const {
 std::string VariableManager::join_associative_values(const AssociativeArray& array) const {
     std::string ifs_storage;
     const std::string_view separator =
-        config::dialect_policy().join_arrays_with_ifs
+        config::dialect_policy().expansion.join_arrays_with_ifs
             ? string_utils::first_character(cjsh_env::get_ifs_delimiters_view(ifs_storage))
             : std::string_view(" ");
     std::string joined;
@@ -1038,7 +1039,7 @@ const VariableManager::IndexedArray* VariableManager::get_local_array(
 }
 
 VariableManager::IndexedArray* VariableManager::get_global_array(const std::string& name) {
-    if (config::dialect_policy().dense_arrays) {
+    if (config::dialect_policy().variables.dense_arrays) {
         if (auto* array = special_array(name)) {
             return array;
         }
@@ -1048,7 +1049,7 @@ VariableManager::IndexedArray* VariableManager::get_global_array(const std::stri
 
 const VariableManager::IndexedArray* VariableManager::get_global_array(
     const std::string& name) const {
-    if (config::dialect_policy().dense_arrays) {
+    if (config::dialect_policy().variables.dense_arrays) {
         if (auto* array = special_array(name)) {
             return array;
         }
@@ -1089,7 +1090,7 @@ VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std:
                                                                       bool local_scope,
                                                                       bool keep_existing_values) {
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
-    if (!local_scope && config::dialect_policy().dense_arrays) {
+    if (!local_scope && config::dialect_policy().variables.dense_arrays) {
         if (auto* special = special_array(name, true)) {
             if (!keep_existing_values) {
                 special->clear();
@@ -1107,7 +1108,7 @@ VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std:
         return target;
     }
 
-    const bool convert = inserted && config::dialect_policy().dense_arrays;
+    const bool convert = inserted && config::dialect_policy().variables.dense_arrays;
     const auto keep_scalar = [&](std::string value) {
         if (convert && (attributes_for_frame(name, frame) & AttrInteger)) {
             value = format_display_value(name, frame, std::move(value), false);
@@ -1192,11 +1193,11 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     }
 
     IndexedArray* array = local_scope ? get_local_array(name) : get_global_array(name);
-    if (config::dialect_policy().positional_parameters && name == "argv") {
+    if (config::dialect_policy().variables.positional_parameters && name == "argv") {
         return assign_parameter_range(name, index_expr, {{value, std::nullopt, append}}, false,
-                                local_scope);
+                                      local_scope);
     }
-    if (config::dialect_policy().dense_arrays && !is_dynamic_array(name)) {
+    if (config::dialect_policy().variables.dense_arrays && !is_dynamic_array(name)) {
         if (array == nullptr && variable_is_set(name)) {
             auto scalar = get_declared_value(name);
             const auto offsets = string_utils::character_offsets(scalar);
@@ -1211,7 +1212,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
                                : assign_scalar_in_frame(name, scalar, false, frame);
         }
         return assign_parameter_range(name, index_expr, {{value, std::nullopt, append}}, false,
-                                local_scope);
+                                      local_scope);
     }
     bool out_of_bounds = false;
     auto index = evaluate_array_index_expression(index_expr, array, &out_of_bounds);

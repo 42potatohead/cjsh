@@ -30,10 +30,10 @@
 #include <string>
 #include <vector>
 
-#include "extension_commands.h"
 #include "builtin_help.h"
 #include "compspec.h"
 #include "error_out.h"
+#include "extension_commands.h"
 #include "interpreter.h"
 #include "readonly_command.h"
 #include "shell.h"
@@ -55,8 +55,8 @@ int compgen_command(const std::vector<std::string>& args, Shell* shell) {
 
     const std::string word = parsed.operands.empty() ? std::string{} : parsed.operands.front();
     std::vector<std::string> candidates;
-    (void)programmable_completion::generate_completions_from_spec(parsed.spec, word, "compgen", {}, *shell,
-                                                          false, candidates);
+    (void)programmable_completion::generate_completions_from_spec(parsed.spec, word, "compgen", {},
+                                                                  *shell, false, candidates);
     if (candidates.empty() && programmable_completion::spec_has_option(parsed.spec, "dirnames")) {
         programmable_completion::collect_file_completions(word, true, candidates);
     }

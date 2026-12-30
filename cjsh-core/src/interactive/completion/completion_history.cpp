@@ -165,7 +165,8 @@ void apply_environment_history_limits() {
 
 void apply_file_limit_at_exit() {
     if (!g_loaded_editor_history_path.empty() && !SignalHandler::is_forked_child() &&
-        !(config::active_profile().history && shell && shell->dialect_history().writes_editor_file())) {
+        !(config::active_profile().history && shell &&
+          shell->dialect_history().writes_editor_file())) {
         ic_history_apply_file_limit();
     }
 }

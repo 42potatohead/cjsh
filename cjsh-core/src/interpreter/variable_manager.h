@@ -143,11 +143,11 @@ class VariableManager {
         bool scalar = false;
         bool array = false;
     };
-    void assign_tied_prefix(const ParameterTie& tie, const std::string& name, const std::string& value,
-                            std::vector<TiedPrefix>& backups);
+    void assign_tied_prefix(const ParameterTie& tie, const std::string& name,
+                            const std::string& value, std::vector<TiedPrefix>& backups);
     void restore_tied_prefix(TiedPrefix& backup);
     bool tie_parameters(const std::string& scalar, const std::string& array, char separator,
-                            bool local, const std::optional<std::string>& value, bool array_value);
+                        bool local, const std::optional<std::string>& value, bool array_value);
     bool has_parameter_binding(const std::string& name) const;
     std::string parameter_type(const std::string& name) const;
     static std::string_view prompt_peer(std::string_view name);
@@ -160,7 +160,7 @@ class VariableManager {
     int get_float_precision(const std::string& name) const;
     DisplayState display_state(const std::string& name) const;
     void set_display_format(const std::string& name, bool local, std::optional<size_t> width,
-                        std::optional<int> base);
+                            std::optional<int> base);
     std::string export_value(const std::string& name) const;
     std::optional<double> get_float_value(const std::string& name) const;
     bool is_global_indexed_array(const std::string& name) const;
@@ -364,9 +364,9 @@ class VariableManager {
     bool module_association(const std::string& name) const;
     const AssociativeArray* module_table(const std::string& name) const;
     std::optional<std::string> module_table_value(const std::string& name,
-                                               const std::string& key) const;
+                                                  const std::string& key) const;
     bool write_module_table(const std::string& name, const std::string& key,
-                         const std::optional<std::string>& value, bool append = false);
+                            const std::optional<std::string>& value, bool append = false) const;
     std::vector<ParameterTie> parameter_ties_;
     struct SpecialArray {
         IndexedArray values;
@@ -381,13 +381,14 @@ class VariableManager {
     void save_tied_prefix(const ParameterTie& tie, const std::string& name,
                           std::vector<TiedPrefix>& backups);
     void remove_parameter_tie(const ParameterTie& tie);
-    void export_shadowed_tie(const ParameterTie& tie, size_t frame, const IndexedArray& array) const;
+    void export_shadowed_tie(const ParameterTie& tie, size_t frame,
+                             const IndexedArray& array) const;
     std::optional<std::string>* hidden_export(const std::string& name, size_t frame);
     void update_tied_scalar(const ParameterTie& tie, size_t frame, const IndexedArray& array);
     IndexedArray positional_array() const;
     void finish_indexed_assignment(const std::string& name, size_t frame, IndexedArray& array);
     void assign_parameter_tie(const ParameterTie& tie, size_t frame, const std::string& name,
-                        const std::string& value, bool append);
+                              const std::string& value, bool append);
     struct VariableLookup {
         std::string value;
         bool is_set = false;
@@ -486,9 +487,10 @@ class VariableManager {
                                          bool append, std::optional<double>* scalar = nullptr,
                                          int* literal_base = nullptr) const;
     bool remove_array_binding(const std::string& name, size_t frame);
-    void reset_parameter_attributes(const std::string& name, size_t frame, bool keep_unique = false);
+    void reset_parameter_attributes(const std::string& name, size_t frame,
+                                    bool keep_unique = false);
     std::string format_display_value(const std::string& name, size_t frame, std::string value,
-                                 bool padding) const;
+                                     bool padding) const;
     void store_global_scalar(const std::string& name, const std::string& stored);
     bool is_dynamic_scalar(std::string_view name) const;
     // True for a dynamic scalar that an assignment changes and that unset removes.
@@ -519,8 +521,8 @@ class VariableManager {
                                     const std::string& value, bool append, bool local_scope,
                                     bool expand_subscript = true);
     bool assign_parameter_range(const std::string& name, std::string_view subscript,
-                          const std::vector<ArrayElement>& elements, bool append, bool local_scope,
-                          bool unset = false);
+                                const std::vector<ArrayElement>& elements, bool append,
+                                bool local_scope, bool unset = false);
     void assign_indexed_elements(const std::string& name, size_t frame, IndexedArray& array,
                                  const std::vector<ArrayElement>& elements);
     void normalize_unique_indexed_array(const std::string& name, size_t frame,

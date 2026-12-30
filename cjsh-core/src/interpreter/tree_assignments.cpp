@@ -139,7 +139,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     const bool xtrace_enabled = shell && shell->get_shell_option(ShellOption::Xtrace);
     for (const auto& word : command.assignments) {
         const auto& parts = word.parts;
-        if (config::dialect_policy().extended_assignments && parts.size() == 2 &&
+        if (config::dialect_policy().variables.extended_assignments && parts.size() == 2 &&
             parts.front().kind == syntax::WordPartKind::Literal &&
             parts.back().kind == syntax::WordPartKind::ArrayLiteral) {
             const auto prefix = parts.front().span;
@@ -160,8 +160,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
             continue;
         }
         for (const auto& part : word.parts) {
-            if (config::dialect_policy().dense_arrays && part.kind == syntax::WordPartKind::ArrayLiteral &&
-                &part == &parts.back()) {
+            if (config::dialect_policy().variables.dense_arrays &&
+                part.kind == syntax::WordPartKind::ArrayLiteral && &part == &parts.back()) {
                 continue;
             }
             if (!value_part_supported(part, source, false)) {
@@ -206,7 +206,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
                 return text == name;
             };
             if (is_valid_identifier(name) && !names_target(first)) {
-                if (!config::dialect_policy().dense_arrays && word.parts.size() == 2 &&
+                if (!config::dialect_policy().variables.dense_arrays && word.parts.size() == 2 &&
                     word.parts[0].span.end == value_begin &&
                     word.parts[1].kind == syntax::WordPartKind::Arithmetic &&
                     word.parts[1].span.begin == value_begin &&
@@ -245,13 +245,14 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
                                     readonly_manager_is(variable_manager.write_target_name(name)));
                 if (is_ro) {
                     const int status = handle_env_assignment({name + "=" + value});
-                    if (config::dialect_policy().assignment_failure_aborts_list && status != 0) {
+                    if (config::dialect_policy().execution.assignment_failure_aborts_list &&
+                        status != 0) {
                         list_abort_ = true;
                     }
                     return set_last_status(status);
                 }
                 if (!variable_manager.assign_variable(name, value, false)) {
-                    if (config::dialect_policy().assignment_failure_aborts_list) {
+                    if (config::dialect_policy().execution.assignment_failure_aborts_list) {
                         list_abort_ = true;
                     }
                     return set_last_status(1);
@@ -316,8 +317,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     };
     for (const auto& word : command.assignments) {
         const auto literal = source.substr(word.span.begin, word.span.end - word.span.begin);
-        const size_t equals =
-            find_assignment_equals(literal, config::dialect_policy().extended_assignments);
+        const size_t equals = find_assignment_equals(
+            literal, config::dialect_policy().variables.extended_assignments);
         if (equals == std::string_view::npos || !equals) {
             return std::nullopt;
         }
@@ -345,7 +346,8 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
     // The status of the last command substitution becomes the status of the command.
     pending_assignment_exit_status.reset();
     // name="$name..." appends the rest of the value. A long value then grows in place.
-    const bool command_trace = xtrace_enabled && config::dialect_policy().trace_redirections;
+    const bool command_trace =
+        xtrace_enabled && config::dialect_policy().execution.trace_redirections;
     if (!prefix_scope && assignments.size() == 1 && !extended_target && !command_trace) {
         const syntax::Word& word = command.assignments.front();
         const std::string name = assignments.front().substr(0, assignments.front().size() - 1);
@@ -460,7 +462,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
             normalize_assignment_target(expanded_target, append));
         const std::string name = assignment_target_base_name(normalized_target);
         if (normalized_target.size() == name.size() + 2 &&
-            config::dialect_policy().extended_assignments) {
+            config::dialect_policy().variables.extended_assignments) {
             // An expansion can give an empty subscript, which is element 0.
             if (!dynamic_targets[i] || variable_manager.is_associative_array(name)) {
                 throw InterpreterError(normalized_target + ": bad array subscript",
@@ -508,7 +510,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         if (pending_assignment_exit_status) {
             substitution_status = pending_assignment_exit_status;
         }
-        if (!config::dialect_policy().extended_assignments &&
+        if (!config::dialect_policy().variables.extended_assignments &&
             (append || normalized_target.find('[') != std::string::npos)) {
             print_error({ErrorType::SYNTAX_ERROR,
                          "assignment",
@@ -528,14 +530,14 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         if (readonly_manager_is(name) ||
             readonly_manager_is(variable_manager.write_target_name(normalized_target))) {
             const int status = handle_env_assignment({assignments[i]}, 0, external_prefix);
-            if (config::dialect_policy().assignment_failure_aborts_list && status != 0) {
+            if (config::dialect_policy().execution.assignment_failure_aborts_list && status != 0) {
                 list_abort_ = true;
             }
             return set_last_status(status);
         }
         if (!variable_manager.assign_variable(normalized_target, rhs_value, append,
-                                              !config::dialect_policy().dense_arrays)) {
-            if (config::dialect_policy().assignment_failure_aborts_list) {
+                                              !config::dialect_policy().variables.dense_arrays)) {
+            if (config::dialect_policy().execution.assignment_failure_aborts_list) {
                 list_abort_ = true;
             }
             return set_last_status(1);
@@ -563,8 +565,8 @@ bool ShellScriptInterpreter::expand_assignment_target(const syntax::Word& target
     const auto text = source.substr(target.span.begin, target.span.end - target.span.begin);
     const size_t subscript_open = text.find('[');
     const size_t subscript_close = text.rfind(']');
-    if (config::dialect_policy().dense_arrays && subscript_open != std::string_view::npos &&
-        subscript_close > subscript_open &&
+    if (config::dialect_policy().variables.dense_arrays &&
+        subscript_open != std::string_view::npos && subscript_close > subscript_open &&
         variable_manager.is_associative_array(std::string(text.substr(0, subscript_open)))) {
         const auto subscript =
             text.substr(subscript_open + 1, subscript_close - subscript_open - 1);
@@ -634,10 +636,12 @@ std::vector<VariableManager::ArrayElement> ShellScriptInterpreter::expand_array_
     std::vector<std::string> fields;
     for (const auto& word : words) {
         const auto key = pairs ? std::nullopt : syntax::array_element_key(word, source);
-        if (!key && (!associative || config::dialect_policy().dense_arrays)) {
+        if (!key && (!associative || config::dialect_policy().variables.dense_arrays)) {
             fields.clear();
             expand_word_fields(word, source, fields, nullptr,
-                               config::dialect_policy().dense_arrays ? Pathnames::ArrayElement : Pathnames::All);
+                               config::dialect_policy().variables.dense_arrays
+                                   ? Pathnames::ArrayElement
+                                   : Pathnames::All);
             for (auto& field : fields) {
                 out.push_back({std::move(field), std::nullopt, false});
             }
@@ -733,7 +737,7 @@ void ShellScriptInterpreter::trace_array_assignment(
             }
             line += cjsh_env::quote_shell_value(element.value) + " ";
         }
-    } else if (config::dialect_policy().trace_array_source) {
+    } else if (config::dialect_policy().variables.trace_array_source) {
         // Bash traces the text of the elements.
         for (const auto& word : std::get<syntax::WordPart::Elements>(array.payload)) {
             line.append(source.substr(word.span.begin, word.span.end - word.span.begin)) += ' ';
@@ -777,8 +781,10 @@ void ShellScriptInterpreter::assign_declaration_array(const std::string& utility
     }
     if (is_valid_identifier(name)) {
         const bool global = flags.find('g') != std::string::npos || !in_function_scope();
-        const bool shadows_module = makes_local && !global && (config::active_profile().modules != nullptr) &&
-                                    config::active_profile().readonly_parameter && config::active_profile().readonly_parameter(name);
+        const bool shadows_module = makes_local && !global &&
+                                    (config::active_profile().modules != nullptr) &&
+                                    config::active_profile().readonly_parameter &&
+                                    config::active_profile().readonly_parameter(name);
         if (readonly_manager_is(name) && !shadows_module) {
             throw InterpreterError(name + ": readonly variable", InterpreterError::Kind::ListAbort);
         }

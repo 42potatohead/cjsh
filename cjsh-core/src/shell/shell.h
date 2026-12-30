@@ -44,16 +44,15 @@
 #include <vector>
 
 #include <termios.h>
-#include <unistd.h>
 
 #include "dialect_options.h"  // IWYU pragma: export
+#include "dialect_services.h"
 #include "dialect_state.h"  // IWYU pragma: export
 #include "error_out.h"
 #include "parser.h"
 #include "shell_dialect.h"
 #include "shell_option.h"  // IWYU pragma: export
 #include "signal_handler.h"
-#include "dialect_services.h"
 
 namespace cjsh_env {
 struct PreparedCommand;
@@ -151,7 +150,8 @@ class Shell {
     std::vector<std::string> get_hooks(HookType hook_type) const;
     void clear_hooks(HookType hook_type);
     void execute_hooks(HookType hook_type, const std::vector<std::string>& arguments = {});
-    int execute_dialect_hooks(const std::string& event, const std::vector<std::string>& arguments = {});
+    int execute_dialect_hooks(const std::string& event,
+                              const std::vector<std::string>& arguments = {});
 
     struct OptionSnapshot {
         std::array<bool, static_cast<size_t>(ShellOption::Count)> values{};
@@ -206,7 +206,8 @@ class Shell {
     bool dialect_option(ShellOption option, config::ShellDialect dialect) const {
         const auto index = static_cast<size_t>(option);
         const auto& profile = config::dialect_profile(dialect);
-        if (option == ShellOption::Extglob && profile.policy.extended_glob_option == option) {
+        if (option == ShellOption::Extglob &&
+            profile.policy.expansion.extended_glob_option == option) {
             return extglob_override.value_or(profile.option_default(option));
         }
         return explicit_shell_options[index] ? shell_options[index]

@@ -31,8 +31,6 @@
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "exec.h"
-#include "isocline.h"
-#include "numeric_utils.h"
 #include "shell.h"
 #include "shell_env.h"
 #include "signal_handler.h"
@@ -40,13 +38,8 @@
 #include <signal.h>
 #include <unistd.h>
 #include <algorithm>
-#include <cstddef>
-#include <iomanip>
-#include <iostream>
 #include <memory>
-#include <sstream>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "dialect_jobs.h"

@@ -166,6 +166,96 @@ if(Python3_Interpreter_FOUND)
     endif()
 endif()
 
+# These tests use the editor or the build system independently of the selected dialects.
+add_executable(isocline_behavior_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_behavior.c")
+target_link_libraries(isocline_behavior_tests PRIVATE cjsh_isocline)
+
+add_executable(isocline_optimization_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_optimizations.c")
+target_link_libraries(isocline_optimization_tests PRIVATE cjsh_isocline)
+
+add_executable(isocline_allocation_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_allocation_failures.c")
+target_link_libraries(isocline_allocation_tests PRIVATE cjsh_isocline Threads::Threads)
+
+add_executable(isocline_pty_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/isocline_pty_driver.c")
+target_link_libraries(isocline_pty_driver PRIVATE cjsh_isocline Threads::Threads)
+
+if(UNIX)
+    add_executable(history_concurrency_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/history_concurrency_driver.c")
+    target_link_libraries(history_concurrency_driver PRIVATE cjsh_isocline)
+    add_executable(terminal_contract_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/terminal_contract_driver.c")
+    target_link_libraries(terminal_contract_driver PRIVATE cjsh_isocline)
+endif()
+
+foreach(suite IN ITEMS
+        isocline_behavior_tests
+        isocline_optimization_tests
+        isocline_allocation_tests)
+    cjsh_add_test(NAME "${suite}" COMMAND "${suite}")
+    set_tests_properties("${suite}" PROPERTIES LABELS "unit")
+endforeach()
+
+# The allocation suite drives the editor through a PTY, even on a host with TERM=dumb.
+set_property(TEST isocline_allocation_tests APPEND PROPERTY ENVIRONMENT "TERM=xterm-256color")
+
+if(Python3_Interpreter_FOUND)
+    if(UNIX)
+        cjsh_add_test(NAME history_concurrency_tests
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_history_concurrency.py"
+                    $<TARGET_FILE:history_concurrency_driver>)
+        cjsh_add_test(
+            NAME isocline_terminal_contract_tests
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_terminal_contract.py"
+                    $<TARGET_FILE:terminal_contract_driver>
+        )
+    endif()
+    # The PTY cases mostly wait for output, so six parts run in parallel.
+    # Keep the count equal to len(PARTS) in test_isocline_pty.py. The script rejects another count.
+    set(_pty_parts 6)
+    set(_pty_tests)
+    foreach(_part RANGE 1 ${_pty_parts})
+        cjsh_add_test(
+            NAME isocline_pty_integration_tests.${_part}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_pty.py"
+                    $<TARGET_FILE:isocline_pty_driver> ${_part}/${_pty_parts}
+        )
+        set_tests_properties(isocline_pty_integration_tests.${_part} PROPERTIES COST 40)
+        list(APPEND _pty_tests isocline_pty_integration_tests.${_part})
+    endforeach()
+
+    cjsh_add_test(
+        NAME isocline_optimization_pty_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_optimizations.py"
+                $<TARGET_FILE:isocline_pty_driver>
+    )
+
+    cjsh_add_test(
+        NAME isocline_menu_scrollbar_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_menu_scrollbars.py"
+                $<TARGET_FILE:isocline_pty_driver>
+    )
+
+    cjsh_add_test(
+        NAME isocline_input_scrollbar_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_input_scrollbars.py"
+                $<TARGET_FILE:isocline_pty_driver>
+    )
+
+    cjsh_add_test(
+        NAME build_system_configuration_tests
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/build_system/test_build_system.py"
+                "${CMAKE_SOURCE_DIR}"
+    )
+    set_tests_properties(build_system_configuration_tests PROPERTIES PROCESSORS 4)
+
+    # These suites require the control sequences that TERM=dumb disables.
+    set_tests_properties(
+        ${_pty_tests} isocline_optimization_pty_tests
+        isocline_menu_scrollbar_tests isocline_input_scrollbar_tests
+        PROPERTIES ENVIRONMENT "TERM=xterm-256color"
+    )
+endif()
+
+# The remaining fixtures switch among the four built-in profiles.
 foreach(required IN ITEMS cjsh posix bash zsh)
     if(NOT required IN_LIST CJSH_ENABLED_DIALECTS)
         return()
@@ -218,27 +308,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
 endif()
 
-add_executable(isocline_behavior_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_behavior.c")
-target_link_libraries(isocline_behavior_tests PRIVATE cjsh_isocline)
-
-add_executable(isocline_optimization_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_optimizations.c")
-target_link_libraries(isocline_optimization_tests PRIVATE cjsh_isocline)
-
-add_executable(isocline_allocation_tests "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_allocation_failures.c")
-target_link_libraries(isocline_allocation_tests PRIVATE cjsh_isocline Threads::Threads)
-
-add_executable(isocline_pty_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/isocline_pty_driver.c")
-target_link_libraries(isocline_pty_driver PRIVATE cjsh_isocline Threads::Threads)
-
 if(UNIX)
-    add_executable(history_concurrency_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/history_concurrency_driver.c")
-    target_link_libraries(history_concurrency_driver PRIVATE cjsh_isocline)
     add_library(startup_policy_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/startup_policy_injector.c")
     target_link_libraries(startup_policy_injector PRIVATE ${CMAKE_DL_LIBS})
     set_target_properties(startup_policy_injector PROPERTIES PREFIX "")
     add_executable(lifecycle_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/lifecycle_probe.c")
-    add_executable(terminal_contract_driver "${CMAKE_CURRENT_SOURCE_DIR}/isocline/terminal_contract_driver.c")
-    target_link_libraries(terminal_contract_driver PRIVATE cjsh_isocline)
     add_library(
         fg_terminal_race_injector
         SHARED
@@ -319,9 +393,6 @@ add_executable(syntax_validation_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/syntax_
 target_link_libraries(syntax_validation_probe PRIVATE cjsh_core cjsh_isocline)
 
 foreach(suite IN ITEMS
-        isocline_behavior_tests
-        isocline_optimization_tests
-        isocline_allocation_tests
         completion_tests
         syntax_highlighting_tests
         history_expansion_tests
@@ -343,9 +414,6 @@ foreach(suite IN ITEMS
     cjsh_add_test(NAME "${suite}" COMMAND "${suite}")
     set_tests_properties("${suite}" PROPERTIES LABELS "unit")
 endforeach()
-
-# The allocation suite drives the editor through a PTY, even on a host with TERM=dumb.
-set_property(TEST isocline_allocation_tests APPEND PROPERTY ENVIRONMENT "TERM=xterm-256color")
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_property(
@@ -458,9 +526,6 @@ if(Python3_Interpreter_FOUND)
         cjsh_add_test(NAME history_expansion_interactive_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_history_expansion_interactive.py"
                     $<TARGET_FILE:cjsh>)
-        cjsh_add_test(NAME history_concurrency_tests
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_history_concurrency.py"
-                    $<TARGET_FILE:history_concurrency_driver>)
         cjsh_add_test(NAME batch2_interactive_tests
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_batch2_interactive.py"
                     $<TARGET_FILE:cjsh>)
@@ -491,13 +556,6 @@ if(Python3_Interpreter_FOUND)
                     $<TARGET_FILE:cjsh>
         )
     endif()
-    if(UNIX)
-        cjsh_add_test(
-            NAME isocline_terminal_contract_tests
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_terminal_contract.py"
-                    $<TARGET_FILE:terminal_contract_driver>
-        )
-    endif()
     cjsh_add_test(
         NAME read_file_position_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_read_file_position.py"
@@ -514,58 +572,13 @@ if(Python3_Interpreter_FOUND)
                 $<TARGET_FILE:cjsh>
     )
 
-    # The PTY cases mostly wait for output, so six parts run in parallel.
-    # Keep the count equal to len(PARTS) in test_isocline_pty.py. The script rejects another count.
-    set(_pty_parts 6)
-    set(_pty_tests)
-    foreach(_part RANGE 1 ${_pty_parts})
-        cjsh_add_test(
-            NAME isocline_pty_integration_tests.${_part}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_pty.py"
-                    $<TARGET_FILE:isocline_pty_driver> ${_part}/${_pty_parts}
-        )
-        set_tests_properties(isocline_pty_integration_tests.${_part} PROPERTIES COST 40)
-        list(APPEND _pty_tests isocline_pty_integration_tests.${_part})
-    endforeach()
-
-    cjsh_add_test(
-        NAME isocline_optimization_pty_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_isocline_optimizations.py"
-                $<TARGET_FILE:isocline_pty_driver>
-    )
-
-    cjsh_add_test(
-        NAME isocline_menu_scrollbar_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_menu_scrollbars.py"
-                $<TARGET_FILE:isocline_pty_driver>
-    )
-
-    cjsh_add_test(
-        NAME isocline_input_scrollbar_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/isocline/test_input_scrollbars.py"
-                $<TARGET_FILE:isocline_pty_driver>
-    )
-
-    cjsh_add_test(
-        NAME build_system_configuration_tests
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/build_system/test_build_system.py"
-                "${CMAKE_SOURCE_DIR}"
-    )
-    set_tests_properties(build_system_configuration_tests PROPERTIES PROCESSORS 4)
-
     cjsh_add_test(
         NAME interactive_shutdown_hangup_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_interactive_shutdown.py"
                 $<TARGET_FILE:cjsh>
     )
 
-    # These suites require the control sequences that TERM=dumb disables.
-    set_tests_properties(
-        ${_pty_tests} isocline_optimization_pty_tests
-        isocline_menu_scrollbar_tests isocline_input_scrollbar_tests
-        interactive_shutdown_hangup_tests
-        PROPERTIES ENVIRONMENT "TERM=xterm-256color"
-    )
+    set_tests_properties(interactive_shutdown_hangup_tests PROPERTIES ENVIRONMENT "TERM=xterm-256color")
 
     cjsh_add_test(
         NAME agent_mode_interactive_tests

@@ -54,7 +54,7 @@ void print_named_entry(const std::string& command, const std::string& name,
         std::cout << command << ' ';
     }
     std::cout << name << '=';
-    if (command == "alias" && config::dialect_policy().extended_aliases) {
+    if (command == "alias" && config::dialect_policy().builtin.extended_aliases) {
         if (!value.empty() &&
             value.find_first_of(" \t\n\"#$&'()*;<=>?[\\]^`{|}~") == std::string::npos) {
             std::cout << value;
@@ -293,7 +293,7 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
                              "-p prints all aliases in reusable form and ignores operands."})) {
         return 0;
     }
-    if (shell && config::dialect_policy().extended_aliases) {
+    if (shell && config::dialect_policy().builtin.extended_aliases) {
         return zsh_alias_command(args, *shell, false);
     }
     bool print_mode = false;
@@ -326,7 +326,8 @@ int alias_command(const std::vector<std::string>& args, Shell* shell) {
     // Bash also rejects a slash.
     const auto valid_name = [](const std::string& name) {
         if (!name.empty() && name.find_first_of(" \t\n|&;()<>\"'\\`$") == std::string::npos &&
-            (!config::dialect_policy().reject_alias_paths || name.find('/') == std::string::npos)) {
+            (!config::dialect_policy().builtin.reject_alias_paths ||
+             name.find('/') == std::string::npos)) {
             return true;
         }
         print_error(
@@ -350,7 +351,7 @@ int unalias_command(const std::vector<std::string>& args, Shell* shell) {
         return 1;
     }
 
-    if (config::dialect_policy().extended_aliases) {
+    if (config::dialect_policy().builtin.extended_aliases) {
         return zsh_alias_command(args, *shell, true);
     }
     bool remove_all = false;
@@ -368,7 +369,8 @@ int unalias_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (remove_all) {
-        if (start_index < args.size() && config::dialect_policy().reject_extra_unalias_operands) {
+        if (start_index < args.size() &&
+            config::dialect_policy().builtin.reject_extra_unalias_operands) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "unalias",
                          "unalias -a does not accept additional operands",

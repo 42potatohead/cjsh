@@ -45,11 +45,12 @@ struct DialectExpansion {
     using Fields = ShellScriptInterpreter::ArrayFields;
     std::string (*key)(std::string_view source, std::string expanded);
     std::string_view (*search_flags)(std::string_view key);
-    std::vector<std::string> (*search)(const VariableManager&, const PatternMatcher&,
-            const Fields&, std::string_view key, std::optional<size_t>* position,
-            const std::vector<std::string>* nested, bool nested_array);
+    std::vector<std::string> (*search)(const VariableManager&, const PatternMatcher&, const Fields&,
+                                       std::string_view key, std::optional<size_t>* position,
+                                       const std::vector<std::string>* nested, bool nested_array);
     bool (*is_modifier)(std::string_view operation);
-    std::string (*modify)(std::string value, std::string_view modifiers, ExpansionEngine::ModifierSource);
+    std::string (*modify)(std::string value, std::string_view modifiers,
+                          ExpansionEngine::ModifierSource);
     size_t (*word_count)(const Fields&, const std::vector<std::string>&);
     void (*set_flags)(Fields&, std::string_view flags, bool associative);
     void (*apply_flags)(const Fields&, std::vector<std::string>&, bool quoted);

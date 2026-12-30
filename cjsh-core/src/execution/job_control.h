@@ -30,7 +30,6 @@
 #define CJSH_CORE_SRC_EXECUTION_JOB_CONTROL_H
 
 #include <sys/types.h>
-#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>

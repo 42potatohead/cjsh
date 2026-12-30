@@ -178,7 +178,8 @@ Shell::~Shell() {
         const int terminating_signal = SignalHandler::termination_signal();
         const bool hang_up_on_exit =
             !config::active_profile().jobs && get_shell_option(ShellOption::Huponexit);
-        if ((terminating_signal != 0 && (!config::active_profile().jobs || terminating_signal != SIGHUP)) ||
+        if ((terminating_signal != 0 &&
+             (!config::active_profile().jobs || terminating_signal != SIGHUP)) ||
             hang_up_on_exit) {
             executor->terminate_all_child_process(terminating_signal == SIGTERM ? SIGTERM : SIGHUP);
         } else {
@@ -275,7 +276,7 @@ bool Shell::has_active_exit_handlers() const {
     if (events.exit && interpreter &&
         (interpreter->has_function(events.exit) ||
          (events.array_suffix && interpreter->get_variable_manager().is_indexed_array(
-             std::string(events.exit) + events.array_suffix)))) {
+                                     std::string(events.exit) + events.array_suffix)))) {
         return true;
     }
     return config::login_mode;
@@ -362,7 +363,7 @@ int Shell::execute(const std::string& script, bool skip_validation, size_t first
         return 0;
     }
     // With set -v, Bash also writes the text of a trap action. Zsh does not.
-    const bool echo_input = input_text || config::dialect_policy().verbose_eval;
+    const bool echo_input = input_text || config::dialect_policy().builtin.verbose_eval;
     if (get_shell_option(ShellOption::Noexec)) {
         if (echo_input && get_shell_option(ShellOption::Verbose)) {
             std::cerr << (script.back() == '\n' ? script : script + '\n');
@@ -985,7 +986,8 @@ std::unordered_map<std::string, std::string>& Shell::get_abbreviations() {
     return abbreviations;
 }
 
-const DialectState::AliasMap::value_type* DialectState::suffix_alias(const std::string& name) const {
+const DialectState::AliasMap::value_type* DialectState::suffix_alias(
+    const std::string& name) const {
     const auto dot = name.rfind('.');
     if (dot == std::string::npos || dot == 0 || suffix_aliases.empty()) {
         return nullptr;
@@ -1044,8 +1046,8 @@ void Shell::apply_scoped_dialect_options(config::ShellDialect target,
     }
     extglob_override = context ? context->extglob_override : std::nullopt;
     const auto& policy = config::dialect_policy(target);
-    config::extglob_enabled =
-        !policy.posix_grammar && dialect_option(policy.extended_glob_option, target);
+    config::extglob_enabled = !config::uses_posix_grammar(target) &&
+                              dialect_option(policy.expansion.extended_glob_option, target);
 }
 
 void Shell::capture_scoped_dialect_options(config::StickyDialectContext& context) const {
@@ -1091,7 +1093,7 @@ void Shell::apply_startup_options(const std::vector<std::pair<std::string, bool>
 void Shell::set_shell_option(ShellOption option, bool value) {
     change_shell_option(option, value);
     // A child process reads the current options from an exported SHELLOPTS.
-    if (interpreter != nullptr && config::uses_shell_option_variables() &&
+    if (interpreter != nullptr && config::dialect_policy().variables.shell_option_variables &&
         std::getenv("SHELLOPTS") != nullptr) {
         (void)cjsh_env::set_process_env("SHELLOPTS",
                                         interpreter->get_variable_value("SHELLOPTS").c_str(), 1);
@@ -1101,7 +1103,7 @@ void Shell::set_shell_option(ShellOption option, bool value) {
 // A pattern in GLOBIGNORE changes the Bash default without changing other dialects.
 void Shell::set_globignore_dotglob(bool enabled) {
     const auto index = to_index(ShellOption::Dotglob);
-    if (config::uses_shell_option_variables() || !explicit_shell_options[index]) {
+    if (config::dialect_policy().expansion.globignore || !explicit_shell_options[index]) {
         shell_options[index] = enabled;
         explicit_shell_options[index] = false;
     }
@@ -1122,12 +1124,12 @@ void Shell::change_shell_option(ShellOption option, bool value) {
         config::no_exec = false;
     }
     const auto& policy = config::dialect_policy();
-    if (option == policy.extended_glob_option) {
+    if (option == policy.expansion.extended_glob_option) {
         // A single Zsh set command can select POSIX before it applies extendedglob.
-        if (option == ShellOption::Extglob && !policy.posix_grammar) {
+        if (option == ShellOption::Extglob && !config::is_posix_mode()) {
             extglob_override = value;
         }
-        config::extglob_enabled = value && !policy.posix_grammar;
+        config::extglob_enabled = value && !config::is_posix_mode();
     } else if (option == ShellOption::HistExpand) {
         config::history_expansion_enabled = value;
     } else if (option == ShellOption::Vi) {
@@ -1163,7 +1165,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
         return interactive_mode;
     }
     if (option == ShellOption::Extglob) {
-        return config::dialect_policy().extended_glob_option == ShellOption::Extglob
+        return config::dialect_policy().expansion.extended_glob_option == ShellOption::Extglob
                    ? config::extglob_enabled
                    : dialect_option(option, config::shell_dialect());
     }
@@ -1193,23 +1195,23 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
     switch (option) {
         case ShellOption::Dotglob:
             return profile.option_default(option) ||
-                   (profile.policy.shell_option_variables && shell_options[index]);
+                   (profile.policy.expansion.globignore && shell_options[index]);
         case ShellOption::Rcs:
             return profile.option_default(option) && !config::no_config;
         case ShellOption::Failglob:
-            return profile.policy.nomatch_errors;
+            return profile.policy.expansion.nomatch_errors;
         case ShellOption::Emacs:
         case ShellOption::History:
             return config::interactive_mode;
         case ShellOption::Zle:
             return interactive_mode;
         case ShellOption::ExpandAliases:
-            return !profile.policy.interactive_aliases_only || config::interactive_mode;
+            return !profile.policy.startup.interactive_aliases_only || config::interactive_mode;
         case ShellOption::Huponexit:
             return profile.option_default(option) ||
-                   (profile.policy.interactive_huponexit && config::interactive_mode);
+                   (profile.policy.startup.interactive_huponexit && config::interactive_mode);
         case ShellOption::BraceExpand:
-            return profile.policy.brace_expansion;
+            return profile.policy.expansion.brace_expansion;
         default:
             return profile.option_default(option);
     }
@@ -1238,7 +1240,7 @@ bool Shell::should_abort_on_nonzero_exit(int exit_code) const {
     if (!is_errexit_enabled() || errexit_suppression_depth != 0) {
         return false;
     }
-    if (config::is_posix_mode() || config::dialect_policy().reject_errexit_severity) {
+    if (config::is_posix_mode() || config::dialect_policy().builtin.reject_errexit_severity) {
         return true;
     }
 

@@ -52,6 +52,7 @@
 #include <utility>
 #include <vector>
 
+#include "dialect_redirections.h"
 #include "error_out.h"
 #include "exec_internal.h"
 #include "interpreter.h"
@@ -63,7 +64,6 @@
 #include "shell_env.h"
 #include "signal_handler.h"
 #include "suggestion_utils.h"
-#include "dialect_redirections.h"
 
 #if !defined(__GLIBC__) || !defined(_GNU_SOURCE)
 extern "C" char** environ;
@@ -208,7 +208,7 @@ pid_t fork_command_child(bool background) {
     if (saved_errno == ENOENT) {
         const bool has_explicit_path = command_name.find('/') != std::string::npos;
         if (has_explicit_path) {
-            if (config::dialect_policy().explicit_path_errors) {
+            if (config::dialect_policy().execution.explicit_path_errors) {
                 child_exit_with_error(ErrorType::UNKNOWN_ERROR, "",
                                       "no such file or directory: " + command_name,
                                       ShellScriptInterpreter::exit_command_not_found);
@@ -274,7 +274,7 @@ pid_t spawn_external_command_with_actions(
     const std::vector<std::string>& args, const std::string& path, int stdin_fd, int stdout_fd,
     const std::vector<CommandRedirection>& redirections,
     const std::vector<std::array<int, 2>>* forbidden_dup_pipes, bool separate_process_group) {
-    if (config::dialect_policy().argv0 && std::getenv("ARGV0") != nullptr) {
+    if (config::dialect_policy().execution.argv0 && std::getenv("ARGV0") != nullptr) {
         return -1;
     }
     if (uses_multiple_redirections() && !redirections.empty() &&

@@ -68,12 +68,13 @@ void split_tied_value(VariableManager::IndexedArray& elements, const std::string
 
 }  // namespace
 
-std::optional<VariableManager::ParameterTie> VariableManager::parameter_tie(const std::string& name) const {
+std::optional<VariableManager::ParameterTie> VariableManager::parameter_tie(
+    const std::string& name) const {
     return parameter_tie(name, find_local_frame(name));
 }
 
 std::optional<VariableManager::ParameterTie> VariableManager::parameter_tie(const std::string& name,
-                                                                size_t frame) const {
+                                                                            size_t frame) const {
     // Explicit ties belong to their variable frame, even when a caller changes dialect.
     const size_t depth = frame < local_variable_stack.size() ? frame + 1 : 0;
     for (const auto& tie : parameter_ties_) {
@@ -104,7 +105,7 @@ bool VariableManager::readonly_attribute(const std::string& name) const {
 }
 
 bool VariableManager::hides_special_parameter(std::string_view name) const {
-    if (!config::dialect_policy().typeset_attributes || local_attribute_stack.empty()) {
+    if (!config::dialect_policy().variables.typeset_attributes || local_attribute_stack.empty()) {
         return false;
     }
     const std::string key(name);
@@ -157,7 +158,7 @@ bool VariableManager::declare_special_parameter(const std::string& name) {
 }
 
 VariableManager::IndexedArray* VariableManager::special_array(const std::string& name,
-                                                                  bool writing) const {
+                                                              bool writing) const {
     const auto tie = parameter_tie(name, local_variable_stack.size());
     if (!tie || !tie->special || name != tie->array) {
         return nullptr;
@@ -186,17 +187,17 @@ VariableManager::IndexedArray* VariableManager::special_array(const std::string&
 }
 
 void VariableManager::remove_parameter_tie(const ParameterTie& tie) {
-    const auto it = std::find_if(parameter_ties_.begin(), parameter_ties_.end(), [&](const auto& item) {
-        return item.depth == tie.depth && item.scalar == tie.scalar;
-    });
+    const auto it = std::find_if(
+        parameter_ties_.begin(), parameter_ties_.end(),
+        [&](const auto& item) { return item.depth == tie.depth && item.scalar == tie.scalar; });
     if (it != parameter_ties_.end()) {
         parameter_ties_.erase(it);
     }
 }
 
 void VariableManager::ParameterScope::save(const std::string& target) {
-    if (mode == Mode::Persistent ||
-        (config::is_numeric_positional(target) && target.find_first_not_of('0') != std::string::npos)) {
+    if (mode == Mode::Persistent || (config::is_numeric_positional(target) &&
+                                     target.find_first_not_of('0') != std::string::npos)) {
         return;
     }
     const std::string name = config::is_numeric_positional(target) ? "0" : target;
@@ -462,7 +463,7 @@ void VariableManager::finish_indexed_assignment(const std::string& name, size_t 
                                                 IndexedArray& array) {
     normalize_unique_indexed_array(name, frame, array);
     const bool numeric = config::is_numeric_positional(name);
-    if (numeric || (config::dialect_policy().positional_parameters && name == "argv")) {
+    if (numeric || (config::dialect_policy().variables.positional_parameters && name == "argv")) {
         std::vector<std::string> arguments;
         for (const auto& [index, value] : array) {
             if (index < 0 || static_cast<size_t>(index) >= ExpansionEngine::MAX_EXPANSION_SIZE ||
@@ -488,8 +489,9 @@ void VariableManager::finish_indexed_assignment(const std::string& name, size_t 
     }
 }
 
-void VariableManager::assign_parameter_tie(const ParameterTie& tie, size_t frame, const std::string& name,
-                                     const std::string& value, bool append) {
+void VariableManager::assign_parameter_tie(const ParameterTie& tie, size_t frame,
+                                           const std::string& name, const std::string& value,
+                                           bool append) {
     const bool local = frame < local_variable_stack.size();
     auto& array = tie.global_special()
                       ? special_arrays_[tie.array].values
@@ -513,13 +515,13 @@ void VariableManager::assign_parameter_tie(const ParameterTie& tie, size_t frame
 }
 
 bool VariableManager::tie_parameters(const std::string& scalar, const std::string& array,
-                                         char separator, bool local,
-                                         const std::optional<std::string>& value,
-                                         bool array_value) {
+                                     char separator, bool local,
+                                     const std::optional<std::string>& value, bool array_value) {
     const auto depth = local ? local_variable_stack.size() : 0;
     const auto frame = local ? depth - 1 : local_variable_stack.size();
     if (local) {
-        if (const auto pair = parameter_tie(scalar, local_variable_stack.size()); pair && pair->special) {
+        if (const auto pair = parameter_tie(scalar, local_variable_stack.size());
+            pair && pair->special) {
             if (pair->scalar != scalar || pair->array != array || pair->separator != separator) {
                 return false;
             }
@@ -585,7 +587,7 @@ VariableManager::DisplayState VariableManager::display_state(const std::string& 
 }
 
 void VariableManager::set_display_format(const std::string& name, bool local,
-                                     std::optional<size_t> width, std::optional<int> base) {
+                                         std::optional<size_t> width, std::optional<int> base) {
     const size_t frame = local ? find_local_frame(name) : local_variable_stack.size();
     auto& state =
         (frame < local_display_stack.size() ? local_display_stack[frame] : global_display)[name];
@@ -598,14 +600,14 @@ void VariableManager::set_display_format(const std::string& name, bool local,
 }
 
 std::string VariableManager::export_value(const std::string& name) const {
-    if (!config::dialect_policy().typeset_attributes) {
+    if (!config::dialect_policy().variables.typeset_attributes) {
         return get_variable_value(name);
     }
     return format_display_value(name, find_local_frame(name), get_declared_value(name), false);
 }
 
 std::string VariableManager::format_display_value(const std::string& name, size_t frame,
-                                              std::string value, bool padding) const {
+                                                  std::string value, bool padding) const {
     const auto attrs = attributes_for_frame(name, frame);
     if ((attrs & (AttrInteger | AttrJustify)) == 0) {
         return apply_case(std::move(value), attrs);
@@ -671,7 +673,7 @@ void VariableManager::write_prompt_peer(const std::string& name, const std::stri
 }
 
 void VariableManager::sync_prompt_peer(const std::string& name, const std::string& value,
-                                      bool created) {
+                                       bool created) {
     const auto alias = prompt_peer(name);
     if (alias.empty()) {
         return;
@@ -683,7 +685,7 @@ void VariableManager::sync_prompt_peer(const std::string& name, const std::strin
     }
     if (created && !is_current_local_variable(peer)) {
         saved_prompt_peers_.push_back({local_variable_stack.size(), peer, get_variable_value(peer),
-                                      get_prompt_variable_dialect(peer)});
+                                       get_prompt_variable_dialect(peer)});
     }
     write_prompt_peer(peer, value, config::sticky_dialect_for_definitions());
 }
@@ -753,9 +755,9 @@ std::string VariableManager::parameter_type(const std::string& name) const {
     }
     if (!hides_special_parameter(name) &&
         ((tie && tie->special) || is_dynamic_array(name) || is_dynamic_scalar(name) ||
-         is_line_number(name) || config::is_terminal_dimension(name) || config::is_identity_parameter(name) ||
-         !prompt_peer(name).empty() || name == "SPROMPT" || name == "USERNAME" ||
-         name == "IFS" || name == "HISTSIZE" || name == "SAVEHIST")) {
+         is_line_number(name) || config::is_terminal_dimension(name) ||
+         config::is_identity_parameter(name) || !prompt_peer(name).empty() || name == "SPROMPT" ||
+         name == "USERNAME" || name == "IFS" || name == "HISTSIZE" || name == "SAVEHIST")) {
         type += "-special";
     }
     return type;

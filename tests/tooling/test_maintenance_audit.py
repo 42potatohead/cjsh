@@ -81,11 +81,13 @@ constexpr std::array<BuiltinEntry, 2> kBuiltins = {{
 """,
                 encoding="utf-8",
             )
-            module = root / "cjsh-core/src/example/builtin"
+            module = root / "cjsh-core/src/dialect/modules/example/builtin"
             module.mkdir(parents=True)
             (module / "example.cpp").write_text(
                 'constexpr std::array<BuiltinEntry, 2> kBuiltins = {{\n'
-                '    {"gamma", nullptr, 0},\n    {"delta", nullptr, 0},\n}};\n',
+                '    {"gamma", [] { return help(\n'
+                '        {"Usage: gamma", "Show gamma."}); }, 0},\n'
+                '    {"delta", nullptr, 0},\n}};\n',
                 encoding="utf-8",
             )
             (module / "builtin-examples.yml").write_text(

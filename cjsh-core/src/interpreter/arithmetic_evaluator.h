@@ -60,15 +60,15 @@ class SubscriptError : public InterpreterError {
     }
 };
 
-    // A result and, for a plain variable reference, the name that can take an assignment.
-    struct ArithmeticValue {
-        long long number = 0;
-        std::string_view name;
-        std::optional<double> real = std::nullopt;
-        bool truth() const {
-            return real ? *real != 0.0 : number != 0;
-        }
-    };
+// A result and, for a plain variable reference, the name that can take an assignment.
+struct ArithmeticValue {
+    long long number = 0;
+    std::string_view name;
+    std::optional<double> real = std::nullopt;
+    bool truth() const {
+        return real ? *real != 0.0 : number != 0;
+    }
+};
 
 // Evaluate shell arithmetic with the operators, precedence, and integer forms of bash.
 // &&, ||, and ?: skip side effects of the unused operand. Errors throw ArithmeticError.

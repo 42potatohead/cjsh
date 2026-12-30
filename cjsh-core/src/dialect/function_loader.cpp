@@ -60,12 +60,13 @@ bool ShellScriptInterpreter::register_autoload(const std::string& name, std::str
 }
 
 bool ShellScriptInterpreter::load_function(const std::string& name,
-                                            const std::vector<std::string>& parameters) {
+                                           const std::vector<std::string>& parameters) {
     const auto pending = functions.at(name);
     if (!pending->loader) {
         return true;
     }
-    auto loaded_source = pending->loader(variable_manager, name, pending->defined_source, pending->autoload_flags);
+    auto loaded_source =
+        pending->loader(variable_manager, name, pending->defined_source, pending->autoload_flags);
     if (!loaded_source) {
         return false;
     }
@@ -101,10 +102,10 @@ bool ShellScriptInterpreter::load_function(const std::string& name,
         // In this mode, the initializer must define the function before its first call.
         (void)execute_function_call({name, definition}, parameters);
         const auto loaded = functions.find(name);
-        if (loaded == functions.end() || loaded->second == definition ||
-            autoload_pending(name)) {
+        if (loaded == functions.end() || loaded->second == definition || autoload_pending(name)) {
             functions[name] = pending;
-            print_error({ErrorType::INVALID_ARGUMENT, name, "the file did not define the function", {}});
+            print_error(
+                {ErrorType::INVALID_ARGUMENT, name, "the file did not define the function", {}});
             return false;
         }
     }

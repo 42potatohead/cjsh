@@ -249,7 +249,7 @@ int run_interactive_session(const std::string& script_file) {
     (void)cjsh_filesystem::initialize_cjsh_directories();
 
     prompt::initialize_colors();
-    if (!config::dialect_policy().terminal_parameters) {
+    if (!config::dialect_policy().variables.terminal_parameters) {
         (void)cjsh_env::update_terminal_dimensions();
     }
 

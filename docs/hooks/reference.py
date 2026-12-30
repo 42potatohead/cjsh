@@ -74,14 +74,6 @@ def builtin_help(builtins):
         help_text[alias] = help_text[name].replace("Usage: " + name, "Usage: " + alias, 1)
 
     # These commands construct their help at runtime or treat --help as an operand.
-    help_text["float"] = "Usage: float NAME[=VALUE] ...\nDeclare floating-point variables in Zsh mode."
-    help_text["integer"] = "Usage: integer NAME[=VALUE] ...\nDeclare integer variables in Zsh mode."
-    help_text["whence"] = """Usage: whence [-afpv] NAME ...
-Show how Zsh resolves each name.
-  -a  List all matches.
-  -f  Print function bodies.
-  -p  Search PATH for executables.
-  -v  Describe each match."""
     selectors = re.findall(r'''CJSH_ULIMIT_SUPPORTED\(\w+,\s*'(.)',\s*"([^"]+)",\s*"([^"]+)"''',
                            (BUILTINS / "ulimit_command.cpp").read_text())
     for flag, option, description in selectors:
@@ -121,6 +113,8 @@ Show how Zsh resolves each name.
   -a, -o                       Combine two expressions with AND or OR."""
     help_text["test"] = "Usage: test EXPRESSION\n" + tests
     help_text["["] = "Usage: [ EXPRESSION ]\n" + tests
+    for path in sorted(SOURCE.rglob("builtin/builtin-help.yml")):
+        help_text.update(yaml.safe_load(path.read_text()))
     return {key: text for key, text in help_text.items() if key in builtins}
 
 
@@ -134,12 +128,12 @@ def on_page_markdown(markdown, page, **kwargs):
     for path in SOURCE.rglob("builtin/*.cpp"):
         for count, body in re.findall(r'array<BuiltinEntry,\s*(\d+)>\s+kBuiltins\s*=\s*\{\{(.*?)\}\};',
                                       path.read_text(), re.S):
-            table = re.findall(r'^\s*\{"([^"]+)"', body, re.M)
+            table = re.findall(r'^\s*\{"([^"\s]+)"', body, re.M)
             if len(table) != int(count) or len(set(table)) != len(table):
                 raise ValueError(f"Check the builtin count and names in {path}.")
             names.update(table)
     examples = yaml.safe_load(Path(__file__).with_name("builtin-examples.yml").read_text())
-    for path in SOURCE.rglob("builtin/builtin-examples.yml"):
+    for path in sorted(SOURCE.rglob("builtin/builtin-examples.yml")):
         examples.update(yaml.safe_load(path.read_text()))
     help_text = builtin_help(names)
     if set(names) != examples.keys() or set(names) != help_text.keys():

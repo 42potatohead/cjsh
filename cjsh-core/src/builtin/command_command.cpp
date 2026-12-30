@@ -130,7 +130,7 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
 
     size_t start_index = 1;
     std::set<char> flags;
-    if (config::dialect_policy().optional_posix_builtins) {
+    if (config::dialect_policy().builtin.optional_posix_builtins) {
         start_index = zsh_command_options(args, start_index, flags);
     } else if (!builtin_parse_short_options(args, start_index, "command", [&](char option) {
                    if (option != 'p' && option != 'v' && option != 'V') {
@@ -159,7 +159,8 @@ int command_command(const std::vector<std::string>& args, Shell* shell) {
     cjsh_env::PreparedCommand prepared;
     prepared.args = std::move(exec_args);
     prepared.default_path = flags.count('p') != 0;
-    if (config::dialect_policy().optional_posix_builtins && !shell->get_shell_option(ShellOption::PosixBuiltins)) {
+    if (config::dialect_policy().builtin.optional_posix_builtins &&
+        !shell->get_shell_option(ShellOption::PosixBuiltins)) {
         prepared.is_builtin = false;
     }
     // The trace has the line of `command` itself, as in Bash.

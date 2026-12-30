@@ -61,6 +61,7 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "dialect_redirections.h"
 #include "error_out.h"
 #include "exec_internal.h"
 #include "interpreter.h"
@@ -70,7 +71,6 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "signal_handler.h"
-#include "dialect_redirections.h"
 
 using namespace exec_internal;
 
@@ -331,7 +331,8 @@ void trace_redirected_command(const Command& cmd) {
 // descriptor duplication observes the source as it exists at that point, so summary
 // fields cannot replace this sequence. callers decide how to report or unwind errors.
 template <typename ErrorHandler>
-bool apply_ordered_redirections(const Command& cmd, DialectRedirections* multios, ErrorHandler&& on_error) {
+bool apply_ordered_redirections(const Command& cmd, DialectRedirections* multios,
+                                ErrorHandler&& on_error) {
     auto fail = [&](ErrorType type, const std::string& message, bool abort_input = false) {
         on_error(type, message, abort_input);
         return false;
@@ -398,13 +399,14 @@ bool apply_ordered_redirections(const Command& cmd, DialectRedirections* multios
                 break;
             case CommandRedirectionType::Duplicate: {
                 // Zsh checks the source even when both descriptor numbers match.
-                if (redirection.target_fd == redirection.fd && !config::dialect_policy().validate_descriptors) {
+                if (redirection.target_fd == redirection.fd &&
+                    !config::dialect_policy().execution.validate_descriptors) {
                     break;
                 }
                 auto dup_result = cjsh_filesystem::safe_dup2(redirection.target_fd, redirection.fd);
                 if (dup_result.is_error()) {
-                    if (config::dialect_policy().validate_descriptors && fcntl(redirection.target_fd, F_GETFD) == -1 &&
-                        errno == EBADF) {
+                    if (config::dialect_policy().execution.validate_descriptors &&
+                        fcntl(redirection.target_fd, F_GETFD) == -1 && errno == EBADF) {
                         return fail(
                             ErrorType::UNKNOWN_ERROR,
                             std::to_string(redirection.target_fd) + ": bad file descriptor");
@@ -772,8 +774,9 @@ void cleanup_process_substitutions(ProcessSubstitutionResources& resources,
 }
 
 int append_flags(CommandRedirectionType type) {
-    const bool require_file = config::dialect_policy().require_append_target && type == CommandRedirectionType::Append &&
-                              shell && shell->get_shell_option(ShellOption::Noclobber) &&
+    const bool require_file = config::dialect_policy().execution.require_append_target &&
+                              type == CommandRedirectionType::Append && shell &&
+                              shell->get_shell_option(ShellOption::Noclobber) &&
                               !shell->get_shell_option(ShellOption::AppendCreate);
     return O_WRONLY | O_APPEND | (require_file ? 0 : O_CREAT);
 }

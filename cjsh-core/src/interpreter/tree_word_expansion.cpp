@@ -46,6 +46,7 @@
 #include "builtin.h"
 #include "command_command.h"
 #include "declare_command.h"
+#include "dialect_syntax.h"
 #include "error_out.h"
 #include "expansion_engine.h"
 #include "flags.h"
@@ -135,7 +136,7 @@ class FieldBuilder {
         if (field_.braces == Braces::None && text.find('{') != std::string_view::npos) {
             field_.braces = Braces::Expand;
         }
-        field_.glob = field_.glob || syntax::may_have_zsh_pattern(text) ||
+        field_.glob = field_.glob || syntax::may_have_extended_pattern(text) ||
                       std::any_of(text.begin(), text.end(),
                                   [](char ch) { return ch == '*' || ch == '?' || ch == '['; });
         if (text.find(kQuoteMarker) == std::string_view::npos) {
@@ -155,7 +156,7 @@ class FieldBuilder {
     // non-whitespace IFS character and the IFS whitespace next to it end one field.
     void expansion(std::string_view text, bool split_fields = true,
                    std::optional<bool> glob = std::nullopt) {
-        const bool protect_globs = config::dialect_policy().zsh_globbing &&
+        const bool protect_globs = config::dialect_policy().expansion.qualified_globs &&
                                    !glob.value_or(shell->get_shell_option(ShellOption::GlobSubst));
         const auto append = [&](std::string_view value) {
             if (!value.empty()) {
@@ -271,7 +272,7 @@ class FieldBuilder {
                 finish();
             }
             // In Zsh a trailing non-whitespace IFS character starts an empty field.
-            started_ = config::dialect_policy().retain_empty_fields;
+            started_ = config::dialect_policy().expansion.retain_empty_fields;
             pending_ = false;
         }
     }
@@ -357,7 +358,7 @@ bool is_field_parameter(std::string_view name) {
 }
 
 bool literal_brace_word(const syntax::Word& word, std::string_view source) {
-    if (!config::dialect_policy().brace_expansion || word.parts.empty()) {
+    if (!config::dialect_policy().expansion.brace_expansion || word.parts.empty()) {
         return false;
     }
     const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
@@ -397,7 +398,7 @@ struct BraceRange {
 };
 
 std::optional<BraceChoices> mixed_brace_choices(const syntax::Word& word, std::string_view source) {
-    if (!config::dialect_policy().brace_expansion || word.parts.empty() ||
+    if (!config::dialect_policy().expansion.brace_expansion || word.parts.empty() ||
         !shell->get_shell_option(ShellOption::BraceExpand) || literal_brace_word(word, source)) {
         return std::nullopt;
     }
@@ -431,7 +432,7 @@ std::optional<BraceChoices> mixed_brace_choices(const syntax::Word& word, std::s
 }
 
 std::optional<BraceRange> mixed_brace_range(const syntax::Word& word, std::string_view source) {
-    if (!config::dialect_policy().brace_expansion || word.parts.empty() ||
+    if (!config::dialect_policy().expansion.brace_expansion || word.parts.empty() ||
         !shell->get_shell_option(ShellOption::BraceExpand) || literal_brace_word(word, source)) {
         return std::nullopt;
     }
@@ -632,7 +633,7 @@ size_t assignment_prefix(const syntax::Word& word, std::string_view source) {
 // optional [subscript], an optional +, and =. bash assigns such an operand without
 // field splitting. POSIX mode reads only name=.
 size_t operand_prefix(const syntax::Word& word, std::string_view source) {
-    if (!config::dialect_policy().extended_assignments) {
+    if (!config::dialect_policy().variables.extended_assignments) {
         return assignment_prefix(word, source);
     }
     const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
@@ -666,7 +667,7 @@ bool special_parameter_operand(const syntax::Word& word, std::string_view source
 // Return the word with each home directory as quoted text, or nothing without a prefix.
 std::optional<syntax::Word> expand_assignment_word_tildes(const syntax::Word& word,
                                                           std::string_view source) {
-    if (!config::dialect_policy().assignment_tilde || word.parts.empty() ||
+    if (!config::dialect_policy().expansion.assignment_tilde || word.parts.empty() ||
         word.parts.front().kind != syntax::WordPartKind::Literal ||
         source.substr(word.span.begin, word.span.end - word.span.begin).find('~') ==
             std::string_view::npos) {
@@ -727,8 +728,9 @@ bool append_plain_literal(const syntax::Word& word, std::string_view source,
     const auto& part = word.parts.front();
     const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
     if (part.kind != syntax::WordPartKind::Literal || !part.generated_text().empty() ||
-        text.empty() || text.front() == '~' || (text.front() == '=' && config::dialect_policy().equals_expansion) ||
-        syntax::may_have_zsh_pattern(text) ||
+        text.empty() || text.front() == '~' ||
+        (text.front() == '=' && config::dialect_policy().expansion.equals_expansion) ||
+        syntax::may_have_extended_pattern(text) ||
         (text != "[" && text.find_first_of("{*?[") != std::string_view::npos)) {
         return false;
     }
@@ -784,7 +786,7 @@ void ShellScriptInterpreter::expand_command_word(const syntax::Word& word, std::
                                                  std::vector<std::string>& out,
                                                  std::vector<ProcessSubstitution>* substitutions) {
     // This function runs for each word of each command, so it must stay small.
-    if (config::dialect_policy().assignment_tilde) {
+    if (config::dialect_policy().expansion.assignment_tilde) {
         expand_split_command_word(word, source, out, substitutions);
     } else {
         expand_word_fields(word, source, out, substitutions);
@@ -823,7 +825,7 @@ bool ShellScriptInterpreter::expand_single_part_word(const syntax::Word& word,
             return true;
         }
     }
-    if (config::dialect_policy().extended_patterns) {
+    if (config::dialect_policy().expansion.extended_patterns) {
         return false;
     }
     // "$name" is one field, with no splitting or pathname expansion.
@@ -988,7 +990,7 @@ void ShellScriptInterpreter::expand_word_fields(const syntax::Word& word, std::s
             const auto text = source.substr(part.span.begin, part.span.end - part.span.begin);
             const auto joined = joined_parameter_source(text);
             const auto logical_text = joined ? std::string_view(joined->text) : text;
-            if (zsh_expansion_prefix(parameter_name(logical_text)).size ||
+            if (expansion_prefix(parameter_name(logical_text)).size ||
                 shell->get_shell_option(ShellOption::RcExpandParam)) {
                 return true;
             }
@@ -1027,7 +1029,8 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                                                  Pathnames pathnames) {
     // Zsh expands substitutions once before it generates brace alternatives.
     syntax::Word current_word = word;
-    const bool late_braces = config::dialect_policy().late_braces && !word_has_process_substitution(current_word);
+    const bool late_braces = config::dialect_policy().expansion.late_braces &&
+                             !word_has_process_substitution(current_word);
     if (!late_braces && mixed_brace_within_limits(current_word, source)) {
         for (;;) {
             const auto choices = mixed_brace_choices(current_word, source);
@@ -1128,8 +1131,8 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
         switch (part.kind) {
             case syntax::WordPartKind::ArrayLiteral:
                 // Outside a Zsh declaration, name=(...) is a filename with glob qualifiers.
-                if (config::dialect_policy().zsh_globbing) {
-                    if (!syntax::is_zsh_glob_qualifier(text) &&
+                if (config::dialect_policy().expansion.qualified_globs) {
+                    if (!syntax::glob_qualifiers(text) &&
                         !shell->get_shell_option(ShellOption::Noglob)) {
                         throw InterpreterError("invalid glob qualifier: " + std::string(text),
                                                InterpreterError::Kind::GlobNoMatch);
@@ -1143,15 +1146,15 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                     fields.quoted(text);
                 } else {
                     fields.literal(text);
-                    if (config::dialect_policy().zsh_globbing &&
-                        (syntax::has_zsh_ksh_glob_operator(text) ||
-                         syntax::has_zsh_unclosed_glob_bracket(text))) {
+                    if (config::dialect_policy().expansion.qualified_globs &&
+                        (syntax::has_extglob_operator(text) ||
+                         syntax::has_unclosed_glob_bracket(text))) {
                         fields.mark_glob();
                     }
                 }
                 break;
             case syntax::WordPartKind::ExtendedGlob:
-                if (!quoted && config::dialect_policy().zsh_globbing &&
+                if (!quoted && config::dialect_policy().expansion.qualified_globs &&
                     text.find('|') != std::string_view::npos) {
                     fields.mark_glob();
                 }
@@ -1243,16 +1246,17 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                 const std::string_view logical_text =
                     continued_parameter ? std::string_view(continued_parameter->text) : text;
                 const std::string_view name = parameter_name(logical_text);
-                const auto prefix = (config::active_profile().expansion != nullptr) ? zsh_expansion_prefix(name)
-                                                          : syntax::ZshParameterPrefix{};
+                const auto prefix = (config::active_profile().expansion != nullptr)
+                                        ? expansion_prefix(name)
+                                        : syntax::ParameterPrefix{};
                 const bool split_fields =
-                    prefix.split.value_or(config::dialect_policy().default_word_split ||
+                    prefix.split.value_or(config::dialect_policy().expansion.default_word_split ||
                                           shell->get_shell_option(ShellOption::ShWordSplit));
                 const bool multiply =
                     config::active_profile().expansion &&
                     prefix.expand.value_or(shell->get_shell_option(ShellOption::RcExpandParam));
                 const bool glob =
-                    config::dialect_policy().zsh_globbing &&
+                    config::dialect_policy().expansion.qualified_globs &&
                     prefix.glob.value_or(shell->get_shell_option(ShellOption::GlobSubst));
                 const bool split_product =
                     multiply && (prefix.split == true || (split_fields && !quoted));
@@ -1322,8 +1326,9 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
                         fields.quoted(joined(values));
                         break;
                     }
-                    if (config::active_profile().expansion && quoted && !array->star && array->name != "@" &&
-                        values.empty() && !variable_manager.is_indexed_array(array->name) &&
+                    if (config::active_profile().expansion && quoted && !array->star &&
+                        array->name != "@" && values.empty() &&
+                        !variable_manager.is_indexed_array(array->name) &&
                         !variable_manager.is_associative_array(array->name) &&
                         !variable_manager.variable_is_set(array->name)) {
                         fields.quoted("");
@@ -1488,7 +1493,8 @@ void ShellScriptInterpreter::expand_complex_word(const syntax::Word& word, std::
         if (late_braces && field.braces == FieldBuilder::Braces::Expand &&
             shell->get_shell_option(ShellOption::BraceExpand)) {
             for (auto& pattern : engine.expand_braces(field.pattern)) {
-                if (config::dialect_policy().extended_patterns && !pattern.empty() && pattern.front() == '~') {
+                if (config::dialect_policy().expansion.extended_patterns && !pattern.empty() &&
+                    pattern.front() == '~') {
                     const size_t slash = pattern.find('/');
                     if (const auto home =
                             tilde_home(pattern.substr(0, slash), slash != std::string::npos)) {
@@ -1519,7 +1525,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
     const auto emit_assignment = [&](const syntax::Word& word, size_t prefix) {
         const size_t value_begin = word.span.begin + prefix;
         std::string value = syntax::join_word_prefix(word, source, value_begin);
-        if (config::dialect_policy().extended_assignments && prefix > 1 &&
+        if (config::dialect_policy().variables.extended_assignments && prefix > 1 &&
             value.find('[') != std::string::npos) {
             const bool append = source[value_begin - 2] == '+';
             syntax::Word target;
@@ -1537,8 +1543,9 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         prepared.args.push_back(std::move(value));
     };
     prepared.args.reserve(command.assignments.size() + command.words.size());
-    if ((phase == ArgumentPhase::Words || !command.redirections.empty()) && config::dialect_policy().trace_redirections &&
-        traces() && !prepared.command_trace) {
+    if ((phase == ArgumentPhase::Words || !command.redirections.empty()) &&
+        config::dialect_policy().execution.trace_redirections && traces() &&
+        !prepared.command_trace) {
         prepared.command_trace = std::make_shared<Command::ZshTrace>();
     }
     // POSIX expands the command words before the assignment words (XCU 2.9.1).
@@ -1567,7 +1574,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             }
             std::string& expanded = prepared.args.back();
             const size_t eq = expanded.find('=');
-            if (config::dialect_policy().extended_assignments && !command.words.empty() &&
+            if (config::dialect_policy().variables.extended_assignments && !command.words.empty() &&
                 eq != std::string::npos) {
                 if (const auto* array = array_operand(word, prefix)) {
                     // The command gets the words of an array literal as text, as in Bash.
@@ -1662,13 +1669,15 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
     // False until the words give the name of the utility that runs.
     bool utility_known = false;
     // Bash and Zsh distinguish a literal declaration command from a name after expansion.
-    bool literal_utility = !config::dialect_policy().expand_declaration_words && !config::dialect_policy().typeset_attributes;
+    bool literal_utility = !config::dialect_policy().expansion.expand_declaration_words &&
+                           !config::dialect_policy().variables.typeset_attributes;
     bool noglob = false;
     for (const auto& word : command.words) {
         if (scalar_operands) {
             const size_t prefix =
                 alias_operands ? assignment_prefix(word, source) : operand_prefix(word, source);
-            if (prefix && !alias_operands && config::dialect_policy().typeset_attributes &&
+            if (prefix && !alias_operands &&
+                config::dialect_policy().variables.typeset_attributes &&
                 first_assignment == std::string::npos) {
                 first_assignment = prepared.args.size() - first;
             }
@@ -1683,7 +1692,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                     };
                     const auto last = std::find_if(utility + 1, prepared.args.end(), is_operand);
                     std::string target(source.substr(word.span.begin, prefix));
-                    if (config::dialect_policy().typeset_attributes) {
+                    if (config::dialect_policy().variables.typeset_attributes) {
                         const auto index = prepared.args.size() - first;
                         const std::string name = target.substr(0, target.size() - 1);
                         if (!is_valid_identifier(name)) {
@@ -1715,7 +1724,9 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
                 }
             }
             if (prefix && literal_utility && array == nullptr) {
-                const bool trace = !alias_operands && config::dialect_policy().trace_redirections && traces();
+                const bool trace = !alias_operands &&
+                                   config::dialect_policy().execution.trace_redirections &&
+                                   traces();
                 if (trace) {
                     trace_words();
                 }
@@ -1738,7 +1749,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         }
         const size_t operand_index = prepared.args.size();
         const bool needs_name = operand_index == first;
-        if (!needs_name && config::dialect_policy().extended_assignments &&
+        if (!needs_name && config::dialect_policy().variables.extended_assignments &&
             is_text_assignment_utility(prepared.args[first])) {
             const size_t prefix = operand_prefix(word, source);
             if (const auto* array = prefix ? array_operand(word, prefix) : nullptr) {
@@ -1765,14 +1776,14 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             }
         } catch (InterpreterError& error) {
             // Zsh expands filenames in the child when it runs an external command.
-            if (config::dialect_policy().zsh_globbing &&
+            if (config::dialect_policy().expansion.qualified_globs &&
                 error.kind == InterpreterError::Kind::GlobNoMatch && !needs_name &&
                 zsh_prefix_failure_is_local(zsh_prefix_scope(*shell, prepared.args, first))) {
                 error.kind = InterpreterError::Kind::Command;
             }
             throw;
         }
-        if (config::dialect_policy().typeset_attributes && !utility_known) {
+        if (config::dialect_policy().variables.typeset_attributes && !utility_known) {
             auto at = first;
             if (at < prepared.args.size() && prepared.args[at] == "builtin") {
                 ++at;
@@ -1825,8 +1836,9 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             if (name < prepared.args.size()) {
                 utility_known = true;
                 alias_operands = prepared.args[name] == "alias";
-                scalar_operands = (alias_operands || declaration_utility(prepared.args[name])) &&
-                                  (!config::dialect_policy().typeset_attributes || literal_utility);
+                scalar_operands =
+                    (alias_operands || declaration_utility(prepared.args[name])) &&
+                    (!config::dialect_policy().variables.typeset_attributes || literal_utility);
             }
         }
     }
@@ -1865,7 +1877,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
         };
     }
     // The environment of a command has no array elements.
-    if (config::dialect_policy().extended_assignments && prepared.args.size() > first) {
+    if (config::dialect_policy().variables.extended_assignments && prepared.args.size() > first) {
         for (size_t i = first; i-- > 0;) {
             const std::string target = prepared.args[i].substr(0, prepared.args[i].find('='));
             if (target.find('[') == std::string::npos) {

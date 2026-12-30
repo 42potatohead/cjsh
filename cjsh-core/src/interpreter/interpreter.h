@@ -466,8 +466,8 @@ class ShellScriptInterpreter {
                              std::vector<std::string>& out,
                              std::vector<ProcessSubstitution>* substitutions = nullptr);
     void expand_split_command_word(const syntax::Word& word, std::string_view source,
-                                  std::vector<std::string>& out,
-                                  std::vector<ProcessSubstitution>* substitutions);
+                                   std::vector<std::string>& out,
+                                   std::vector<ProcessSubstitution>* substitutions);
     // How a field with an unquoted pattern becomes path names.
     enum class Pathnames : std::uint8_t {
         Off,           // The pattern stays as text.
@@ -486,8 +486,8 @@ class ShellScriptInterpreter {
                              std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
     std::vector<VariableManager::ArrayElement> expand_array_assignment(
         const syntax::WordPart& array, std::string_view source, bool associative);
-    static void append_command_trace_array(std::string& line,
-                                       const std::vector<VariableManager::ArrayElement>& elements);
+    static void append_command_trace_array(
+        std::string& line, const std::vector<VariableManager::ArrayElement>& elements);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
                                 std::string_view source,
                                 const std::vector<VariableManager::ArrayElement>& elements,

@@ -45,6 +45,7 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "dialect_services.h"
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
@@ -58,14 +59,14 @@
 #include "shell_env.h"
 #include "string_utils.h"
 #include "variable_manager_internal.h"
-#include "dialect_services.h"
 
 using namespace cjsh::variable_detail;
 
 namespace {
 
 bool is_try_flag(std::string_view name) {
-    return (name == "TRY_BLOCK_ERROR" || name == "TRY_BLOCK_INTERRUPT") && config::dialect_policy().try_blocks;
+    return (name == "TRY_BLOCK_ERROR" || name == "TRY_BLOCK_INTERRUPT") &&
+           config::dialect_policy().execution.try_blocks;
 }
 
 void reset_getopts_pos_if_optind(const std::string& name, std::string_view value) {
@@ -74,7 +75,7 @@ void reset_getopts_pos_if_optind(const std::string& name, std::string_view value
     }
     int parsed_optind = 0;
     if (!numeric_utils::parse_int_strict(value, parsed_optind) || parsed_optind <= 0 ||
-        (parsed_optind == 1 && !config::dialect_policy().local_getopts)) {
+        (parsed_optind == 1 && !config::dialect_policy().builtin.local_getopts)) {
         (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
     }
 }
@@ -115,10 +116,10 @@ void VariableManager::pop_scope() {
     if (!parameter_ties_.empty()) {
         const size_t depth = local_variable_stack.size();
         parameter_ties_.erase(std::remove_if(parameter_ties_.begin(), parameter_ties_.end(),
-                                       [depth](const auto& tie) {
-                                           return tie.depth != 0 && tie.depth == depth;
-                                       }),
-                        parameter_ties_.end());
+                                             [depth](const auto& tie) {
+                                                 return tie.depth != 0 && tie.depth == depth;
+                                             }),
+                              parameter_ties_.end());
     }
     if (!saved_env_stack.empty()) {
         for (const auto& [var_name, old_value] : saved_env_stack.back()) {
@@ -293,16 +294,18 @@ void VariableManager::declare_local_unset(const std::string& name, bool hide_spe
         return;
     }
     if (is_current_local_variable(name) ||
-        (!hide_special && config::active_profile().parameter_tie && declare_special_parameter(name))) {
+        (!hide_special && config::active_profile().parameter_tie &&
+         declare_special_parameter(name))) {
         return;
     }
-    if (config::dialect_policy().positional_parameters && name == "argv") {
+    if (config::dialect_policy().variables.positional_parameters && name == "argv") {
         local_array_stack.back().try_emplace(name);
         flags::set_positional_parameters({});
         return;
     }
-    local_variable_stack.back().emplace(
-        name, config::dialect_policy().typeset_attributes ? std::optional<std::string>{std::string{}} : std::nullopt);
+    local_variable_stack.back().emplace(name, config::dialect_policy().variables.typeset_attributes
+                                                  ? std::optional<std::string>{std::string{}}
+                                                  : std::nullopt);
     sync_prompt_peer(name, {}, true);
     inherit_export(name);
     save_local_getopts_pos(name);
@@ -330,7 +333,7 @@ void VariableManager::inherit_export(const std::string& name) {
     if (outer < local_variable_stack.size()
             ? is_exported_local(name, outer)
             : cjsh_env::process_env_may_have(name) && getenv(name.c_str()) != nullptr) {
-        if (config::dialect_policy().typeset_attributes) {
+        if (config::dialect_policy().variables.typeset_attributes) {
             if (const auto* value = std::getenv(name.c_str())) {
                 saved_env_stack[frame].emplace_back(name, std::string(value));
                 (void)unsetenv(name.c_str());
@@ -349,9 +352,9 @@ bool VariableManager::is_exported_local(const std::string& name, size_t frame) c
 void VariableManager::export_local_value(const std::string& name, size_t frame,
                                          const std::string& value) const {
     if (is_exported_local(name, frame)) {
-        if (config::dialect_policy().typeset_attributes) {
-            (void)cjsh_env::set_process_env(name.c_str(),
-                                            format_display_value(name, frame, value, false).c_str(), 1);
+        if (config::dialect_policy().variables.typeset_attributes) {
+            (void)cjsh_env::set_process_env(
+                name.c_str(), format_display_value(name, frame, value, false).c_str(), 1);
         } else {
             (void)cjsh_env::set_process_env(name.c_str(), value.c_str(), 1);
         }
@@ -366,7 +369,7 @@ void VariableManager::unexport_local(const std::string& name, size_t frame) {
     if (binding == saved.end()) {
         return;
     }
-    const bool keep_hidden = config::dialect_policy().typeset_attributes;
+    const bool keep_hidden = config::dialect_policy().variables.typeset_attributes;
     if (!keep_hidden && binding->second) {
         (void)cjsh_env::set_process_env(name.c_str(), binding->second->c_str(), 1);
     } else {
@@ -381,14 +384,14 @@ void VariableManager::unexport_local(const std::string& name, size_t frame) {
 
 void VariableManager::declare_global_unset(const std::string& name) {
     if (!is_valid_identifier(name) ||
-        (config::dialect_policy().positional_parameters &&
+        (config::dialect_policy().variables.positional_parameters &&
          (name == "argv" || is_dynamic_array(name) || is_dynamic_scalar(name)))) {
         return;
     }
     if (!has_global_value(name) && get_global_array(name) == nullptr &&
         get_global_associative_array(name) == nullptr &&
         global_nameref_variables.count(name) == 0) {
-        if (config::dialect_policy().typeset_attributes) {
+        if (config::dialect_policy().variables.typeset_attributes) {
             (void)assign_global_variable(name, "");
             return;
         }
@@ -606,14 +609,15 @@ void VariableManager::store_global_scalar(const std::string& name, const std::st
         if (name == "PIPESTATUS" || name == "_") {
             cjsh_env::invalidate_special_var_cache();
         }
-        const auto attrs = config::dialect_policy().typeset_attributes
+        const auto attrs = config::dialect_policy().variables.typeset_attributes
                                ? attributes_for_frame(name, local_variable_stack.size())
                                : AttrNone;
         if (auto* hidden = hidden_export(name, local_variable_stack.size())) {
             if (*hidden || cjsh_env::is_marked_exported(name)) {
-                *hidden = config::dialect_policy().typeset_attributes
-                              ? format_display_value(name, local_variable_stack.size(), stored, false)
-                              : stored;
+                *hidden =
+                    config::dialect_policy().variables.typeset_attributes
+                        ? format_display_value(name, local_variable_stack.size(), stored, false)
+                        : stored;
             }
         } else if (attrs & (AttrLowercase | AttrUppercase | AttrInteger)) {
             cjsh_env::mirror_set_to_process_env(
@@ -665,9 +669,10 @@ bool VariableManager::assign_variable(const std::string& target, const std::stri
             zero = append ? zero + value : value;
             return true;
         }
-        return assign_parameter_range(target, target, {{value, std::nullopt, append}}, false, false);
+        return assign_parameter_range(target, target, {{value, std::nullopt, append}}, false,
+                                      false);
     }
-    if (config::dialect_policy().dense_arrays && append && is_indexed_array(target)) {
+    if (config::dialect_policy().variables.dense_arrays && append && is_indexed_array(target)) {
         return assign_array_literal(target, {{value, std::nullopt, false}}, true);
     }
     if (is_valid_identifier(target)) {
@@ -811,7 +816,8 @@ std::vector<std::string> VariableManager::get_current_local_names() const {
 }
 
 void VariableManager::declare_local(const std::string& name, bool inherit) {
-    if (config::dialect_policy().inherit_local_attributes && shell && shell->get_shell_option(ShellOption::LocalvarInherit)) {
+    if (config::dialect_policy().variables.inherit_local_attributes && shell &&
+        shell->get_shell_option(ShellOption::LocalvarInherit)) {
         inherit = true;
     }
     if (!inherit || local_variable_stack.empty()) {
@@ -835,7 +841,7 @@ void VariableManager::declare_local(const std::string& name, bool inherit) {
         inherit_export(name);
         record_array_write(name, local_variable_stack.size() - 1);
     } else {
-        const bool reference = config::dialect_policy().local_nameref && is_nameref(name);
+        const bool reference = config::dialect_policy().variables.local_nameref && is_nameref(name);
         const auto value = reference ? get_nameref_target(name) : get_variable_if_set(name);
         declare_local_unset(name);
         if (value && (!reference || !value->empty())) {
@@ -863,8 +869,10 @@ bool VariableManager::unset_binding(const std::string& name, size_t frame) {
     if (frame == local_variable_stack.size()) {
         return unset_global_binding(name);
     }
-    if (config::dialect_policy().typeset_attributes || frame == local_variable_stack.size() - 1 ||
-        (config::dialect_policy().local_unset && shell && shell->get_shell_option(ShellOption::LocalvarUnset))) {
+    if (config::dialect_policy().variables.typeset_attributes ||
+        frame == local_variable_stack.size() - 1 ||
+        (config::dialect_policy().variables.local_unset && shell &&
+         shell->get_shell_option(ShellOption::LocalvarUnset))) {
         local_variable_stack[frame][name] = std::nullopt;
     } else {
         (void)local_variable_stack[frame].erase(name);
@@ -894,28 +902,29 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         return false;
     }
 
-    if (config::active_profile().prompt_peer && !parsed.has_index && !prompt_peer(parsed.name).empty() &&
-        variable_is_set(parsed.name)) {
+    if (config::active_profile().prompt_peer && !parsed.has_index &&
+        !prompt_peer(parsed.name).empty() && variable_is_set(parsed.name)) {
         sync_prompt_peer(parsed.name, {});
     }
     const bool local_scope = is_local_variable(parsed.name);
 
-    if (!local_scope && !parsed.has_index && parsed.name == "NUMERIC" && config::active_profile().editor &&
-        shell && shell->dialect_editor().has_parameter(parsed.name)) {
+    if (!local_scope && !parsed.has_index && parsed.name == "NUMERIC" &&
+        config::active_profile().editor && shell &&
+        shell->dialect_editor().has_parameter(parsed.name)) {
         shell->dialect_editor().unset_numeric();
         return true;
     }
     if (!local_scope && module_association(parsed.name)) {
         if (parsed.has_index) {
             return write_module_table(parsed.name,
-                                   normalize_associative_key(parsed.index, expand_subscript),
-                                   std::nullopt);
+                                      normalize_associative_key(parsed.index, expand_subscript),
+                                      std::nullopt);
         }
         shell->dialect_modules().hide_parameter(parsed.name);
         return true;
     }
-    if (!local_scope && config::active_profile().modules && parsed.name == "dirstack" && is_dynamic_array(parsed.name) &&
-        !parsed.has_index) {
+    if (!local_scope && config::active_profile().modules && parsed.name == "dirstack" &&
+        is_dynamic_array(parsed.name) && !parsed.has_index) {
         shell->dialect_modules().hide_parameter(parsed.name);
         return true;
     }
@@ -927,7 +936,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         // An associative array can have the keys @ and *.
         AssociativeArray* associative = local_scope ? get_local_associative_array(parsed.name)
                                                     : get_global_associative_array(parsed.name);
-        if (config::dialect_policy().dense_arrays && associative == nullptr) {
+        if (config::dialect_policy().variables.dense_arrays && associative == nullptr) {
             const std::string_view index = trim_ascii_view(parsed.index);
             if (index.size() >= 2 && ((index.front() == '\'' && index.back() == '\'') ||
                                       (index.front() == '"' && index.back() == '"'))) {
@@ -954,11 +963,12 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         }
         IndexedArray* array =
             local_scope ? get_local_array(parsed.name) : get_global_array(parsed.name);
-        if (config::dialect_policy().dense_arrays) {
+        if (config::dialect_policy().variables.dense_arrays) {
             try {
                 if (array != nullptr || parsed.name == "argv") {
-                    return assign_parameter_range(parsed.name, parsed.index, {{"", std::nullopt, false}},
-                                            false, local_scope, true);
+                    return assign_parameter_range(parsed.name, parsed.index,
+                                                  {{"", std::nullopt, false}}, false, local_scope,
+                                                  true);
                 }
                 if (!is_dynamic_array(parsed.name) && variable_is_set(parsed.name)) {
                     return assign_array_element_value(parsed.name, parsed.index, "", false,
@@ -983,7 +993,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
             finish_indexed_assignment(parsed.name, find_local_frame(parsed.name), *array);
             return true;
         }
-        if (array == nullptr && config::dialect_policy().report_missing_subscript &&
+        if (array == nullptr && config::dialect_policy().variables.report_missing_subscript &&
             (variable_is_set(parsed.name) || declared_unset)) {
             // Element 0 of a scalar is the scalar.
             if (!join && evaluate_array_index_expression(parsed.index) == 0) {
@@ -1003,7 +1013,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         }
         bool out_of_bounds = false;
         const auto index = evaluate_array_index_expression(parsed.index, array, &out_of_bounds);
-        if (out_of_bounds && config::dialect_policy().reports_bad_subscripts) {
+        if (out_of_bounds && config::dialect_policy().variables.reports_bad_subscripts) {
             const std::string message = "[" + parsed.index + "]: bad array subscript";
             print_error({ErrorType::INVALID_ARGUMENT, "unset", message, {}});
             if (invalid_subscript != nullptr) {
@@ -1021,7 +1031,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         return array != nullptr && index && array->erase(*index) > 0;
     }
 
-    if (config::dialect_policy().positional_parameters && parsed.name == "argv") {
+    if (config::dialect_policy().variables.positional_parameters && parsed.name == "argv") {
         flags::set_positional_parameters({});
         if (local_scope) {
             return unset_local_variable(parsed.name);
@@ -1068,7 +1078,8 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         export_shadowed_tie(*tie, frame, {});
         remove_parameter_tie(*tie);
         (void)unset_binding(other, frame);
-        if (local_scope && config::active_profile().parameter_tie && !tie->special && parsed.name == tie->array) {
+        if (local_scope && config::active_profile().parameter_tie && !tie->special &&
+            parsed.name == tie->array) {
             // Unsetting the array side of a local tie leaves an empty local array.
             (void)unset_binding(parsed.name, frame);
             local_array_stack[frame].try_emplace(parsed.name);
@@ -1124,9 +1135,9 @@ void VariableManager::mark_local_as_exported(const std::string& name, size_t fra
     }
     // Raw getenv here: variable manager mirrors process env.
     auto& saved = saved_env_stack[frame];
-    if (!config::dialect_policy().typeset_attributes || std::none_of(saved.begin(), saved.end(), [&](const auto& entry) {
-            return entry.first == name;
-        })) {
+    if (!config::dialect_policy().variables.typeset_attributes ||
+        std::none_of(saved.begin(), saved.end(),
+                     [&](const auto& entry) { return entry.first == name; })) {
         const char* old_value = getenv(name.c_str());
         saved.emplace_back(
             name, old_value == nullptr ? std::nullopt : std::optional<std::string>{old_value});
@@ -1184,7 +1195,7 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     if (is_line_number(name) || is_dynamic_scalar(name) || is_dynamic_array(name) ||
         has_any_nameref() ||
         (config::active_profile().editor && shell && shell->dialect_editor().has_parameter(name)) ||
-        (config::dialect_policy().typeset_attributes &&
+        (config::dialect_policy().variables.typeset_attributes &&
          (is_indexed_array(name) || is_associative_array(name) ||
           (get_variable_attributes(name) &
            (AttrLowercase | AttrUppercase | AttrInteger | AttrJustify)) != 0))) {
@@ -1244,7 +1255,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
         (config::active_profile().editor && shell && shell->dialect_editor().has_parameter(name))) {
         return assign_variable(name, std::to_string(value));
     }
-    if (config::dialect_policy().typeset_attributes && is_valid_identifier(name) &&
+    if (config::dialect_policy().variables.typeset_attributes && is_valid_identifier(name) &&
         (is_indexed_array(name) || is_associative_array(name) ||
          (!variable_is_set(name) && !is_declared_unset(name)))) {
         if (!assign_variable(name, std::to_string(value))) {
@@ -1254,8 +1265,9 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
         set_variable_attribute(name, AttrInteger, true, local, !local);
         return true;
     }
-    if (config::dialect_policy().typeset_attributes && (get_variable_attributes(name) &
-                                  (AttrFloat | AttrExponent | AttrInteger | AttrJustify)) != 0) {
+    if (config::dialect_policy().variables.typeset_attributes &&
+        (get_variable_attributes(name) & (AttrFloat | AttrExponent | AttrInteger | AttrJustify)) !=
+            0) {
         return assign_variable(name, std::to_string(value));
     }
     char buffer[32];
@@ -1365,7 +1377,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     // LINENO is the line of the command that runs now, as POSIX requires.
     if (is_line_number(name)) {
         auto line = ActiveLineScope::current_line();
-        if (line != 0 && config::dialect_policy().function_relative_lines && in_function_scope()) {
+        if (line != 0 && config::dialect_policy().execution.function_relative_lines &&
+            in_function_scope()) {
             --line;
         }
         return {include_value ? std::to_string(line) : std::string{}, true};
@@ -1373,8 +1386,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     if (is_dynamic_scalar(name)) {
         return {include_value ? *read_dynamic_scalar(name) : std::string{}, true};
     }
-    if (!config::dialect_policy().typeset_attributes && !has_any_nameref() && is_valid_identifier(name) &&
-        !is_dynamic_array(name)) {
+    if (!config::dialect_policy().variables.typeset_attributes && !has_any_nameref() &&
+        is_valid_identifier(name) && !is_dynamic_array(name)) {
         for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {
             const size_t frame = depth - 1;
             const auto& scalars = local_variable_stack[frame];
@@ -1454,7 +1467,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
 
     const bool join = indexed && is_array_join_index(parsed_index);
 
-    const bool scalar_slice = indexed && !join && config::dialect_policy().dense_arrays;
+    const bool scalar_slice = indexed && !join && config::dialect_policy().variables.dense_arrays;
     auto value_result = [include_value, scalar_slice](const std::string* value) -> VariableLookup {
         return {(include_value || scalar_slice) && value != nullptr ? *value : std::string{},
                 value != nullptr};
@@ -1471,7 +1484,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             indexed ? evaluate_array_index_expression(parsed_index, &array, &out_of_bounds)
                     : std::optional<long long>{0};
         if (!index) {
-            if (out_of_bounds && include_value && config::dialect_policy().reports_bad_subscripts) {
+            if (out_of_bounds && include_value &&
+                config::dialect_policy().variables.reports_bad_subscripts) {
                 print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
             }
             return {};
@@ -1480,7 +1494,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         return value_result(it == array.end() ? nullptr : &it->second);
     };
     auto associative_value = [&](const AssociativeArray& array) -> VariableLookup {
-        if (!indexed && config::dialect_policy().dense_arrays) {
+        if (!indexed && config::dialect_policy().variables.dense_arrays) {
             if (zsh_scalar_arrays) {
                 return {include_value ? join_associative_values(array) : std::string{}, true};
             }
@@ -1493,8 +1507,10 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (join) {
             return {include_value ? join_associative_values(array) : std::string{}, !array.empty()};
         }
-        const std::string* value = array.find(
-            indexed ? normalize_associative_key(parsed_index, !config::dialect_policy().dense_arrays) : "0");
+        const std::string* value =
+            array.find(indexed ? normalize_associative_key(
+                                     parsed_index, !config::dialect_policy().variables.dense_arrays)
+                               : "0");
         if (value == nullptr && include_value && indexed && parsed_index == "''") {
             print_error({ErrorType::RUNTIME_ERROR, key, "bad array subscript", {}});
         }
@@ -1502,7 +1518,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     };
     const size_t frame = find_local_frame(key);
     auto scalar_element = [&](VariableLookup result) -> VariableLookup {
-        if (include_value && format && config::dialect_policy().typeset_attributes && result.is_set) {
+        if (include_value && format && config::dialect_policy().variables.typeset_attributes &&
+            result.is_set) {
             result.value = format_display_value(key, frame, std::move(result.value), true);
         }
         if (!indexed || !result.is_set || join) {
@@ -1539,7 +1556,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             return {};
         }
     }
-    if (key == "argv" && config::dialect_policy().positional_parameters && is_dynamic_array(key)) {
+    if (key == "argv" && config::dialect_policy().variables.positional_parameters &&
+        is_dynamic_array(key)) {
         return indexed_value(positional_array());
     }
     if (frame < local_variable_stack.size()) {
@@ -1567,7 +1585,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
     }
     if (module_association(key)) {
         if (indexed && !join) {
-            const auto value = module_table_value(key, normalize_associative_key(parsed_index, false));
+            const auto value =
+                module_table_value(key, normalize_associative_key(parsed_index, false));
             return {include_value && value ? *value : std::string{}, value.has_value()};
         }
         if (!include_value) {
@@ -1600,7 +1619,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         VariableLookup positional;
         // Parameter zero is the invocation name. Other numeric parameters have
         // one authoritative store, including after set/shift inside functions.
-        if (key == "0" || (config::dialect_policy().positional_parameters &&
+        if (key == "0" || (config::dialect_policy().variables.positional_parameters &&
                            key.find_first_not_of('0') == std::string::npos)) {
             positional = lookup_global_scalar("0", include_value);
         } else {
@@ -1699,7 +1718,7 @@ std::vector<std::string> VariableManager::get_variable_names() const {
     for (const auto& entry : global_declared_unset) {
         (void)name_set.insert(entry);
     }
-    if (config::dialect_policy().try_blocks) {
+    if (config::dialect_policy().execution.try_blocks) {
         for (const auto* flag : {"TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT"}) {
             if (unset_dynamic_scalars_.count(flag) == 0) {
                 (void)name_set.insert(flag);
@@ -1764,14 +1783,15 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         throw InterpreterError(name + ": cannot assign a scalar to a special association",
                                InterpreterError::Kind::ListAbort);
     }
-    if (config::dialect_policy().positional_parameters && name == "argv") {
+    if (config::dialect_policy().variables.positional_parameters && name == "argv") {
         return assign_array_literal(name, {{value, std::nullopt, false}}, append);
     }
     if (const auto tie = parameter_tie(name, frame)) {
         assign_parameter_tie(*tie, frame, name, value, append);
         return true;
     }
-    if (config::dialect_policy().dense_arrays && !append && remove_array_binding(name, frame)) {
+    if (config::dialect_policy().variables.dense_arrays && !append &&
+        remove_array_binding(name, frame)) {
         if (frame < local_variable_stack.size()) {
             unexport_local(name, frame);
         } else {
@@ -1802,7 +1822,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         }
         auto* local_associative = find_array_binding(local_associative_array_stack[frame], name);
         if (local_associative != nullptr) {
-            if (config::dialect_policy().typeset_attributes) {
+            if (config::dialect_policy().variables.typeset_attributes) {
                 (void)local_associative_array_stack[frame].erase(name);
             } else {
                 auto& elem = (*local_associative)["0"];
@@ -1845,7 +1865,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
 
     AssociativeArray* global_associative = get_global_associative_array(name);
     if (global_associative != nullptr) {
-        if (config::dialect_policy().typeset_attributes) {
+        if (config::dialect_policy().variables.typeset_attributes) {
             (void)global_associative_array_variables.erase(name);
         } else {
             auto& elem = (*global_associative)["0"];

@@ -143,7 +143,7 @@ class JobSlotScope {
 class DialectEvaluation {
    public:
     explicit DialectEvaluation(std::string_view context, std::string_view name = {},
-                           std::string_view source = {}, size_t line = 0);
+                               std::string_view source = {}, size_t line = 0);
     ~DialectEvaluation();
     DialectEvaluation(const DialectEvaluation&) = delete;
     DialectEvaluation& operator=(const DialectEvaluation&) = delete;

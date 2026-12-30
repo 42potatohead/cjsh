@@ -28,16 +28,12 @@
 
 #include "variable_manager.h"
 
-#include <unistd.h>
 #include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
-#include <random>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -46,17 +42,13 @@
 
 #include "builtin.h"
 #include "error_out.h"
-#include "exec.h"
-#include "flags.h"
 #include "interpreter.h"
 #include "parameter_utils.h"
 #include "parser_utils.h"
-#include "pipeline_status_utils.h"
 #include "readonly_command.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "string_utils.h"
 
 config::StickyDialectPtr VariableManager::get_prompt_variable_dialect(std::string_view name) const {
     const auto it = prompt_var_dialects_.find(std::string(name));
@@ -205,7 +197,7 @@ bool VariableManager::clear_nameref_attribute(const std::string& name, bool forc
 }
 
 bool VariableManager::has_any_nameref() const {
-    if (!config::dialect_policy().namerefs) {
+    if (!config::dialect_policy().variables.namerefs) {
         return false;
     }
     return !global_nameref_variables.empty() ||
@@ -263,7 +255,7 @@ std::string VariableManager::get_indirect_value(const std::string& var_name) con
 
 std::string VariableManager::resolve_nameref_reference(const std::string& reference,
                                                        bool* circular) const {
-    if (!config::dialect_policy().namerefs) {
+    if (!config::dialect_policy().variables.namerefs) {
         return reference;
     }
     const bool no_namerefs = global_nameref_variables.empty() &&

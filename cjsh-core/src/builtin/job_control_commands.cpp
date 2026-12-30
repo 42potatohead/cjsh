@@ -643,7 +643,9 @@ int wait_command(const std::vector<std::string>& args) {
     };
     std::vector<WaitTarget> targets;
     // Bash returns 1 for an operand that is not a process ID or a job.
-    const int invalid_status = config::dialect_policy().job_error_status_one ? 1 : zsh ? 127 : 2;
+    const int invalid_status = config::dialect_policy().builtin.job_error_status_one ? 1
+                               : zsh                                                 ? 127
+                                                                                     : 2;
     // POSIX reads an unknown process as one that ended with status 127, without a message.
     const auto unknown_child = [zsh](const std::string& operand) {
         if (zsh) {
@@ -1268,8 +1270,9 @@ int kill_command(const std::vector<std::string>& args) {
                     ++first_operand;
                 }
                 if (first_operand == args.size()) {
-                    std::cout << (table || config::dialect_policy().signal_table ? kill_signal_table_text()
-                                                                  : kill_signal_list_text() + '\n');
+                    std::cout << (table || config::dialect_policy().builtin.signal_table
+                                      ? kill_signal_table_text()
+                                      : kill_signal_list_text() + '\n');
                     return 0;
                 }
                 // POSIX: kill -l N names the signal for a number or an exit status
@@ -1322,7 +1325,7 @@ int kill_command(const std::vector<std::string>& args) {
                     if (args.size() < 3) {
                         print_error({ErrorType::INVALID_ARGUMENT, "kill",
                                      args[1] + " requires a signal", usage_lines});
-                        return config::dialect_policy().job_error_status_one ? 1 : 2;
+                        return config::dialect_policy().builtin.job_error_status_one ? 1 : 2;
                     }
                     signal_str = args[2];
                     start_index = 3;

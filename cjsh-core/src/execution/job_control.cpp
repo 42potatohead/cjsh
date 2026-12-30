@@ -184,7 +184,7 @@ std::shared_ptr<JobControlJob> find_job_by_command(const std::string& spec, JobM
 
 // A Zsh name selects the newest match. Only a percent sign introduces a job number.
 std::shared_ptr<JobControlJob> resolve_latest_job(std::string_view spec, JobManager& manager,
-                                               const std::unordered_set<int>& hidden) {
+                                                  const std::unordered_set<int>& hidden) {
     const bool marked = !spec.empty() && spec.front() == '%';
     if (marked) {
         spec.remove_prefix(1);
@@ -705,7 +705,8 @@ std::string JobManager::job_line(const JobControlJob& job, bool long_format, boo
         return {};
     }
     if (config::active_profile().jobs) {
-        return config::active_profile().jobs->format(*this, job, long_format, group_id, JobNotice::List);
+        return config::active_profile().jobs->format(*this, job, long_format, group_id,
+                                                     JobNotice::List);
     }
     const char mark = job.job_id == current_job ? '+' : job.job_id == previous_job ? '-' : ' ';
     const std::string state_text = job_state_text(job);
@@ -1013,7 +1014,7 @@ void JobManager::notify_job_stopped(const std::shared_ptr<JobControlJob>& job) c
     }
 
     std::ostringstream message;
-    if (config::dialect_policy().posix_job_notices) {
+    if (config::dialect_policy().execution.posix_job_notices) {
         message << job_line(*job, false);
     } else {
         message << '[' << job->job_id << "]" << status_char << "  Stopped\t"
@@ -1066,7 +1067,7 @@ void JobManager::notify_job_finished(const std::shared_ptr<JobControlJob>& job) 
         return;
     }
 
-    if (config::dialect_policy().posix_job_notices) {
+    if (config::dialect_policy().execution.posix_job_notices) {
         print_job_notification(job_line(*job, false));
         job->notified = true;
         return;
@@ -1135,7 +1136,8 @@ void JobManager::handle_child_status(pid_t pid, int status, Exec* executor) {
     }
     job->record_wait_status(pid, status);
     if (managed) {
-        if (config::active_profile().jobs && job->stopped() && shell && shell->dialect_state.update_job_marks) {
+        if (config::active_profile().jobs && job->stopped() && shell &&
+            shell->dialect_state.update_job_marks) {
             current_job = job->job_id;
             previous_job = highest_job_slot(current_job);
         }

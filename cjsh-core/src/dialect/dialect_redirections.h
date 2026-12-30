@@ -49,7 +49,8 @@ class DialectRedirections {
 };
 
 inline bool uses_multiple_redirections() {
-    return config::active_profile().redirections && shell && shell->get_shell_option(ShellOption::Multios);
+    return config::active_profile().redirections && shell &&
+           shell->get_shell_option(ShellOption::Multios);
 }
 
 inline std::unique_ptr<DialectRedirections> prepare_redirections(const Command& command) {

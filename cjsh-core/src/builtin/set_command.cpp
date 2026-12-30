@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "declare_command.h"
+#include "dialect_options.h"
 #include "error_out.h"
 #include "flags.h"
 #include "interpreter.h"
@@ -54,7 +55,6 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "string_utils.h"
-#include "dialect_options.h"
 
 namespace {
 
@@ -98,7 +98,7 @@ void print_option_status(Shell* shell, bool reusable = false) {
                       << '\n';
         }
     }
-    if (config::dialect_policy().show_errexit_severity) {
+    if (config::dialect_policy().builtin.show_errexit_severity) {
         if (reusable) {
             std::cout << "set -o errexit_severity=" << shell->get_errexit_severity() << '\n';
         } else {
@@ -229,13 +229,14 @@ bool handle_long_errexit_severity(const std::vector<std::string>& args, size_t& 
 
 int report_invalid_option(const std::string& context) {
     const auto message = "option '" + context + "' not supported";
-    if (config::dialect_policy().fatal_option_errors && special_builtin_error_is_fatal()) {
+    if (config::dialect_policy().builtin.fatal_option_errors && special_builtin_error_is_fatal()) {
         throw InterpreterError(message, InterpreterError::Kind::InputAbort);
     }
     print_error({ErrorType::INVALID_ARGUMENT, "set", message, {}});
 
     // An invalid option is a usage error in Bash. Native mode keeps status 1.
-    return config::dialect_policy().option_error_status_two || config::is_posix_mode() ? 2 : 1;
+    return config::dialect_policy().builtin.option_error_status_two || config::is_posix_mode() ? 2
+                                                                                               : 1;
 }
 
 bool option_is_non_posix(ShellOption option) {
@@ -330,7 +331,7 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
             }
             std::cout << '\n';
         }
-        if (config::dialect_policy().list_functions_with_set) {
+        if (config::dialect_policy().builtin.list_functions_with_set) {
             auto functions = shell->get_interpreter()->get_function_names();
             std::sort(functions.begin(), functions.end());
             for (const auto& name : functions) {
@@ -366,7 +367,8 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
         std::string normalized_key = normalize_option_key(option_name);
         bool inline_value = option_name.find('=') != std::string::npos;
 
-        if (config::dialect_policy().reject_errexit_severity && normalized_key.rfind("errexit_severity", 0) == 0) {
+        if (config::dialect_policy().builtin.reject_errexit_severity &&
+            normalized_key.rfind("errexit_severity", 0) == 0) {
             return report_invalid_option(option_name);
         }
         if (config::is_posix_mode()) {
@@ -434,8 +436,8 @@ int set_command(const std::vector<std::string>& args, Shell* shell) {
                              {}});
                 return 2;
             }
-            if (!config::dialect_policy().reject_errexit_severity && !arg.empty() && arg[0] == '-' &&
-                handle_long_errexit_severity(args, i, shell, changes)) {
+            if (!config::dialect_policy().builtin.reject_errexit_severity && !arg.empty() &&
+                arg[0] == '-' && handle_long_errexit_severity(args, i, shell, changes)) {
                 continue;
             }
 
@@ -530,9 +532,10 @@ int shift_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    const bool zsh = config::dialect_policy().arithmetic_shift;
+    const bool zsh = config::dialect_policy().builtin.arithmetic_shift;
     const auto reject = [&](const std::string& message, int status) {
-        if (!config::dialect_policy().quiet_shift || shell->get_shell_option(ShellOption::ShiftVerbose)) {
+        if (!config::dialect_policy().builtin.quiet_shift ||
+            shell->get_shell_option(ShellOption::ShiftVerbose)) {
             print_error({ErrorType::INVALID_ARGUMENT, "shift", message, {}});
         }
         return status;

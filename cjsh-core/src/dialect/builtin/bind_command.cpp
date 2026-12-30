@@ -45,10 +45,10 @@
 #include <utility>
 #include <vector>
 
-#include "extension_commands.h"
 #include "builtin_help.h"
 #include "cjsh_completions.h"
 #include "error_out.h"
+#include "extension_commands.h"
 #include "interpreter.h"
 #include "isocline/isocline.h"
 #include "keybindings.h"

@@ -767,6 +767,19 @@ def check_registry(binary, enabled, check):
         if name not in selectors:
             raise AssertionError(f"missing selector {name} in {selectors!r}")
         check("select a configured dialect", STATUS, name + "\n", name)
+        if name not in PROBES:
+            check("restore the caller after a new dialect block",
+                  f"cjshopt dialect {name} {{ {STATUS}; }}; {STATUS}", f"{name}\n{default}\n", default)
+            check("retain the new dialect for a function",
+                  f"cjshopt dialect eval {name} 'later() {{ {STATUS}; }}'; later; {STATUS}",
+                  f"{name}\n{default}\n", default)
+    for alias in set(selectors).difference(enabled):
+        selected = run(binary, [*flags, "--dialect", alias], STATUS)
+        if selected[0] or selected[1].rstrip() not in enabled or selected[2]:
+            raise AssertionError(f"cannot resolve alias {alias}: {selected!r}")
+        invoked = run(binary, flags, STATUS, argv0=alias)
+        if invoked != selected:
+            raise AssertionError(f"invoking {alias} gave {invoked!r}, expected {selected!r}")
     for name in set(PROBES).difference(enabled):
         if name in help_text.split() or name in selectors:
             raise AssertionError(f"help still mentions disabled dialect {name}")

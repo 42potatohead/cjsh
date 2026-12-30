@@ -59,11 +59,12 @@ const AssociativeArray* VariableManager::module_table(const std::string& name) c
 }
 
 std::optional<std::string> VariableManager::module_table_value(const std::string& name,
-                                                            const std::string& key) const {
+                                                               const std::string& key) const {
     return shell->dialect_modules().table_value(*this, name, key);
 }
 
 bool VariableManager::write_module_table(const std::string& name, const std::string& key,
-                                      const std::optional<std::string>& value, bool append) {
+                                         const std::optional<std::string>& value,
+                                         bool append) const {
     return shell->dialect_modules().write_table(*this, name, key, value, append);
 }

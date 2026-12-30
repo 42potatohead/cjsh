@@ -45,12 +45,12 @@
 #include <system_error>
 #include <utility>
 
+#include <vector>
 #include "dialect_services.h"
 #include "error_out.h"
-#include "string_utils.h"
-#include <vector>
 #include "interpreter_error.h"
 #include "parser_utils.h"
+#include "string_utils.h"
 
 namespace {
 
@@ -1023,7 +1023,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::primary(unsigned depth, Op prefi
 }
 
 ArithmeticEvaluator::Value ArithmeticEvaluator::call_function(unsigned depth,
-                                                             std::string_view name) {
+                                                              std::string_view name) {
     auto* modules = floating_->modules;
     std::vector<Value> args;
     std::string argument;

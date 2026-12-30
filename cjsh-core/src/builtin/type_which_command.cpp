@@ -113,7 +113,7 @@ std::optional<std::set<char>> lookup_flags(const std::vector<std::string>& args,
 
 int type_command(const std::vector<std::string>& args, Shell* shell) {
     const bool whence = args.front() == "whence";
-    const bool zsh = config::dialect_policy().whence_options;
+    const bool zsh = config::dialect_policy().builtin.whence_options;
 
     if (!whence && !zsh &&
         builtin_handle_help(args, {"Usage: type [-afptP] NAME [NAME ...]",
@@ -138,7 +138,7 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
     const bool command = cmd == "command";
     const bool whence = cmd == "whence";
 
-    const bool zsh = config::dialect_policy().whence_options;
+    const bool zsh = config::dialect_policy().builtin.whence_options;
     if (first >= args.size()) {
         return zsh ? 1 : 0;
     }
@@ -160,8 +160,9 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
         const auto resolution = command_lookup::resolve_command(name, shell);
         const auto global = shell->dialect_state.global_aliases.find(name);
         const bool global_alias = zsh && global != shell->dialect_state.global_aliases.end();
-        const auto* suffix =
-            zsh && !global_alias && !resolution.has_alias ? shell->dialect_state.suffix_alias(name) : nullptr;
+        const auto* suffix = zsh && !global_alias && !resolution.has_alias
+                                 ? shell->dialect_state.suffix_alias(name)
+                                 : nullptr;
         bool found = false;
 
         // Report one kind. The result is true when the search for this name stops.
@@ -241,7 +242,7 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
                     auto origin = interpreter->function_source(name);
                     if (origin == interpreter->get_variable_value("0")) {
                         if (config::execute_command) {
-                            origin = "zsh";
+                            origin = config::shell_dialect_name();
                         } else if (config::commands_from_stdin) {
                             origin.clear();
                         }
@@ -300,7 +301,7 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
             if (path.empty()) {
                 return;
             }
-            if ((command && !zsh && !config::dialect_policy().command_any_match)) {
+            if ((command && !zsh && !config::dialect_policy().builtin.command_any_match)) {
                 path = cjsh_filesystem::absolute_command_path(path);
             }
             if (!quiet) {
@@ -347,13 +348,14 @@ int describe_commands(const std::vector<std::string>& args, Shell* shell, size_t
             status = 1;
         }
     }
-    return (command && config::dialect_policy().command_any_match && any_found) || (zsh && all && terse && any_found)
+    return (command && config::dialect_policy().builtin.command_any_match && any_found) ||
+                   (zsh && all && terse && any_found)
                ? 0
                : status;
 }
 
 int which_command(const std::vector<std::string>& args, Shell* shell) {
-    if (config::dialect_policy().whence_options) {
+    if (config::dialect_policy().builtin.whence_options) {
         return type_command(args, shell);
     }
     if (builtin_handle_help(args,

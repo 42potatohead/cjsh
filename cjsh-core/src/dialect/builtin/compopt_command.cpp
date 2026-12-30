@@ -35,10 +35,10 @@
 #include <utility>
 #include <vector>
 
-#include "extension_commands.h"
 #include "builtin_help.h"
 #include "compspec.h"
 #include "error_out.h"
+#include "extension_commands.h"
 
 namespace {
 
@@ -176,7 +176,8 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
     auto& reg = programmable_completion::completion_registry();
     int status = 0;
 
-    auto handle_special = [&](std::optional<programmable_completion::CompSpec>& slot, const char* flag) {
+    auto handle_special = [&](std::optional<programmable_completion::CompSpec>& slot,
+                              const char* flag) {
         if (!slot.has_value()) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "compopt",

@@ -236,7 +236,7 @@ int ShellScriptInterpreter::stop_failed_expansion(int status) {
         list_abort_ = true;
         input_stop_depth = active_input_depth_;
         // In Zsh, eval and source report their own status only in the process that read the input.
-        if (config::dialect_policy().source_error_context && input_pid_ == getpid()) {
+        if (config::dialect_policy().errors.source_error_context && input_pid_ == getpid()) {
             return input_from_file_ ? 126 : 1;
         }
         return status;
@@ -259,7 +259,8 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             break;
         case InterpreterError::Kind::Nounset:
         case InterpreterError::Kind::Parameter:
-            if (config::dialect_policy().stop_failed_expansion && kind == InterpreterError::Kind::Nounset) {
+            if (config::dialect_policy().execution.stop_failed_expansion &&
+                kind == InterpreterError::Kind::Nounset) {
                 status = stop_failed_expansion();
                 break;
             }
@@ -276,7 +277,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             break;
         case InterpreterError::Kind::Arithmetic:
             is_arithmetic = true;
-            if (config::dialect_policy().stop_failed_expansion) {
+            if (config::dialect_policy().execution.stop_failed_expansion) {
                 status = stop_failed_expansion();
                 break;
             }
@@ -291,9 +292,9 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             break;
         case InterpreterError::Kind::GlobNoMatch:
             status = 1;
-            if (config::dialect_policy().assignment_failure_aborts_list) {
+            if (config::dialect_policy().execution.assignment_failure_aborts_list) {
                 list_abort_ = true;
-            } else if (config::dialect_policy().stop_failed_expansion) {
+            } else if (config::dialect_policy().execution.stop_failed_expansion) {
                 status = stop_failed_expansion();
             }
             break;
@@ -473,7 +474,7 @@ int ShellScriptInterpreter::execute_function_call(
     std::optional<Shell::EmulationScope> emulation;
     std::optional<LocalTrapScope> traps;
     const auto& profile = config::active_profile();
-    if (profile.policy.trace_redirections) {
+    if (profile.policy.execution.trace_redirections) {
         trace.emplace(shell->dialect_state.trace, DialectState::Trace{});
     }
     if (profile.options) {
@@ -482,7 +483,7 @@ int ShellScriptInterpreter::execute_function_call(
     if (function_definition->traced) {
         shell->set_shell_option(ShellOption::Xtrace, true);
     }
-    if (profile.policy.scoped_traps) {
+    if (profile.policy.execution.scoped_traps) {
         traps.emplace();
     }
     const auto saved_tail_exec = std::exchange(tail_context_, TailContext::None);
@@ -496,7 +497,7 @@ int ShellScriptInterpreter::execute_function_call(
     } restore_loop_depth{loop_depth, std::exchange(loop_depth, 0)};
 
     variable_manager.push_scope();
-    if (config::dialect_policy().local_getopts) {
+    if (config::dialect_policy().builtin.local_getopts) {
         variable_manager.set_local_variable("OPTIND", "1");
         (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
     }
@@ -522,18 +523,20 @@ int ShellScriptInterpreter::execute_function_call(
     int exit_code;
     {
         const flags::ScopedParameterZero parameter_zero(
-            function.first,
-            (config::dialect_policy().function_arg_zero && shell->get_shell_option(ShellOption::FunctionArgZero)));
+            function.first, (config::dialect_policy().execution.function_arg_zero &&
+                             shell->get_shell_option(ShellOption::FunctionArgZero)));
         flags::ScopedPositionalParameters positional_params(std::move(parameters));
         const auto& definition = *function_definition;
         const auto& tree = *definition.tree_list;
         const auto& body = tree.items.front().and_or.pipelines.front().commands.front();
         // The braces that define a Zsh function do not run an extra DEBUG trap.
-        const bool group = config::dialect_policy().multiline_functions && body.kind == syntax::CommandKind::Group &&
-                           body.lists.size() == 1 && body.redirections.empty();
-        exit_code = execute_tree_list(
-            group ? body.lists.front() : tree, *definition.tree_source, 0,
-            config::dialect_policy().function_relative_lines ? definition.header_lines : definition.tree_line);
+        const bool group = config::dialect_policy().execution.multiline_functions &&
+                           body.kind == syntax::CommandKind::Group && body.lists.size() == 1 &&
+                           body.redirections.empty();
+        exit_code = execute_tree_list(group ? body.lists.front() : tree, *definition.tree_source, 0,
+                                      config::dialect_policy().execution.function_relative_lines
+                                          ? definition.header_lines
+                                          : definition.tree_line);
 
         if (auto returned = control_flow.consume_return()) {
             exit_code = *returned;
@@ -569,11 +572,13 @@ int ShellScriptInterpreter::assign_array_values(
     bool append, bool external_prefix) {
     const int status = pending_assignment_exit_status.value_or(0);
     pending_assignment_exit_status.reset();
-    const bool subscript = config::dialect_policy().dense_arrays && name.find('[') != std::string::npos;
+    const bool subscript =
+        config::dialect_policy().variables.dense_arrays && name.find('[') != std::string::npos;
     if (!readonly_manager_can_assign(name, "assignment") ||
         (subscript &&
          !readonly_manager_can_assign(variable_manager.write_target_name(name), "assignment"))) {
-        list_abort_ = list_abort_ || config::dialect_policy().assignment_failure_aborts_list;
+        list_abort_ =
+            list_abort_ || config::dialect_policy().execution.assignment_failure_aborts_list;
         return external_prefix ? 1 : cjsh_env::readonly_assignment_exit();
     }
     if (!subscript && !is_valid_identifier(name) && !config::is_numeric_positional(name)) {
@@ -726,7 +731,7 @@ int ShellScriptInterpreter::with_tree_command(size_t line, cjsh::FunctionRef<int
 // wire arithmetic reads and writes to live variable scope. assignments update an
 // existing local binding first; POSIX readonly failures become expansion errors.
 std::string ShellScriptInterpreter::format_decimal(double value, bool fixed, int precision) {
-    const bool zsh = config::dialect_policy().floating_arithmetic;
+    const bool zsh = config::dialect_policy().expansion.floating_arithmetic;
     if (std::isnan(value)) {
         return zsh ? "NaN" : "nan";
     }
@@ -921,7 +926,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
     };
 
     ArithmeticEvaluator evaluator(this, read_var, write_var, resolve_target);
-    if (!config::dialect_policy().floating_arithmetic) {
+    if (!config::dialect_policy().expansion.floating_arithmetic) {
         return evaluator.evaluate(expr);
     }
     ArithmeticEvaluator::FloatingPoint floating;
@@ -937,7 +942,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         if (readonly_manager_is(target)) {
             throw ArithmeticError(target + ": readonly variable");
         }
-        if (config::dialect_policy().floating_arithmetic && is_valid_identifier(target) &&
+        if (config::dialect_policy().expansion.floating_arithmetic && is_valid_identifier(target) &&
             !variable_manager.variable_is_set(target)) {
             variable_manager.set_variable_attribute(target, VariableManager::AttrFloat, true,
                                                     variable_manager.is_local_variable(target),
@@ -1114,7 +1119,8 @@ std::pair<long long, long long> ShellScriptInterpreter::zsh_subscript(
 
 bool ShellScriptInterpreter::match_pattern(const std::string& text, const std::string& pattern,
                                            bool top_level_alternatives) {
-    if (!config::dialect_policy().extended_patterns || pattern.find("(#") == std::string::npos) {
+    if (!config::dialect_policy().expansion.extended_patterns ||
+        pattern.find("(#") == std::string::npos) {
         return pattern_matcher.matches_pattern(text, pattern, top_level_alternatives);
     }
     PatternMatcher::Captures captures;
@@ -1418,13 +1424,13 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
                "\n}";
     }
     const auto& body = it->second->tree_list->items.front().and_or.pipelines.front().commands;
-    return syntax::print_function(
-        config::dialect_policy().quote_function_names ? cjsh_env::quote_reusable_value(name) : name, body.front(),
-        *it->second->tree_source, it->second->traced);
+    return syntax::print_function(config::dialect_policy().execution.quote_function_names
+                                      ? cjsh_env::quote_reusable_value(name)
+                                      : name,
+                                  body.front(), *it->second->tree_source, it->second->traced);
 }
 
-std::optional<std::string> ShellScriptInterpreter::function_body(
-    const std::string& name) const {
+std::optional<std::string> ShellScriptInterpreter::function_body(const std::string& name) const {
     const auto it = functions.find(name);
     if (it == functions.end() || !it->second || !it->second->tree_source) {
         return std::nullopt;

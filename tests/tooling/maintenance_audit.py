@@ -47,7 +47,7 @@ INCLUDE_PATTERN = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', re.MULTILINE
 BUILTIN_REGISTRY_PATTERN = re.compile(
     r"array<BuiltinEntry,\s*(\d+)>\s+kBuiltins\s*=\s*\{\{(.*?)\}\};", re.DOTALL
 )
-BUILTIN_NAME_PATTERN = re.compile(r'^\s*\{"([^"]+)"', re.MULTILINE)
+BUILTIN_NAME_PATTERN = re.compile(r'^\s*\{"([^"\s]+)"', re.MULTILINE)
 YAML_KEY_PATTERN = re.compile(r'^"([^"]+)":\s*\[', re.MULTILINE)
 CHANGELOG_RELEASE_PATTERN = re.compile(
     r"^## \[([0-9][^\]]*)\] - (\d{4}-\d{2}-\d{2})$", re.MULTILINE

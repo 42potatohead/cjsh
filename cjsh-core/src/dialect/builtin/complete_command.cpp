@@ -31,16 +31,16 @@
 #include <string>
 #include <vector>
 
-#include "extension_commands.h"
 #include "builtin_help.h"
 #include "compspec.h"
 #include "error_out.h"
+#include "extension_commands.h"
 #include "shell_dialect.h"
 
 namespace {
 
-std::string format_compspec(const programmable_completion::CompSpec& spec, const std::string& target,
-                            const char* special_flag = nullptr) {
+std::string format_compspec(const programmable_completion::CompSpec& spec,
+                            const std::string& target, const char* special_flag = nullptr) {
     std::string line = "complete";
     for (const char* opt : programmable_completion::kCompOptNames) {
         if (std::find(spec.options.begin(), spec.options.end(), opt) != spec.options.end()) {

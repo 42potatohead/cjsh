@@ -31,9 +31,9 @@
 #include <string>
 #include <vector>
 
-#include "extension_commands.h"
 #include "builtin_help.h"
 #include "error_out.h"
+#include "extension_commands.h"
 #include "interpreter.h"
 #include "numeric_utils.h"
 #include "shell.h"

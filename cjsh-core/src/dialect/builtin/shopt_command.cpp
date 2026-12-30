@@ -35,8 +35,8 @@
 #include <string_view>
 #include <vector>
 
-#include "extension_commands.h"
 #include "builtin_help.h"
+#include "extension_commands.h"
 #include "shell.h"
 #include "shell_dialect.h"
 

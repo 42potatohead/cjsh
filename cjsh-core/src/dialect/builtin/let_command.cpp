@@ -31,9 +31,9 @@
 #include <vector>
 
 #include "arithmetic_evaluator.h"
-#include "extension_commands.h"
 #include "builtin_help.h"
 #include "error_out.h"
+#include "extension_commands.h"
 #include "interpreter.h"
 #include "shell.h"
 

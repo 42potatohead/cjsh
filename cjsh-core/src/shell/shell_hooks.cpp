@@ -113,7 +113,8 @@ void Shell::clear_hooks(HookType hook_type) {
     hooks[to_index(hook_type)].clear();
 }
 
-int Shell::execute_dialect_hooks(const std::string& event, const std::vector<std::string>& arguments) {
+int Shell::execute_dialect_hooks(const std::string& event,
+                                 const std::vector<std::string>& arguments) {
     const auto* suffix = config::active_profile().hooks.array_suffix;
     if (!interpreter) {
         return 0;

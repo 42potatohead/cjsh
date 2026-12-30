@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 REGISTRY = Path("cjsh-core/src/builtin/cjshopt/cjshopt_registry.cpp")
-DIALECTS = Path("cjsh-core/src")
+DIALECTS = Path("cjsh-core/src/dialect/modules")
 
 # These defaults live outside the help strings.
 DEFAULTS = {

@@ -34,8 +34,8 @@
 #include <string_view>
 
 #include "dialect.h"
-#include "dialect_profile.h"
 #include "dialect_headers.inc"
+#include "dialect_profile.h"
 
 namespace config {
 

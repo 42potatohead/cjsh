@@ -46,6 +46,14 @@ constexpr unsigned kFlagFirstBoot = 1U << 2U;
 constexpr unsigned kFlagCjshopt = 1U << 3U;
 constexpr unsigned kFlagNoSpecialAbort = 1U << 4U;
 constexpr unsigned kFlagPosixCustomReject = 1U << 5U;
+// Only the original handlers can use the shortcuts in the executor.
+constexpr unsigned kFlagFastStandalone = 1U << 6U;
+constexpr unsigned kFlagLeaf = 1U << 7U;
+constexpr unsigned kFlagCommandPrefix = 1U << 8U;
+constexpr unsigned kFlagExec = 1U << 9U;
+constexpr unsigned kFlagTrap = 1U << 10U;
+
+bool builtin_has_flag(std::string_view name, unsigned flag);
 
 using BuiltinHandler = int (*)(Built_ins&, const std::vector<std::string>&);
 

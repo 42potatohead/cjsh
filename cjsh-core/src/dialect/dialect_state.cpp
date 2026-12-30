@@ -97,12 +97,14 @@ DialectState::Location DialectState::definition_location(std::string_view file, 
             return {it->source.file, offset + line + 1};
         }
     }
-    return {file.empty() && config::execute_command ? config::shell_dialect_name() : std::string(file), offset + line + 1};
+    return {
+        file.empty() && config::execute_command ? config::shell_dialect_name() : std::string(file),
+        offset + line + 1};
 }
 
 DialectEvaluation::DialectEvaluation(std::string_view context, std::string_view name,
-                             std::string_view source, size_t line) {
-    if (!config::dialect_policy().evaluation_stack || !shell || context.empty()) {
+                                     std::string_view source, size_t line) {
+    if (!config::dialect_policy().execution.evaluation_stack || !shell || context.empty()) {
         return;
     }
     owner_ = &shell->dialect_state;
@@ -123,7 +125,9 @@ DialectEvaluation::DialectEvaluation(std::string_view context, std::string_view 
         } else {
             const auto& script = shell->get_interpreter()->get_error_source();
             const auto& caller = context == "file" ? script : cjsh_env::env_vars()["0"];
-            frame.caller = {context == "file" && caller.empty() ? config::shell_dialect_name() : caller, call_line};
+            frame.caller = {
+                context == "file" && caller.empty() ? config::shell_dialect_name() : caller,
+                call_line};
             frame.call_file = frame.caller;
         }
         if (context == "eval") {

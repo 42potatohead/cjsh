@@ -28,8 +28,11 @@
 
 #include "dialect_options.h"
 
+#include <array>
 #include <cstddef>
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "shell.h"
 #include "shell_dialect.h"
@@ -221,7 +224,8 @@ Shell::EmulationScope::~EmulationScope() {
             owner.explicit_shell_options[index] = explicit_values[index];
         }
         if (config::active_profile().options == &mapping) {
-            config::extglob_enabled = owner.get_shell_option(config::dialect_policy().extended_glob_option);
+            config::extglob_enabled =
+                owner.get_shell_option(config::dialect_policy().expansion.extended_glob_option);
         }
     } else {
         for (auto option :

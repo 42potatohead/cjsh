@@ -940,9 +940,9 @@ std::string AliasExpander::run(const std::string& source, std::string* error) {
 }  // namespace
 
 bool Parser::has_aliases() const {
-    return !aliases.empty() ||
-           (shell && config::dialect_policy().extended_aliases &&
-            (!shell->dialect_state.global_aliases.empty() || !shell->dialect_state.suffix_aliases.empty()));
+    return !aliases.empty() || (shell && config::dialect_policy().builtin.extended_aliases &&
+                                (!shell->dialect_state.global_aliases.empty() ||
+                                 !shell->dialect_state.suffix_aliases.empty()));
 }
 
 std::string Parser::expand_aliases(const std::string& source, bool require_option,
@@ -952,14 +952,17 @@ std::string Parser::expand_aliases(const std::string& source, bool require_optio
         return source;
     }
     // The compatibility dialects read aliases in substitutions when the body runs.
-    return AliasExpander(
-               aliases, syntax::current_grammar_rules(), config::dialect_policy().expand_command_aliases,
-               shell && config::dialect_policy().extended_aliases ? &shell->dialect_state : nullptr,
-               shell && config::dialect_policy().extended_aliases && shell->get_shell_option(ShellOption::PosixAliases))
-        .run(source,
-             shell && config::dialect_policy().extended_aliases && !shell->get_shell_option(ShellOption::AliasFuncDef)
-                 ? error
-                 : nullptr);
+    return AliasExpander(aliases, syntax::current_grammar_rules(),
+                         config::dialect_policy().expansion.expand_command_aliases,
+                         shell && config::dialect_policy().builtin.extended_aliases
+                             ? &shell->dialect_state
+                             : nullptr,
+                         shell && config::dialect_policy().builtin.extended_aliases &&
+                             shell->get_shell_option(ShellOption::PosixAliases))
+        .run(source, shell && config::dialect_policy().builtin.extended_aliases &&
+                             !shell->get_shell_option(ShellOption::AliasFuncDef)
+                         ? error
+                         : nullptr);
 }
 
 void Parser::expand_env_vars(std::string& arg, const PromptLiterals* literals) {

@@ -39,10 +39,10 @@
 #include <string>
 #include <vector>
 
-#include "extension_commands.h"
 #include "builtin_help.h"
 #include "cjsh_filesystem.h"
 #include "error_out.h"
+#include "extension_commands.h"
 #include "interpreter.h"
 #include "numeric_utils.h"
 #include "parser_utils.h"

@@ -64,7 +64,9 @@ struct FunctionSource {
     bool initialize = false;
 };
 using FunctionLoader = std::optional<FunctionSource> (*)(const VariableManager& variables,
-                    const std::string& name, const std::string& path, const std::string& flags);
+                                                         const std::string& name,
+                                                         const std::string& path,
+                                                         const std::string& flags);
 
 struct FunctionDefinition {
     FunctionLoader loader = nullptr;

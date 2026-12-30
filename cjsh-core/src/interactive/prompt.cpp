@@ -64,7 +64,6 @@
 #include "keycodes.h"
 #include "numeric_utils.h"
 #include "parser.h"
-#include "parser_utils.h"
 #include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -1323,7 +1322,7 @@ static std::optional<std::string> prompt_callback(const std::string& text) {
 }
 
 static std::string dialect_editor_prompt(const std::string& text) {
-    const auto expanded = config::active_profile().decode_prompt(text,true);
+    const auto expanded = config::active_profile().decode_prompt(text, true);
     std::string result;
     result.reserve(expanded.size());
     for (size_t i = 0; i < expanded.size(); ++i) {
@@ -1422,9 +1421,10 @@ std::string render_trace_prompt() {
         return config::active_profile().decode_prompt(get_ps("PS4", ""), false);
     }
     std::string text = expand_prompt_string(get_ps("PS4", ""), PromptContext::Trace);
-    const size_t depth = (config::active_profile().prompt_callback != nullptr) && shell && shell->get_interpreter()
-                             ? shell->get_interpreter()->trace_indirection_depth()
-                             : 0;
+    const size_t depth =
+        (config::active_profile().prompt_callback != nullptr) && shell && shell->get_interpreter()
+            ? shell->get_interpreter()->trace_indirection_depth()
+            : 0;
     if (depth == 0 || text.empty()) {
         return text;
     }
@@ -1444,7 +1444,7 @@ void write_trace_line(std::string_view text) {
     // One write keeps each trace line whole when other processes write to the same file.
     std::string line = render_trace_prompt();
     int output = STDERR_FILENO;
-    if (config::dialect_policy().trace_redirections && shell) {
+    if (config::dialect_policy().execution.trace_redirections && shell) {
         auto& trace = shell->dialect_state.trace;
         output = trace.output;
         // The first command of a substitution inherits the partial assignment.
@@ -1507,10 +1507,11 @@ std::string render_secondary_prompt() {
         return *callback;
     }
     std::vector<ShellScriptInterpreter::PromptExpansion> expansions;
-    const bool expand_ps2 =
-        !config::secure_mode &&
-        (!(config::active_profile().prompt_callback != nullptr) || (shell && shell->get_shell_option(ShellOption::Promptvars))) &&
-        ps2.find_first_of("$`") != std::string::npos && shell && shell->get_interpreter();
+    const bool expand_ps2 = !config::secure_mode &&
+                            (!(config::active_profile().prompt_callback != nullptr) ||
+                             (shell && shell->get_shell_option(ShellOption::Promptvars))) &&
+                            ps2.find_first_of("$`") != std::string::npos && shell &&
+                            shell->get_interpreter();
     if (expand_ps2) {
         expansions = shell->get_interpreter()->expand_prompt(ps2);
     }

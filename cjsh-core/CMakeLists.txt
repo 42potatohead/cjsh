@@ -50,6 +50,8 @@ foreach(header IN LISTS CJSH_ALL_HEADERS)
     get_filename_component(directory "${header}" DIRECTORY)
     list(APPEND CJSH_INCLUDE_DIRS "${directory}")
 endforeach()
+# Keep module headers private. A module can use the same file names as another module.
+list(FILTER CJSH_INCLUDE_DIRS EXCLUDE REGEX "/src/dialect/modules(/|$)")
 list(REMOVE_DUPLICATES CJSH_INCLUDE_DIRS)
 
 add_library(cjsh_core STATIC)

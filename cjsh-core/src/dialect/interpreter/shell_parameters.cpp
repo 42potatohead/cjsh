@@ -32,7 +32,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -41,14 +40,10 @@
 
 #include "builtin.h"
 #include "dialect_profile.h"
-#include "exec.h"
-#include "flags.h"
 #include "interpreter.h"
-#include "pipeline_status_utils.h"
 #include "shell.h"
 #include "shell_dialect.h"
 #include "shell_env.h"
-#include "string_utils.h"
 #include "variable_manager.h"
 
 const std::vector<std::string_view>& VariableManager::dynamic_names() {
@@ -187,5 +182,5 @@ bool config::readonly_shell_parameter(std::string_view name) {
 }
 
 constexpr config::DialectParameters config::shell_parameters{
-    dynamic, has_scalar, read_scalar, has_array, read_array, assignable, requires_elements,
-    nullptr, "BASH_COMMAND", "BASH_SUBSHELL"};
+    dynamic,           has_scalar, read_scalar,    has_array,       read_array, assignable,
+    requires_elements, nullptr,    "BASH_COMMAND", "BASH_SUBSHELL", {}};

@@ -113,7 +113,8 @@ void VariableManager::set_variable_attribute(const std::string& name, std::uint1
     if (bits == AttrNone) {
         attrs_map->erase(name);
     }
-    if (enable && config::dialect_policy().typeset_attributes && (mask & AttrUnique) != 0) {
+    if (enable && config::dialect_policy().variables.typeset_attributes &&
+        (mask & AttrUnique) != 0) {
         const size_t frame =
             local_scope && !force_global ? find_local_frame(name) : local_variable_stack.size();
         if (frame < local_variable_stack.size() && !parameter_local(name)) {
@@ -200,7 +201,8 @@ std::string VariableManager::transform_scalar(const std::string& name, size_t fr
     std::optional<double> number;
     int base = 0;
     auto text = transform_assigned_value(name, frame, current, value, append, &number, &base);
-    const bool infer_width = config::dialect_policy().typeset_attributes && !text.empty() &&
+    const bool infer_width = config::dialect_policy().variables.typeset_attributes &&
+                             !text.empty() &&
                              (attributes_for_frame(name, frame) & AttrJustify) != 0;
     if (number || base || infer_width) {
         auto& values =
@@ -285,7 +287,8 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
                 result = size;
             }
         }
-        if (result <= 0 && config::dialect_policy().typeset_attributes && !(attrs & AttrOrdinary)) {
+        if (result <= 0 && config::dialect_policy().variables.typeset_attributes &&
+            !(attrs & AttrOrdinary)) {
             if (name == "HISTSIZE") {
                 result = 1;
             } else if (name == "SAVEHIST") {
@@ -297,7 +300,7 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
         out = append ? (current + value) : value;
     }
     // Zsh stores the original spelling. Only scalar expansion and export change the case.
-    if (config::dialect_policy().typeset_attributes) {
+    if (config::dialect_policy().variables.typeset_attributes) {
         return out;
     }
     return apply_case(std::move(out), attrs);

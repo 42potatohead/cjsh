@@ -44,6 +44,7 @@
 #include "arithmetic_evaluator.h"
 #include "control_flow.h"
 #include "coproc_command.h"
+#include "dialect_syntax.h"
 #include "double_bracket_command.h"
 #include "error_out.h"
 #include "flags.h"
@@ -255,9 +256,10 @@ bool is_simple_case_literal_match(std::string_view value, std::string_view patte
         matched = true;
         return true;
     }
-    if (syntax::may_have_zsh_pattern(pattern) ||
+    if (syntax::may_have_extended_pattern(pattern) ||
         (!pattern.empty() &&
-         (pattern.front() == '~' || (pattern.front() == '=' && config::dialect_policy().equals_expansion))) ||
+         (pattern.front() == '~' ||
+          (pattern.front() == '=' && config::dialect_policy().expansion.equals_expansion))) ||
         pattern.find_first_of("\\'\"?[()|+@!") != std::string_view::npos) {
         return false;
     }
@@ -306,7 +308,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
             return std::string(text(i));
         }
         std::string expression;
-        if (!config::dialect_policy().regex_match_arrays) {
+        if (config::active_profile().regex.expand_tilde) {
             const auto tilde = tilde_prefix(word, source);
             if (const auto home = tilde ? tilde_home(*tilde, source) : std::nullopt) {
                 // The home directory is text, not an expression.
@@ -331,9 +333,8 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                                 part.kind == syntax::WordPartKind::DoubleQuoted ||
                                 part.kind == syntax::WordPartKind::DollarSingleQuoted ||
                                 part.kind == syntax::WordPartKind::Escape;
-            // Zsh keeps each operator active in quoted text.
             const std::string_view literal =
-                !quoted || config::dialect_policy().regex_match_arrays ? "" : "\\.^$|()[]{}*+?";
+                !quoted || !config::active_profile().regex.literal_quotes ? "" : "\\.^$|()[]{}*+?";
             std::string expanded;
             (void)expand_value_part(part, source, false, expanded);
             for (const char ch : expanded) {
@@ -377,7 +378,9 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                     config::extglob_enabled = saved;
                 }
             } extglob_guard{config::extglob_enabled};
-            config::extglob_enabled = !config::dialect_policy().regex_match_arrays || extglob_guard.saved;
+            config::extglob_enabled =
+                config::dialect_policy().expansion.implicit_condition_extglob ||
+                extglob_guard.saved;
             const auto pattern = expand_match_word(words[right_word], source, true, true);
             trace_with(pattern);
             const bool nocasematch =
@@ -402,7 +405,7 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
                        ? 0
                        : 1;
         } catch (const ArithmeticError& error) {
-            if (config::dialect_policy().extended_patterns) {
+            if (config::dialect_policy().expansion.extended_patterns) {
                 throw;
             }
             print_error({ErrorType::RUNTIME_ERROR, "[[", error.what(), {}});
@@ -482,7 +485,8 @@ int ShellScriptInterpreter::execute_conditional(const std::vector<syntax::Word>&
 int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                                              std::string_view source, size_t line) try {
     std::optional<JobSlotScope> job;
-    if (config::dialect_policy().array_conditions && (!command.lists.empty() || !command.items.empty())) {
+    if (config::dialect_policy().expansion.array_conditions &&
+        (!command.lists.empty() || !command.items.empty())) {
         job.emplace(command.kind == syntax::CommandKind::Group);
     }
     const auto compound_tail = std::exchange(tail_context_, TailContext::None);
@@ -502,7 +506,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
         if (tracks_command_text_ && !trap_manager_action_running()) {
             variable_manager.set_command_text(text());
         }
-        return config::dialect_policy().scoped_traps || run_debug_trap();
+        return config::dialect_policy().execution.scoped_traps || run_debug_trap();
     };
     const auto head = [&] { return syntax::print_command_head(command, source); };
     // Trace and announce the head of a loop or a case command.
@@ -895,7 +899,7 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             definition->header_lines = count_lines(source, command.span.begin, begin);
             definition->tree_line = line + definition->header_lines;
-            if (config::dialect_policy().multiline_functions) {
+            if (config::dialect_policy().execution.multiline_functions) {
                 auto location = shell->dialect_state.definition_location(error_source, line);
                 definition->defined_source = std::move(location.file);
                 definition->tree_line = location.line - 1 + definition->header_lines;
@@ -935,9 +939,10 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
                 }
             } catch (const ArithmeticError& error) {
                 print_error({ErrorType::RUNTIME_ERROR, "((", error.what(), {}});
-                return config::dialect_policy().loop_error_status_two ? 2 : 1;
+                return config::dialect_policy().builtin.loop_error_status_two ? 2 : 1;
             } catch (const InterpreterError& error) {
-                if (!config::dialect_policy().stop_failed_expansion || error.kind != InterpreterError::Kind::Nounset) {
+                if (!config::dialect_policy().execution.stop_failed_expansion ||
+                    error.kind != InterpreterError::Kind::Nounset) {
                     throw;
                 }
                 print_error({ErrorType::RUNTIME_ERROR, "((", error.what(), {}});

@@ -233,7 +233,8 @@ mkdocs serve --config-file docs/mkdocs.yml
 
 MkDocs reads release headings from `CHANGELOG.md`.
 It reads command help from each `builtin/` directory under `cjsh-core/src/`.
-When you add a builtin, add its example and exit status to `docs/hooks/builtin-examples.yml`.
+For a shared builtin, add its example and exit status to `docs/hooks/builtin-examples.yml`.
+For a dialect builtin, use `builtin/builtin-examples.yml` in that [module](cjsh-core/README.md#adding-a-dialect).
 If a new setting omits its default from the help text, add the default to `docs/hooks/options.py`.
 
 Run the [website tests](tests/docs/README.md) from the repository root.

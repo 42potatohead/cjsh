@@ -552,8 +552,23 @@ exec {shlex.quote(real_compiler)} "$@"
         else:
             self.assertEqual(definitions["CJSH_CXX_STANDARD"], "17")
 
+    def test_dialect_modules_are_independent(self) -> None:
+        source = self.source_dir / "cjsh-core/src"
+        modules = source / "dialect/modules"
+        headers = list(modules.glob("*/*_dialect.h"))
+        self.assertTrue(headers)
+        providers = {header.parent.name for header in headers}
+        for path in source.rglob("*"):
+            if path.suffix not in {".cpp", ".h"} or path.is_relative_to(modules):
+                continue
+            text = path.read_text(encoding="utf-8")
+            for include in re.findall(r'^#include "([^"]+)"', text, re.MULTILINE):
+                self.assertNotIn("dialect/modules/", include, str(path))
+            for selector in re.findall(r"ShellDialect::(\w+)", text):
+                self.assertNotIn(selector.lower(), providers, str(path))
+
     def test_dialect_sources_follow_selection(self) -> None:
-        source = self.source_dir / "cjsh-core" / "src"
+        source = self.source_dir / "cjsh-core/src/dialect/modules"
         for name in ("bash", "zsh"):
             if not (source / name).exists():
                 continue
@@ -564,12 +579,56 @@ exec {shlex.quote(real_compiler)} "$@"
                 entries = load_compile_commands_entries(build_dir)
                 sources = [Path(str(entry["file"])) for entry in entries]
                 self.assertTrue(any(path.is_relative_to(source / name) for path in sources))
-                for module in source.glob("*/*_dialect.h"):
-                    other = module.parent.name
-                    if module.stem != f"{other}_dialect" or other == name:
-                        continue
-                    self.assertFalse(any(path.is_relative_to(module.parent) for path in sources))
-                    self.assertNotIn(str(module.parent), " ".join(load_cpp_compile_arguments(build_dir)))
+                for path in sources:
+                    if path.is_relative_to(source):
+                        self.assertTrue(path.is_relative_to(source / name), str(path))
+                for arg in load_cpp_compile_arguments(build_dir):
+                    self.assertFalse(Path(arg.removeprefix("-I")).is_relative_to(source), arg)
+
+    def test_discover_and_remove_dialect(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cjsh-dialect-example-") as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            shutil.copyfile(self.source_dir / "CMakeLists.txt", source / "CMakeLists.txt")
+            for name in ("cmake", "cjsh-core", "cjsh-isocline"):
+                shutil.copytree(self.source_dir / name, source / name)
+            modules = source / "cjsh-core/src/dialect/modules"
+            module = Path(tempfile.mkdtemp(prefix="probe_", dir=modules))
+            name = module.name
+            selector = "ShellDialect::" + name.capitalize()
+            profile = name + "_dialect"
+            (module / f"{profile}.h").write_text(
+                '#pragma once\n#include "dialect_profile.h"\nnamespace config {\n'
+                f'inline constexpr DialectProfile {profile}{{\n'
+                f'    {selector}, "{name}", "Probe", "Use the test dialect", "{name}-sh"}};\n}}\n',
+                encoding="utf-8",
+            )
+            implementation = module / "probe.cpp"
+            implementation.write_text(
+                '#include "dialect_registry.h"\n'
+                f'static_assert(config::dialect_profile(config::{selector}).id == config::{selector});\n',
+                encoding="utf-8",
+            )
+            build = configure_cmake(source, [*generator_args(), "-DCJSH_BUILD_TESTS=OFF"], parent_dir=root)
+            registry = build / "modules/cjsh-core/include/dialect_profiles.inc"
+            self.assertIn(f"{profile},", registry.read_text())
+            commands = [entry for entry in load_compile_commands_entries(build)
+                        if entry["file"] == str(implementation)]
+            self.assertTrue(commands)
+            # Compile only the probe with the same flags as the rest of the shell.
+            command = commands[0]
+            subprocess.run(parse_compile_arguments(command), cwd=command["directory"], check=True, timeout=90)
+            shutil.rmtree(module)
+            subprocess.run(["cmake", "-S", str(source), "-B", str(build)],
+                           check=True, capture_output=True, timeout=60)
+            self.assertNotIn(f"{profile},", registry.read_text())
+            self.assertNotIn(str(implementation), [item["file"] for item in load_compile_commands_entries(build)])
+
+    def test_reject_empty_dialect_selection(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cjsh-dialects-") as directory:
+            with self.assertRaisesRegex(AssertionError, "Select at least one shell dialect"):
+                self.configure_project(["-DCJSH_DIALECTS="], parent_dir=Path(directory))
 
     def test_reject_unknown_dialect(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cjsh-dialects-") as directory:

@@ -597,8 +597,8 @@ const programmable_completion::CompSpec* lookup_completion_spec(
 }  // namespace
 
 ProgrammableCompletionResult try_programmable_completion(Shell* shell, const std::string& line,
-                                                              size_t cursor_pos, bool is_empty_line,
-                                                              bool is_command_pos) {
+                                                         size_t cursor_pos, bool is_empty_line,
+                                                         bool is_command_pos) {
     ProgrammableCompletionResult result;
     if (shell == nullptr || shell->get_interpreter() == nullptr ||
         config::is_session_posix_mode()) {
@@ -677,9 +677,10 @@ ProgrammableCompletionResult try_programmable_completion(Shell* shell, const std
         result.plusdirs = programmable_completion::spec_has_option(active_spec, "plusdirs");
         result.nosort = programmable_completion::spec_has_option(active_spec, "nosort");
         result.replace_len = clamped_cursor >= cur_start ? (clamped_cursor - cur_start) : 0;
-        result.fallback_default = result.candidates.empty() &&
-                                  (programmable_completion::spec_has_option(active_spec, "default") ||
-                                   programmable_completion::spec_has_option(active_spec, "bashdefault"));
+        result.fallback_default =
+            result.candidates.empty() &&
+            (programmable_completion::spec_has_option(active_spec, "default") ||
+             programmable_completion::spec_has_option(active_spec, "bashdefault"));
 
         if (!result.nosort && result.candidates.size() > 1) {
             std::sort(result.candidates.begin(), result.candidates.end());

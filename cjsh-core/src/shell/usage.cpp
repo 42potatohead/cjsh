@@ -80,7 +80,9 @@ std::string get_usage() {
         << "      --no-history-expansion Disable history expansion (!commands)\n"
         << "      --no-history           Disable history recording (also disables history "
            "expansion)\n"
-        << "  -W, --no-sh-warning       Suppress the sh invocation warning\n"
+        << (config::posix_selector
+                ? "  -W, --no-sh-warning       Suppress the sh invocation warning\n"
+                : "")
         << "\n"
         << "Display Options:\n"
         << "  -L, --no-titleline         Disable title line on startup\n"

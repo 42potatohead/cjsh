@@ -153,11 +153,13 @@ void sync_pipestatus_for_transition(ShellDialect previous, ShellDialect next) {
     auto& vm = shell->get_interpreter()->get_variable_manager();
     const auto& from = dialect_policy(previous);
     const auto& to = dialect_policy(next);
-    if (from.supplies_pipestatus && !to.supplies_pipestatus && vm.pipestatus_from_executor()) {
+    if (from.variables.supplies_pipestatus && !to.variables.supplies_pipestatus &&
+        vm.pipestatus_from_executor()) {
         vm.set_pipeline_status_array({});
     }
-    if (to.supplies_pipestatus &&
-        (!from.supplies_pipestatus || from.pipestatus_array != to.pipestatus_array) &&
+    if (to.variables.supplies_pipestatus &&
+        (!from.variables.supplies_pipestatus ||
+         from.variables.pipestatus_array != to.variables.pipestatus_array) &&
         vm.pipestatus_from_executor()) {
         pipeline_status_utils::apply_execution_status_env(pipeline_status_utils::last_status(),
                                                           shell->executor.get());
@@ -172,13 +174,14 @@ DialectSelection& active_selection() {
 }  // namespace
 
 bool uses_one_based_arrays() {
-    return dialect_policy().one_based_arrays &&
+    return dialect_policy().variables.one_based_arrays &&
            (!shell || !shell->get_shell_option(ShellOption::KshArrays));
 }
 
 int syntax_error_status(bool sourced_file) {
     const auto& policy = dialect_policy();
-    return sourced_file ? policy.sourced_syntax_error_status : policy.syntax_error_status;
+    return sourced_file ? policy.errors.sourced_syntax_error_status
+                        : policy.errors.syntax_error_status;
 }
 
 void set_posix_mode(bool enabled) {
@@ -286,7 +289,7 @@ void set_shell_dialect(ShellDialect dialect, bool sticky) {
         }
     } else {
         const auto& target = dialect_profile(dialect);
-        const auto glob_option = target.policy.extended_glob_option;
+        const auto glob_option = target.policy.expansion.extended_glob_option;
         extglob_enabled = shell ? shell->dialect_option(glob_option, dialect)
                                 : target.option_default(glob_option);
     }

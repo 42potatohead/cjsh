@@ -251,8 +251,8 @@ int history_command(const std::vector<std::string>& args) {
             return 0;
         }
 
-        if (!config::dialect_policy().numbered_history || config::interactive_mode) {
-            const int first_number = config::dialect_policy().numbered_history ? 1 : 0;
+        if (!config::dialect_policy().builtin.numbered_history || config::interactive_mode) {
+            const int first_number = config::dialect_policy().builtin.numbered_history ? 1 : 0;
             if (args.size() >= 2 && !args[1].empty() && args[1][0] == '-' &&
                 (args[1].size() == 1 ||
                  std::isdigit(static_cast<unsigned char>(args[1][1])) == 0)) {
@@ -325,7 +325,7 @@ int history_command(const std::vector<std::string>& args) {
                         return 2;
                     }
                     int offset = -1;
-                    if (!config::dialect_policy().numbered_history &&
+                    if (!config::dialect_policy().builtin.numbered_history &&
                         (!numeric_utils::parse_int_strict(args[2], offset) || offset < 0)) {
                         print_error({ErrorType::INVALID_ARGUMENT,
                                      "history",
@@ -339,7 +339,7 @@ int history_command(const std::vector<std::string>& args) {
                         const size_t count =
                             history_file_utils::read_history_entries(path.string()).size();
                         std::optional<std::pair<size_t, size_t>> range;
-                        if (config::dialect_policy().numbered_history) {
+                        if (config::dialect_policy().builtin.numbered_history) {
                             range = parse_delete_range(args[2], count);
                         } else if (static_cast<size_t>(offset) < count) {
                             range.emplace(static_cast<size_t>(offset), static_cast<size_t>(offset));

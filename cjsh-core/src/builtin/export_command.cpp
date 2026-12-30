@@ -107,7 +107,7 @@ bool parse_unset_target(const std::string& text, std::string& base_name, bool& h
     }
 
     std::string index = text.substr(left_bracket + 1, text.length() - left_bracket - 2);
-    if (index.empty() && !config::dialect_policy().typeset_attributes) {
+    if (index.empty() && !config::dialect_policy().variables.typeset_attributes) {
         return false;
     }
 
@@ -127,7 +127,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                                    "-p prints exported variables in reusable form."})) {
         return 0;
     }
-    if (config::dialect_policy().typeset_attributes) {
+    if (config::dialect_policy().variables.typeset_attributes) {
         return declare_command(args, shell);
     }
     bool unexport_mode = false;
@@ -160,7 +160,7 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                            args.end());
         return declare_command(declaration, shell);
     }
-    if (start_index >= args.size() && config::dialect_policy().print_export_declarations) {
+    if (start_index >= args.size() && config::dialect_policy().builtin.print_export_declarations) {
         return declare_command({"declare", "-x"}, shell);
     }
     if (start_index >= args.size()) {
@@ -214,8 +214,9 @@ int export_command(const std::vector<std::string>& args, Shell* shell) {
                     current.append(value);
                     value = std::move(current);
                 }
-                if (interpreter != nullptr && (interpreter->is_local_variable(name) ||
-                                               interpreter->get_variable_manager().parameter_tie(name))) {
+                if (interpreter != nullptr &&
+                    (interpreter->is_local_variable(name) ||
+                     interpreter->get_variable_manager().parameter_tie(name))) {
                     (void)interpreter->get_variable_manager().assign_variable(name, value, false);
                 } else {
                     env_vars[name] = value;
@@ -376,11 +377,11 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
         if (!parse_unset_target(name, base_name, has_index)) {
-            if (config::dialect_policy().typeset_attributes) {
+            if (config::dialect_policy().variables.typeset_attributes) {
                 throw InterpreterError(name + ": invalid parameter name",
                                        InterpreterError::Kind::InputAbort);
             }
-            if (config::dialect_policy().unset_functions_by_default && !variables_only) {
+            if (config::dialect_policy().builtin.unset_functions_by_default && !variables_only) {
                 continue;  // The operand can name a function, so Bash reports nothing.
             }
             print_error({ErrorType::INVALID_ARGUMENT, "unset", "invalid name: " + name, {}});
@@ -391,14 +392,16 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
         if (config::is_numeric_positional(base_name) && base_name != "0") {
             continue;
         }
-        if (config::dialect_policy().typeset_attributes && has_index && name.size() == base_name.size() + 2) {
+        if (config::dialect_policy().variables.typeset_attributes && has_index &&
+            name.size() == base_name.size() + 2) {
             print_error({ErrorType::INVALID_ARGUMENT, "unset", "invalid subscript", {}});
             success = false;
             continue;
         }
         if (config::active_profile().modules && interpreter &&
             !interpreter->get_variable_manager().has_parameter_binding(base_name) &&
-            shell->dialect_modules().parameter(base_name, false) == DialectModules::Parameter::Autoload) {
+            shell->dialect_modules().parameter(base_name, false) ==
+                DialectModules::Parameter::Autoload) {
             if (has_index) {
                 print_error({ErrorType::INVALID_ARGUMENT,
                              "unset",
@@ -410,7 +413,8 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             }
             continue;
         }
-        if (config::dialect_policy().typeset_attributes && readonly_manager_is(base_name)) {
+        if (config::dialect_policy().variables.typeset_attributes &&
+            readonly_manager_is(base_name)) {
             throw InterpreterError(base_name + ": readonly variable",
                                    InterpreterError::Kind::InputAbort);
         }
@@ -431,8 +435,8 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
                 continue;
             }
             bool invalid_subscript = false;
-            removed = interpreter->get_variable_manager().unset_variable(name, &invalid_subscript,
-                                                                         !config::dialect_policy().typeset_attributes);
+            removed = interpreter->get_variable_manager().unset_variable(
+                name, &invalid_subscript, !config::dialect_policy().variables.typeset_attributes);
             if (invalid_subscript) {
                 success = false;
                 continue;
@@ -461,9 +465,9 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
 
         cjsh_env::variable_changed(base_name);
 
-        if (!removed && !had_env && !variables_only && config::dialect_policy().unset_functions_by_default &&
-            interpreter != nullptr && interpreter->has_function(base_name) &&
-            !interpreter->unset_function(base_name)) {
+        if (!removed && !had_env && !variables_only &&
+            config::dialect_policy().builtin.unset_functions_by_default && interpreter != nullptr &&
+            interpreter->has_function(base_name) && !interpreter->unset_function(base_name)) {
             success = false;
         }
     }

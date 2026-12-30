@@ -39,12 +39,11 @@
 #include <utility>
 #include <vector>
 
-#include "grammar_rules.h"
+#include "dialect_syntax.h"
 #include "interpreter.h"
 #include "parameter_expansion_evaluator.h"
 #include "parser.h"
 #include "parser_utils.h"
-#include "pattern_matcher.h"
 #include "shell_dialect.h"
 #include "syntax_tree.h"
 #include "variable_manager.h"
@@ -98,17 +97,6 @@ struct ShellScriptInterpreter::ArrayFields {
 };
 
 namespace cjsh::tree_detail {
-
-struct PosixTreeIssue {
-    std::string code;
-    std::string message;
-};
-
-std::optional<PosixTreeIssue> posix_tree_issue(const syntax::List& list, std::string_view source,
-                                               bool check_execution);
-std::optional<PosixTreeIssue> posix_pipeline_issue(const syntax::Pipeline& pipeline,
-                                                   std::string_view source, bool check_execution,
-                                                   bool check_builtins = true);
 
 std::string here_document_body(std::string_view source, const syntax::HereDocument& document);
 CommandRedirectionType tree_redirection_type(const syntax::Redirection& redirect);
@@ -200,11 +188,11 @@ inline bool is_dynamic_parameter(std::string_view name) {
         return true;
     }
     const auto& policy = config::dialect_policy();
-    if (!policy.extended_dynamic_vars) {
+    if (!policy.variables.extended_dynamic_vars) {
         return false;
     }
     if (name == "RANDOM") {
-        return policy.dynamic_random;
+        return policy.variables.dynamic_random;
     }
 
     const auto* params = config::active_profile().parameters;
@@ -316,10 +304,9 @@ struct JoinedParameterSource {
     }
 };
 
-syntax::ZshParameterPrefix zsh_expansion_prefix(std::string_view name);
+syntax::ParameterPrefix expansion_prefix(std::string_view name);
 std::vector<std::string> split_expansion(std::string_view text, std::string_view ifs);
 std::optional<JoinedParameterSource> joined_parameter_source(std::string_view text);
-bool posix_parameter_supported(std::string_view expression);
 
 using ArrayFields = ShellScriptInterpreter::ArrayFields;
 

@@ -60,12 +60,14 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "dialect_builtins.h"
+#include "dialect_jobs.h"
+#include "dialect_redirections.h"
 #include "echo_command.h"
 #include "error_out.h"
 #include "exec_internal.h"
 #include "interpreter.h"
 #include "job_control.h"
-#include "dialect_jobs.h"
 #include "parser.h"
 #include "read_command.h"
 #include "shell.h"
@@ -75,7 +77,6 @@
 #include "string_utils.h"
 #include "trap_command.h"
 #include "wait_status_utils.h"
-#include "dialect_redirections.h"
 
 // execute prepared commands and pipelines in the appropriate process context.
 // this layer owns launch-time descriptors, child setup, and redirection scopes.
@@ -673,7 +674,8 @@ bool Exec::can_execute_in_process(const Command& cmd) const {
 // The index of the name that a sequence of "command" words runs.
 static size_t command_name_index(const std::vector<std::string>& args) {
     size_t i = 0;
-    while (i < args.size() && args[i] == "command") {
+    while (i < args.size() && args[i] == "command" &&
+           builtin_has_flag(args[i], kFlagCommandPrefix)) {
         ++i;
         // Only -p can precede a command that changes the shell descriptors.
         while (i < args.size() && args[i].size() > 1 && args[i].front() == '-' &&
@@ -689,13 +691,14 @@ static size_t command_name_index(const std::vector<std::string>& args) {
 
 static bool exec_keeps_redirections(const std::vector<std::string>& args) {
     const size_t i = command_name_index(args);
-    if (i >= args.size() || args[i] != "exec") {
+    if (i >= args.size() || args[i] != "exec" || !builtin_has_flag(args[i], kFlagExec)) {
         return false;
     }
     if (i + 1 == args.size()) {
         return true;
     }
-    return i + 2 == args.size() && args.back() == (config::dialect_policy().login_exec ? "-" : "--");
+    return i + 2 == args.size() &&
+           args.back() == (config::dialect_policy().builtin.login_exec ? "-" : "--");
 }
 
 // preserve parent-shell builtin effects while temporarily changing descriptors.
@@ -716,10 +719,7 @@ int Exec::execute_builtin_with_redirections(Command cmd) {
     bool action_invoked = false;
     // only leaf builtins can omit untouched standard descriptors. other
     // builtins may run hooks, traps, or nested code that changes descriptors.
-    const bool preserve_action_fds =
-        !(command_name == ":" || command_name == "true" || command_name == "false" ||
-          command_name == "echo" || command_name == "printf" || command_name == "test" ||
-          command_name == "[" || command_name == "read");
+    const bool preserve_action_fds = !builtin_has_flag(command_name, kFlagLeaf);
     int exit_code = run_with_command_redirections(cmd, action, command_name, persist_fd_changes,
                                                   &action_invoked, preserve_action_fds);
 
@@ -1021,7 +1021,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         Command cmd = commands[0];
         if (cmd.tree_action) {
             const auto action = [&] { return cmd.tree_action(cmd); };
-            const bool persist = config::dialect_policy().login_exec && exec_keeps_redirections(cmd.args);
+            const bool persist =
+                config::dialect_policy().builtin.login_exec && exec_keeps_redirections(cmd.args);
             const int status = requires_fork(cmd) ? run_with_command_redirections(
                                                         cmd, action, cmd.original_text, persist)
                                                   : action();
@@ -1465,7 +1466,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 if (!is_function && !is_builtin_or_special_command(cmd.args)) {
                     // Bash pipeline children leave the parent's command table unchanged.
                     const auto path =
-                        config::dialect_policy().readonly_pipeline_lookup
+                        config::dialect_policy().variables.readonly_pipeline_lookup
                             ? cjsh_filesystem::resolve_executable_readonly(cmd.args[0])
                             : cjsh_filesystem::resolve_executable_for_execution(cmd.args[0]);
                     if (!path.empty()) {
@@ -1509,7 +1510,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 wait_for_launch_and_reset_signals(launch_barrier);
                 if (!monitor_mode && commands.back().background) {
                     ignore_interrupts_in_async_list();
-                    if (config::dialect_policy().detach_async_input) {
+                    if (config::dialect_policy().execution.detach_async_input) {
                         exec_utils::disconnect_terminal_input();
                     } else if (i == 0 && (config::is_posix_mode() ||
                                           job_utils::command_consumes_terminal_stdin(cmd))) {
@@ -1636,6 +1637,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                         !cmd.redirection_order.empty()) {
                         const size_t name = command_name_index(cmd.args);
                         if (name < cmd.args.size() && cmd.args[name] == "trap" &&
+                            builtin_has_flag(cmd.args[name], kFlagTrap) &&
                             (name > 0 ||
                              !(interpreter && interpreter->resolves_to_function("trap")))) {
                             SignalHandler::enter_subshell();
@@ -1940,7 +1942,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         if (!job->suppress_notifications && prints_job_notices()) {
             if (config::active_profile().jobs) {
                 config::active_profile().jobs->started(*job);
-            } else if (config::dialect_policy().posix_job_notices) {
+            } else if (config::dialect_policy().execution.posix_job_notices) {
                 // POSIX: the format is "[%d] %d\n". Like Bash, the process ID is the value of $!.
                 std::cerr << "[" << new_job_id << "] " << (pids.empty() ? pgid : pids.back())
                           << '\n';

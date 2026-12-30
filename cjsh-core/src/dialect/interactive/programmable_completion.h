@@ -52,7 +52,7 @@ struct ProgrammableCompletionResult {
 void collect_host_completions(const std::string& word, std::vector<std::string>& out);
 
 ProgrammableCompletionResult try_programmable_completion(Shell* shell, const std::string& line,
-                                                              size_t cursor_pos, bool is_empty_line,
-                                                              bool is_command_pos);
+                                                         size_t cursor_pos, bool is_empty_line,
+                                                         bool is_command_pos);
 
 #endif  // CJSH_CORE_SRC_DIALECT_INTERACTIVE_PROGRAMMABLE_COMPLETION_H

@@ -152,43 +152,36 @@ inline bool supports(DialectFeature feature) {
 bool uses_one_based_arrays();
 
 constexpr bool uses_posix_grammar(ShellDialect dialect) {
-    return dialect_policy(dialect).posix_grammar;
+    return dialect_profile(dialect).grammar.posix;
 }
 inline bool is_session_posix_mode() {
     return uses_posix_grammar(session_dialect());
 }
 constexpr bool supplies_pipestatus(ShellDialect dialect) {
-    return dialect_policy(dialect).supplies_pipestatus;
-}
-constexpr bool rejects_local_option(ShellDialect dialect, std::string_view operand) {
-    return uses_posix_grammar(dialect) && !operand.empty() &&
-           (operand.front() == '-' || operand.front() == '+');
+    return dialect_policy(dialect).variables.supplies_pipestatus;
 }
 inline bool is_posix_mode() {
     return uses_posix_grammar(shell_dialect());
 }
 
-inline bool uses_shell_option_variables() {
-    return dialect_policy().shell_option_variables;
-}
-
 inline bool is_numeric_positional(std::string_view name) {
     return !name.empty() && name.front() >= '0' && name.front() <= '9' &&
-           dialect_policy().positional_parameters &&
+           dialect_policy().variables.positional_parameters &&
            name.find_first_not_of("0123456789") == std::string_view::npos;
 }
 
 inline bool is_terminal_dimension(std::string_view name) {
-    return (name == "LINES" || name == "COLUMNS") && dialect_policy().terminal_parameters;
+    return (name == "LINES" || name == "COLUMNS") && dialect_policy().variables.terminal_parameters;
 }
 inline bool is_identity_parameter(std::string_view name) {
-    return (name == "UID" || name == "EUID" || name == "GID" || name == "EGID") && dialect_policy().group_parameters;
+    return (name == "UID" || name == "EUID" || name == "GID" || name == "EGID") &&
+           dialect_policy().variables.group_parameters;
 }
 
 inline bool is_readonly_dialect_variable(std::string_view name) {
     const auto& profile = active_profile();
-    return ((name == "UID" || name == "EUID") && profile.policy.extended_dynamic_vars) ||
-           (name == "PPID" && profile.policy.readonly_ppid) ||
+    return ((name == "UID" || name == "EUID") && profile.policy.variables.extended_dynamic_vars) ||
+           (name == "PPID" && profile.policy.variables.readonly_ppid) ||
            (profile.readonly_parameter && profile.readonly_parameter(name));
 }
 

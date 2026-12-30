@@ -63,13 +63,13 @@
 #endif
 
 #include "agent_mode.h"
-#include "dialect/interactive/readline_keys.h"
 #include "browser.h"
 #include "cjsh_completions.h"
 #include "cjsh_filesystem.h"
 #include "cjsh_syntax_highlighter.h"
 #include "cjshopt_command.h"
 #include "completion_history.h"
+#include "dialect/interactive/readline_keys.h"
 #include "error_out.h"
 #include "exit_command.h"
 #include "external_sub_completions.h"
@@ -291,8 +291,9 @@ CommandProcessResult process_command_line(const std::string& command) {
         (shell != nullptr && shell->get_interpreter() != nullptr)
             ? shell->get_interpreter()->get_variable_manager().get_prompt_variable_dialect("PS0")
             : nullptr;
-    if ((config::dialect_policy().pre_execution_prompt ||
-         (!config::is_posix_mode() && ps0_dialect && config::dialect_policy(ps0_dialect->dialect).pre_execution_prompt)) &&
+    if ((config::dialect_policy().startup.pre_execution_prompt ||
+         (!config::is_posix_mode() && ps0_dialect &&
+          config::dialect_policy(ps0_dialect->dialect).startup.pre_execution_prompt)) &&
         config::prompt_vars_enabled && !config::secure_mode) {
         const auto ps0 = cjsh_env::pre_execution_prompt();
         if (!ps0.empty()) {
@@ -427,7 +428,8 @@ ReadlinePromptState prepare_readline_prompt() {
         recover_prompt_terminal();
         prompt::apply_terminal_window_title();
     }
-    if (!config::dialect_policy().check_window_option || shell->get_shell_option(ShellOption::Checkwinsize)) {
+    if (!config::dialect_policy().startup.check_window_option ||
+        shell->get_shell_option(ShellOption::Checkwinsize)) {
         (void)cjsh_env::update_terminal_dimensions();
     }
 
@@ -1066,7 +1068,8 @@ void start_interactive_process() {
     const bool first_boot = cjsh_filesystem::is_first_boot();
     const char* term = std::getenv("TERM");
     const bool show_first_boot_banner = first_boot && !config::is_posix_mode() &&
-                                        !config::no_config && !config::dialect_policy().suppress_first_boot &&
+                                        !config::no_config &&
+                                        !config::dialect_policy().startup.suppress_first_boot &&
                                         (term == nullptr || std::strcmp(term, "dumb") != 0);
 
     // stop timing before printing banners so their output is not part of the duration.

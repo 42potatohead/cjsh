@@ -98,11 +98,18 @@ class DialectModules {
    public:
     virtual ~DialectModules() = default;
     virtual std::string describe_parameter(const VariableManager&, const std::string&) = 0;
-    virtual const AssociativeArray& table(const VariableManager& variables, const std::string& name) = 0;
-    virtual std::optional<std::string> table_value(const VariableManager& variables, const std::string& name, const std::string& key) = 0;
-    virtual bool write_table(const VariableManager& variables, const std::string& name, const std::string& key, const std::optional<std::string>& value, bool append) = 0;
+    virtual const AssociativeArray& table(const VariableManager& variables,
+                                          const std::string& name) = 0;
+    virtual std::optional<std::string> table_value(const VariableManager& variables,
+                                                   const std::string& name,
+                                                   const std::string& key) = 0;
+    virtual bool write_table(const VariableManager& variables, const std::string& name,
+                             const std::string& key, const std::optional<std::string>& value,
+                             bool append) = 0;
     virtual bool takes_parameter_name(std::string_view name) const = 0;
-    virtual ArithmeticValue call_function(std::string_view name, const std::vector<ArithmeticValue>& args, std::string operand, VariableManager* variables) = 0;
+    virtual ArithmeticValue call_function(std::string_view name,
+                                          const std::vector<ArithmeticValue>& args,
+                                          std::string operand, VariableManager* variables) = 0;
     enum class Parameter : std::uint8_t {
         None,
         Autoload,

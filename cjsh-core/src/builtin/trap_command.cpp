@@ -166,8 +166,9 @@ void trap_manager_enter_subshell(TrapSubshell context) {
     }
 
     const bool pipeline = context == TrapSubshell::Pipeline;
-    const bool zsh = config::dialect_policy().scoped_traps;
-    const bool bash_substitution = config::dialect_policy().inherit_substitution_traps && context == TrapSubshell::Substitution;
+    const bool zsh = config::dialect_policy().execution.scoped_traps;
+    const bool bash_substitution = config::dialect_policy().execution.inherit_substitution_traps &&
+                                   context == TrapSubshell::Substitution;
     if (zsh) {
         JobManager::instance().reserve_subshell_slot();
     } else if (!bash_substitution) {
@@ -187,7 +188,8 @@ void trap_manager_enter_subshell(TrapSubshell context) {
         const int signum = it->first;
         const bool ignored_signal = signum > 0 && (it->second.empty() || it->second == "-");
         const bool inherited = (signum == -2 && keep_err_trap) || (signum == -3 && zsh);
-        if (config::dialect_policy().scoped_traps && pipeline && signum > 0 && !ignored_signal) {
+        if (config::dialect_policy().execution.scoped_traps && pipeline && signum > 0 &&
+            !ignored_signal) {
             SignalHandler::set_signal_disposition(signum, SignalDisposition::TRAPPED);
             ++it;
         } else if ((ignored_signal && (!zsh || pipeline)) || inherited) {
@@ -391,7 +393,7 @@ std::vector<std::pair<int, std::string>> trap_manager_list_traps() {
         result.push_back(pair);
     }
 
-    const bool zsh = config::dialect_policy().scoped_traps;
+    const bool zsh = config::dialect_policy().execution.scoped_traps;
     const auto rank = [zsh](int condition) {
         switch (condition) {
             case -3:
@@ -444,7 +446,8 @@ bool trap_manager_has_active_err_trap() {
         return false;
     }
     auto* interpreter = state.shell->get_interpreter();
-    return config::dialect_policy().scoped_traps || state.shell->get_shell_option(ShellOption::Errtrace) ||
+    return config::dialect_policy().execution.scoped_traps ||
+           state.shell->get_shell_option(ShellOption::Errtrace) ||
            ((interpreter == nullptr || !interpreter->in_function_scope()) &&
             getpid() == state.err_trap_pid);
 }
@@ -515,7 +518,8 @@ bool trap_manager_has_active_debug_trap() {
         getpid() != state.debug_trap_pid) {
         return false;
     }
-    if (!config::dialect_policy().scoped_traps && !state.shell->get_shell_option(ShellOption::Functrace)) {
+    if (!config::dialect_policy().execution.scoped_traps &&
+        !state.shell->get_shell_option(ShellOption::Functrace)) {
         auto* interpreter = state.shell->get_interpreter();
         const size_t current_depth =
             interpreter != nullptr ? interpreter->function_scope_depth() : 0;
@@ -627,7 +631,7 @@ bool trap_manager_execute_err_trap(int status) {
 
 namespace {
 int signal_name_to_number(const std::string& signal_name) {
-    if (config::dialect_policy().scoped_traps) {
+    if (config::dialect_policy().execution.scoped_traps) {
         if (signal_name == "ZERR") {
             return -2;
         }
@@ -638,7 +642,8 @@ int signal_name_to_number(const std::string& signal_name) {
     }
 
     const int signal = SignalHandler::parse_trap_signal_token(signal_name);
-    if ((signal < 0 && config::is_posix_mode()) || (signal == -4 && config::dialect_policy().scoped_traps)) {
+    if ((signal < 0 && config::is_posix_mode()) ||
+        (signal == -4 && config::dialect_policy().execution.scoped_traps)) {
         return -1;
     }
     return signal;
@@ -649,7 +654,9 @@ std::string signal_number_to_name(int signal_number) {
         case 0:
             return "EXIT";
         case -2:
-            return config::dialect_policy().scoped_traps && trap_manager_state().zerr_name ? "ZERR" : "ERR";
+            return config::dialect_policy().execution.scoped_traps && trap_manager_state().zerr_name
+                       ? "ZERR"
+                       : "ERR";
         case -3:
             return "DEBUG";
         case -4:
@@ -659,7 +666,8 @@ std::string signal_number_to_name(int signal_number) {
     }
 
     std::string name = SignalHandler::signal_to_name(signal_number, true);
-    if (config::dialect_policy().prefix_signal_names && signal_number > 0 && !name.empty() && name.rfind("SIG", 0) != 0) {
+    if (config::dialect_policy().execution.prefix_signal_names && signal_number > 0 &&
+        !name.empty() && name.rfind("SIG", 0) != 0) {
         return "SIG" + name;
     }
     return name;
@@ -668,7 +676,7 @@ std::string signal_number_to_name(int signal_number) {
 void print_trap_list(const std::vector<std::pair<int, std::string>>& traps) {
     for (const auto& [signal, action] : traps) {
         std::string quoted;
-        if (config::dialect_policy().scoped_traps) {
+        if (config::dialect_policy().execution.scoped_traps) {
             try {
                 const auto list = syntax::parse_program(action, syntax::current_grammar_rules());
                 quoted = cjsh_env::quote_reusable_value(syntax::print_list(list, action));
@@ -693,7 +701,7 @@ int trap_command(const std::vector<std::string>& args) {
         return 0;
     }
 
-    const bool zsh = config::dialect_policy().scoped_traps;
+    const bool zsh = config::dialect_policy().execution.scoped_traps;
 
     if (args.size() > 1 && args[1] == "-l" && !zsh) {
         if (args.size() != 2) {
@@ -740,7 +748,7 @@ int trap_command(const std::vector<std::string>& args) {
                              [condition](const auto& trap) { return trap.first == condition; });
             if (it != active.end()) {
                 print_trap_list({*it});
-            } else if (!config::dialect_policy().list_installed_traps_only) {
+            } else if (!config::dialect_policy().execution.list_installed_traps_only) {
                 std::cout << "trap -- - " << signal_number_to_name(condition) << '\n';
             }
         };

@@ -102,7 +102,7 @@ std::vector<std::string> read_history_entries() {
         }
         return entries;
     }
-    if (config::dialect_policy().numbered_history) {
+    if (config::dialect_policy().builtin.numbered_history) {
         auto session_entries = history_command_get_entries();
         if (!session_entries.empty()) {
             return session_entries;
@@ -218,9 +218,10 @@ int list_history(const std::vector<std::string>& entries, int first, int last, b
     if (descending) {
         for (int i = last; i >= first; --i) {
             if (show_numbers) {
-                const int display_num = config::dialect_policy().numbered_history ? (i + 1) : i;
+                const int display_num =
+                    config::dialect_policy().builtin.numbered_history ? (i + 1) : i;
                 std::cout << std::setw(5) << display_num << "  ";
-            } else if (config::dialect_policy().numbered_history) {
+            } else if (config::dialect_policy().builtin.numbered_history) {
                 std::cout << "\t ";
             }
             std::cout << entries[static_cast<size_t>(i)] << '\n';
@@ -228,9 +229,10 @@ int list_history(const std::vector<std::string>& entries, int first, int last, b
     } else {
         for (int i = first; i <= last; ++i) {
             if (show_numbers) {
-                const int display_num = config::dialect_policy().numbered_history ? (i + 1) : i;
+                const int display_num =
+                    config::dialect_policy().builtin.numbered_history ? (i + 1) : i;
                 std::cout << std::setw(5) << display_num << "  ";
-            } else if (config::dialect_policy().numbered_history) {
+            } else if (config::dialect_policy().builtin.numbered_history) {
                 std::cout << "\t ";
             }
             std::cout << entries[static_cast<size_t>(i)] << '\n';
@@ -552,7 +554,8 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
         return edit_and_execute_string(initial_command, editor, shell);
     }
 
-    if (!shell->get_interactive_mode() && !(list_mode && config::dialect_policy().numbered_history)) {
+    if (!shell->get_interactive_mode() &&
+        !(list_mode && config::dialect_policy().builtin.numbered_history)) {
         print_error(
             {ErrorType::RUNTIME_ERROR, "fc", "Saved history requires an interactive shell", {}});
         return 1;
@@ -580,7 +583,7 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
 
     if (first_idx.has_value()) {
         if (!parse_history_index(parsed_args[*first_idx], entries, first,
-                                 list_mode && config::dialect_policy().numbered_history)) {
+                                 list_mode && config::dialect_policy().builtin.numbered_history)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "fc",
                          "Invalid history index: " + parsed_args[*first_idx],
@@ -609,7 +612,7 @@ int fc_command(const std::vector<std::string>& args, Shell* shell) {
 
     if (last_idx.has_value()) {
         if (!parse_history_index(parsed_args[*last_idx], entries, last,
-                                 list_mode && config::dialect_policy().numbered_history)) {
+                                 list_mode && config::dialect_policy().builtin.numbered_history)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "fc",
                          "Invalid history index: " + parsed_args[*last_idx],

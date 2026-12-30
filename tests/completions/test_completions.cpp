@@ -4550,7 +4550,7 @@ static bool test_completions_match_help() {
         const auto offered =
             offered_options(*builtin_completions::lookup_builtin_command_doc("cjsh"));
         for (const auto& descriptor : get_shell_option_descriptors()) {
-            if (descriptor.short_flag == 0 || descriptor.zsh_only) {
+            if (descriptor.short_flag == 0 || !descriptor.available()) {
                 continue;
             }
             const std::string option = std::string("-") + descriptor.short_flag;

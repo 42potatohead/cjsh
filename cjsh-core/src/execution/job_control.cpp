@@ -698,10 +698,12 @@ std::string JobManager::job_state_text(const JobControlJob& job) {
         case JobState::DONE:
             break;
     }
-    if (job.exit_status == 0) {
+    // As in Bash, the text describes the last stage. pipefail changes only the status of wait.
+    const int last_stage = exec_internal::extract_exit_code(job.last_status);
+    if (last_stage == 0) {
         return "Done";
     }
-    const std::string code = std::to_string(job.exit_status);
+    const std::string code = std::to_string(last_stage);
     return config::is_posix_mode() ? "Done(" + code + ")" : "Exit " + code;
 }
 

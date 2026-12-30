@@ -265,6 +265,20 @@ test_wait_background_pipefail() {
         echo "FAIL: Bash wait -n expected 23, got $output"
         return 1
     fi
+    # The job text describes the last stage, as in Bash.
+    output=$("$CJSH_PATH" --no-config --dialect bash -c '
+        set -o pipefail
+        (exit 23) | true &
+        sleep 0.5
+        jobs
+        (exit 23) | (exit 4) &
+        sleep 0.5
+        jobs
+    ' 2>/dev/null | awk '{ print $2, $3 }')
+    if [ "$output" != "$(printf 'Done (exit\nExit 4')" ]; then
+        echo "FAIL: pipefail changed the job text: $output"
+        return 1
+    fi
     echo "PASS"
 }
 

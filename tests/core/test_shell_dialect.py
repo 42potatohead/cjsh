@@ -11336,11 +11336,17 @@ g'''
                       (code, out, protected in err), (expected, "", True))
     usage = run(cjsh, ["--no-config"], "cjshopt dialect --help")[1].splitlines()
     check("runtime dialects", [line.strip() for line in usage[:3]],
-          ["Usage: cjshopt dialect <cjsh|posix|sh|bash|zsh> [--sticky]",
+          [f"Usage: cjshopt dialect <{'|'.join(dialects)}> [--sticky]",
            "cjshopt dialect <dialect> { COMMANDS; }", "cjshopt dialect status"])
     help_text = run(cjsh, ["--help"], "")[1]
+    names = {canonical: canonical for canonical in dialects.values()}
+    for selector, canonical in dialects.items():
+        if selector != canonical:
+            names[canonical] += f" ({selector})"
+    choices = list(names.values())
+    choices[-1] = "or " + choices[-1]
     check("startup dialects", [line.split("NAME")[-1].strip() for line in help_text.splitlines()
-                               if "--dialect NAME" in line], ["Select cjsh, posix (sh), bash, or zsh"])
+                               if "--dialect NAME" in line], ["Select " + ", ".join(choices)])
     for name in ("dash", "ksh93", "typo"):
         for args in (["--dialect", name], ["--dialect=" + name]):
             code, out, err = run(cjsh, ["--no-config", *args], "echo bad")
@@ -11990,6 +11996,10 @@ g'''
            'setopt kshglob; setopt extendedglob; cjshopt dialect cjsh; shopt -q extglob; echo "$?"\n'
            'cjshopt dialect zsh; [[ foo == @(foo|bar) ]]; echo "$?"\n'
            'unsetopt kshglob; [[ foo == @(foo|bar) ]]; echo "$?"', "1\n0\n1\n", flags=zsh)
+    native("Zsh extendedglob preserves the native extglob override through POSIX",
+           'shopt -s extglob; cjshopt dialect zsh; unsetopt extendedglob; '
+           'cjshopt dialect posix; cjshopt dialect cjsh; shopt -q extglob; echo "native=$?"\n'
+           'cjshopt dialect zsh; [[ -o extendedglob ]]; echo "zsh=$?"', "native=0\nzsh=1\n")
     native("Zsh typeset -p formatting",
            'typeset -a a=(one "two words"); typeset -A assoc=([x]="y z"); '
            'typeset empty=""; typeset -p a assoc empty; declare -p empty',

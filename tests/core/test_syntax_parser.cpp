@@ -564,6 +564,15 @@ void test_dialect_rules() {
                std::string("POSIX: ") + item.source);
     }
 
+    auto restricted = native();
+    restricted.here_string = false;
+    for (const auto& rules : {restricted, syntax::with_runtime_extensions(restricted)}) {
+        expect(error_of("cat <<< x", rules).find("cjsh") != std::string::npos,
+               "The parser names the active dialect when a rule disables here-strings");
+        expect(error_of("[[ -n x ]]", rules).empty(),
+               "A grammar override preserves unrelated extensions");
+    }
+
     const syntax::List native_program = syntax::parse_program("a &> b", native());
     expect(native_program.items.size() == 1 && first_redirection(native_program, 0).op == "&>",
            "native &> redirects output and errors");

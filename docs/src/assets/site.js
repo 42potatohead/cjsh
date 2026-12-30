@@ -110,8 +110,11 @@ if (showcase) {
     // Pause before the seek. Chromium can paint the first frame after a seek in a running animation.
     updatePlayback()
     for (const animation of [...animations, line]) animation.currentTime = position
-    // The page and the recording can start their animations at different times.
-    Promise.all([recording.ready, line.ready]).then(() => { line.currentTime = recording.currentTime }, () => {})
+    // The page and the recording can start their animations at different times. Each document has its own clock, and
+    // the clock of the recording can be late on a busy page. The browser updates both clocks before each frame.
+    Promise.all([recording.ready, line.ready]).then(() => requestAnimationFrame(() => {
+      if (line.playState !== "idle") line.currentTime = recording.currentTime
+    }), () => {})
   }
 
   terminal.addEventListener("load", prepareRecording)

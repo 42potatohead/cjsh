@@ -36,14 +36,15 @@ const [biosBuf, packedStateBuf, wasmMod] = await Promise.all([
 ])
 
 let size = location.hash.slice(1).split("x").map(Number)
-let stateBytes = null
 let wakeTimer = 0
+let bootGen = 0
+let restartChain = Promise.resolve()
 let vm = null
 
 function attachCommonListeners(instance) {
   instance.add_listener("virtio-console0-output-bytes", bytes => postMessage(bytes))
   instance.add_listener("serial0-output-byte", byte => {
-    // 'E' (69) from snapshot init or 'x' (120) from cold-boot init signals cjsh exited.
+    // 'E' (69) from legacy snapshot init or 'x' (120) from init signals cjsh exited.
     if (byte === 69 || byte === 120) {
       postMessage(null)
     }
@@ -68,38 +69,51 @@ if (packedStateBuf && packedStateBuf.byteLength > 8) {
   })
   attachCommonListeners(vm)
 
-  const wakeGuest = () => {
+  const wakeGuest = gen => {
     clearTimeout(wakeTimer)
     wakeTimer = setTimeout(() => {
+      if (gen !== bootGen) return
       vm.bus.send("virtio-console0-resize", size)
       // Unblock dd waiting on /dev/hvc0 so init execs cjsh -U immediately with current size.
       vm.bus.send("virtio-console0-input-bytes", new Uint8Array([10]))
     }, 35)
   }
 
-  const restoreAndLaunch = async () => {
+  const restoreAndLaunch = async gen => {
+    if (gen !== bootGen) return
     await vm.restore_state(zstBytes.slice().buffer)
+    if (gen !== bootGen) return
     vm.run()
-    wakeGuest()
+    wakeGuest(gen)
   }
 
-  vm.add_listener("emulator-ready", async () => {
-    try {
-      await restoreAndLaunch()
-    } catch (error) {
+  vm.add_listener("emulator-ready", () => {
+    const gen = ++bootGen
+    restartChain = restartChain.then(() => restoreAndLaunch(gen)).catch(error => {
       setTimeout(() => {
         throw error
       }, 0)
-    }
+    })
   })
 
-  onmessage = async ({ data }) => {
+  onmessage = ({ data }) => {
     if (data.restart) {
       if (data.size) size = data.size
+      const gen = ++bootGen
       clearTimeout(wakeTimer)
-      await vm.stop()
-      postMessage({ restarted: true })
-      await restoreAndLaunch()
+      restartChain = restartChain
+        .then(async () => {
+          if (gen !== bootGen) return
+          await vm.stop()
+          if (gen !== bootGen) return
+          postMessage({ restarted: true })
+          await restoreAndLaunch(gen)
+        })
+        .catch(error => {
+          setTimeout(() => {
+            throw error
+          }, 0)
+        })
     } else if (data.size) {
       size = data.size
       vm.bus.send("virtio-console0-resize", size)

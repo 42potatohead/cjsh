@@ -117,10 +117,9 @@ try {
   }
 
   for (const [view, file] of [
-    ["left", "02-left.png"],
+    ["note", "02-note.png"],
     ["rear", "03-rear.png"],
-    ["right", "04-right.png"],
-    ["orbit", "05-orbit.png"],
+    ["orbit", "04-orbit.png"],
   ]) {
     // Move pointer near top edge to slide the top menu back into view.
     await page.mouse.move(720, 12)
@@ -148,11 +147,14 @@ try {
 
   // Verify Orbit continuously rotates the camera after transitioning.
   const orbitTransformA = await getCameraTransform()
-  await page.waitForTimeout(550)
-  const orbitTransformB = await getCameraTransform()
-  if (orbitTransformA === orbitTransformB) {
-    throw new Error("Expected Orbit view to continuously rotate the camera.")
-  }
+  await page.waitForFunction(
+    prev => {
+      const el = document.querySelector(".css3d-layer > div > div > div")
+      return Boolean(el && el.style.transform !== prev)
+    },
+    orbitTransformA,
+    { timeout: 3000 }
+  )
 
   // Verify Refocus terminal from Rear specs circles around the monitor instead of flying through it.
   await page.mouse.move(720, 12)
@@ -169,7 +171,7 @@ try {
     throw new Error("Expected Refocus terminal to hide after refocusing the terminal.")
   }
 
-  // Wait for idle orbit (?idle=10), confirm Refocus terminal appears and camera rotates, then unidle and confirm exact snap-back.
+  // Wait for idle orbit (?idle=10), confirm Refocus terminal appears and camera rotates, then unidle and confirm smooth swing-back.
   await page.waitForFunction(
     () => document.querySelector(".hud-hint")?.textContent?.includes("Idle orbit active"),
     null,
@@ -185,36 +187,76 @@ try {
   }
   await page.mouse.move(400, 400)
   await page.mouse.move(440, 400)
-  await page.waitForTimeout(250)
+  // Wait for the spherical swing-back animation to finish cleanly at the saved pose.
+  await page.waitForTimeout(1250)
   const postIdleTransform = await getCameraTransform()
   const parseNums = str => (str.match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi) || []).map(Number)
   const aNums = parseNums(preIdleTransform)
   const bNums = parseNums(postIdleTransform)
   const maxDiff = aNums.reduce((m, v, i) => Math.max(m, Math.abs(v - (bNums[i] ?? 0))), 0)
   if (aNums.length === 0 || aNums.length !== bNums.length || maxDiff > 2.5) {
-    throw new Error(`Expected unidle to snap camera back (maxDiff=${maxDiff}).`)
+    throw new Error(`Expected unidle to swing camera back (maxDiff=${maxDiff}).`)
   }
 
   // Unfocus terminal by clicking the dark room, then verify WASD and Arrow keys fly the camera.
   await page.mouse.click(100, 420)
-  const beforeFly = await getCameraTransform()
-  await page.keyboard.down("KeyD")
-  await page.waitForTimeout(550)
-  await page.keyboard.up("KeyD")
-  const afterWasd = await getCameraTransform()
-  if (afterWasd === beforeFly) {
-    throw new Error("Expected WASD flight key (D) to move the camera when unfocused from terminal.")
+  const holdUntilCameraMoves = async (key, label) => {
+    const before = await getCameraTransform()
+    await page.keyboard.down(key)
+    try {
+      await page.waitForFunction(
+        prev => {
+          const el = document.querySelector(".css3d-layer > div > div > div")
+          return Boolean(el && el.style.transform !== prev)
+        },
+        before,
+        { timeout: 3000 }
+      )
+      await page.waitForTimeout(300)
+    } catch {
+      throw new Error(`Expected ${label} (${key}) to move the camera when unfocused from terminal.`)
+    } finally {
+      await page.keyboard.up(key)
+    }
   }
-  await page.keyboard.down("ArrowUp")
-  await page.waitForTimeout(550)
-  await page.keyboard.up("ArrowUp")
-  const afterArrow = await getCameraTransform()
-  if (afterArrow === afterWasd) {
-    throw new Error("Expected ArrowUp alternate flight key to move the camera when unfocused from terminal.")
-  }
+  await holdUntilCameraMoves("KeyD", "WASD flight key")
+  await holdUntilCameraMoves("ArrowUp", "ArrowUp alternate flight key")
   if (!(await page.locator(".refocus").isVisible())) {
     throw new Error("Expected Refocus terminal to appear after flying away with keyboard.")
   }
+
+  // Try diving below the desk plane via Q key, mouse pitch-down orbit, and zoom-out.
+  await page.keyboard.down("KeyQ")
+  try {
+    await page.waitForFunction(
+      () => {
+        const s = window.__crtCameraState()
+        return s.camY <= s.minCamY + 0.06
+      },
+      null,
+      { timeout: 12_000 }
+    )
+    await page.waitForTimeout(500)
+  } finally {
+    await page.keyboard.up("KeyQ")
+  }
+  const afterDive = await page.evaluate(() => window.__crtCameraState())
+  if (afterDive.camY < afterDive.minCamY - 0.02 || afterDive.camY <= afterDive.deskY + 0.35) {
+    throw new Error(`Camera flew below desk plane on KeyQ: ${JSON.stringify(afterDive)}`)
+  }
+  await page.mouse.move(180, 620)
+  await page.mouse.down()
+  await page.mouse.move(180, 120, { steps: 12 })
+  await page.mouse.up()
+  await page.mouse.wheel(0, 900)
+  await page.waitForTimeout(350)
+  const afterOrbitDown = await page.evaluate(() => window.__crtCameraState())
+  if (afterOrbitDown.camY < afterOrbitDown.minCamY - 0.02 || afterOrbitDown.camY <= afterOrbitDown.deskY + 0.35) {
+    throw new Error(`Camera orbited below desk plane: ${JSON.stringify(afterOrbitDown)}`)
+  }
+  await shot("05c-low-desk-clamp.png")
+  console.log(`Floor lock verified: minCamY=${afterOrbitDown.minCamY.toFixed(2)}, camY=${afterOrbitDown.camY.toFixed(2)}, deskY=${afterOrbitDown.deskY.toFixed(2)}`)
+
   await page.locator(".refocus").click()
   await page.waitForTimeout(1050)
 
@@ -242,7 +284,7 @@ try {
   }
   await shot("06-flat.png")
 
-  // Verify instant in-memory snapshot Restart in Flat view restores a fresh cjsh session.
+  // Verify instant in-memory snapshot Restart in Flat view restores a single fresh cjsh session.
   const tRestart = Date.now()
   await page.locator(".flat-restart").click()
   await page.waitForFunction(
@@ -251,17 +293,56 @@ try {
       return (
         document.querySelector(".status")?.textContent?.includes("cjsh runs in this page") &&
         txt.includes("Started in ") &&
+        txt.includes("help: f1") &&
         !txt.includes("CRT96-Linux")
       )
     },
     null,
     { timeout: 15_000 }
   )
-  console.log(`In-memory snapshot restart ready in ${Date.now() - tRestart}ms`)
+  await page.waitForTimeout(900)
+  const flatRestartBannerCount = await page.evaluate(
+    () => (document.querySelector(".screen .xterm-rows")?.textContent?.match(/Started in /g) || []).length
+  )
+  if (flatRestartBannerCount !== 1) {
+    throw new Error(`Expected exactly 1 cjsh banner after Flat Restart, got ${flatRestartBannerCount}`)
+  }
+  console.log(`In-memory snapshot restart ready in ${Date.now() - tRestart}ms (banners=${flatRestartBannerCount})`)
 
-  // Switch back to 3D CRT.
+  // Switch back to 3D CRT and test the physical RST bezel button while cjsh is already running.
   await page.locator(".toggle-flat").click()
   await page.waitForTimeout(450)
+  await page.locator(".crt-screen-shell .screen").click()
+  await page.keyboard.type('echo "BEFORE-BEZEL-RST"')
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(
+    () => document.querySelector(".screen .xterm-rows")?.textContent?.includes("BEFORE-BEZEL-RST"),
+    null,
+    { timeout: 10_000 }
+  )
+  // Click the 3D monitor RST button on the lower-right chin (x ~ 69.5%, y ~ 86.5% at 1440x900).
+  await page.mouse.click(1002, 778)
+  await page.waitForFunction(
+    () => {
+      const txt = document.querySelector(".screen .xterm-rows")?.textContent || ""
+      return (
+        document.querySelector(".status")?.textContent?.includes("cjsh runs in this page") &&
+        txt.includes("Started in ") &&
+        txt.includes("help: f1") &&
+        !txt.includes("BEFORE-BEZEL-RST")
+      )
+    },
+    null,
+    { timeout: 15_000 }
+  )
+  await page.waitForTimeout(1600)
+  const bezelRestartBannerCount = await page.evaluate(
+    () => (document.querySelector(".screen .xterm-rows")?.textContent?.match(/Started in /g) || []).length
+  )
+  if (bezelRestartBannerCount !== 1) {
+    throw new Error(`Expected exactly 1 cjsh banner after 3D bezel RST, got ${bezelRestartBannerCount}`)
+  }
+  console.log(`3D bezel RST verified (banners=${bezelRestartBannerCount})`)
 
   // Verify Formal docs link returns HTTP 200.
   const docsResponse = await page.request.get(`http://127.0.0.1:${port}/docs/`)

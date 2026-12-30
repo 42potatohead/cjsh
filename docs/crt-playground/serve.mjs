@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url"
 const root = path.dirname(fileURLToPath(import.meta.url))
 const docsDir = path.resolve(root, "..")
 const mounts = [
-  ["/assets/playground/runtime/state.v86zst", path.join(root, "runtime/state.v86zst")],
   ["/assets/playground/", path.join(docsDir, "src/assets/playground")],
   ["/assets/fonts/", path.join(docsDir, "src/assets/fonts")],
   ["/docs/", path.join(docsDir, "site")],

@@ -32,17 +32,17 @@ The pipeline counts requests for each missing page. It finds two requests for `/
 
 ## Edit a script in history
 
-Press ++arrow-up++ three times in a new session to see the prime calculator.
+Press ++arrow-up++ three times in a new session to see the prime sieve benchmark script.
 You can also press ++ctrl+r++, type a search term, and press ++tab++ to see the code.
-Change the number on the last line. Press ++enter++ to run the script.
+Change the limit or argument. Press ++enter++ to run the script.
 
-| Search term | Last line | What it does |
+| Search term | Parameter | What it does |
 | --- | --- | --- |
-| `primes` | `primes 50` | Lists the prime numbers through 50. |
+| `primes` | `MAX=1000` | Lists the prime numbers through 1000. |
 | `fibonacci` | `fibonacci 12` | Prints the first 12 Fibonacci numbers. |
 | `vampire` | `vampire 1260` | Finds two factors that use the digits of a four-digit number, such as `1260 = 21 * 60`. |
 
-Each script defines a function for this session. After you run the first example, try `primes 100`.
+The `fibonacci` and `vampire` scripts define functions for this session. After you run them, try `fibonacci 20` or `vampire 1395`.
 
 ## Save the output
 

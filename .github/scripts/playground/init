@@ -8,6 +8,7 @@ mkdir -p /dev/pts
 mount -t devpts devpts /dev/pts
 chmod 1777 /tmp
 chown -R 1000:1000 /home/web_user
+chmod 600 /home/web_user/.cache/cjsh/history.txt
 cd /home/web_user
 export TERM=xterm-256color COLORTERM=truecolor CJSH_SHOW_CREATED=1
 

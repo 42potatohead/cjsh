@@ -333,7 +333,7 @@ std::optional<int> ShellScriptInterpreter::try_tree_assignments(
         bool append = false;
         target = normalize_assignment_target(std::move(target), append);
         const std::string base_name = assignment_target_base_name(target);
-        if (!is_valid_identifier(base_name) && !config::is_zsh_positional(base_name)) {
+        if (!is_valid_identifier(base_name) && !config::is_numeric_positional(base_name)) {
             return std::nullopt;
         }
         extended_target = extended_target || append || target.find('[') != std::string::npos;

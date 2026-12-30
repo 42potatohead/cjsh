@@ -68,7 +68,7 @@ bool is_builtin_readonly_var(const std::string& name) {
     if (config::is_posix_mode()) {
         return false;
     }
-    return (name == "PIPESTATUS" && config::uses_bash_variables()) || name == "CJSH_VERSION" ||
+    return (name == "PIPESTATUS" && config::uses_shell_option_variables()) || name == "CJSH_VERSION" ||
            (config::is_readonly_dialect_variable(name) &&
             !(shell && shell->get_interpreter() &&
               shell->get_interpreter()->get_variable_manager().hides_special_parameter(name)));

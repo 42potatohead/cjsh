@@ -499,8 +499,8 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
     };
     // Set BASH_COMMAND and run the DEBUG trap for the head of a loop or a case command.
     const auto announce = [&](const auto& text) {
-        if (tracks_bash_command_ && !trap_manager_action_running()) {
-            variable_manager.set_bash_command(text());
+        if (tracks_command_text_ && !trap_manager_action_running()) {
+            variable_manager.set_command_text(text());
         }
         return config::dialect_policy().scoped_traps || run_debug_trap();
     };

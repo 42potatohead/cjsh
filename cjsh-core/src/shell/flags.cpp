@@ -574,7 +574,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
     // An exported SHELLOPTS turns its options on. A shell with other privileges than its user
     // does not trust the environment.
     if (const char* inherited = std::getenv("SHELLOPTS");
-        inherited != nullptr && config::uses_bash_variables() && !config::secure_mode &&
+        inherited != nullptr && config::uses_shell_option_variables() && !config::secure_mode &&
         getuid() == geteuid() && getgid() == getegid()) {
         std::vector<std::pair<std::string, bool>> options;
         std::istringstream names(inherited);

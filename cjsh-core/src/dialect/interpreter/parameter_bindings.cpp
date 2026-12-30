@@ -93,7 +93,7 @@ std::optional<VariableManager::ParameterTie> VariableManager::parameter_tie(cons
 
 bool VariableManager::readonly_attribute(const std::string& name) const {
     if (!hides_special_parameter(name)) {
-        if (config::is_zsh_id(name)) {
+        if (config::is_identity_parameter(name)) {
             return readonly_manager_is_declared(name);
         }
         if (is_line_number(name) || name == "HISTCMD") {
@@ -196,10 +196,10 @@ void VariableManager::remove_parameter_tie(const ParameterTie& tie) {
 
 void VariableManager::ParameterScope::save(const std::string& target) {
     if (mode == Mode::Persistent ||
-        (config::is_zsh_positional(target) && target.find_first_not_of('0') != std::string::npos)) {
+        (config::is_numeric_positional(target) && target.find_first_not_of('0') != std::string::npos)) {
         return;
     }
-    const std::string name = config::is_zsh_positional(target) ? "0" : target;
+    const std::string name = config::is_numeric_positional(target) ? "0" : target;
     // Zsh restores named prefixes. A positional spelling such as 00 changes $0
     // in this shell unless the prefix list also contains the literal name 0.
     const bool restore = mode == Mode::External || name == target;
@@ -461,8 +461,8 @@ VariableManager::IndexedArray VariableManager::positional_array() const {
 void VariableManager::finish_indexed_assignment(const std::string& name, size_t frame,
                                                 IndexedArray& array) {
     normalize_unique_indexed_array(name, frame, array);
-    const bool numeric = config::is_zsh_positional(name);
-    if (numeric || (config::dialect_policy().zsh_dynamic_vars && name == "argv")) {
+    const bool numeric = config::is_numeric_positional(name);
+    if (numeric || (config::dialect_policy().positional_parameters && name == "argv")) {
         std::vector<std::string> arguments;
         for (const auto& [index, value] : array) {
             if (index < 0 || static_cast<size_t>(index) >= ExpansionEngine::MAX_EXPANSION_SIZE ||
@@ -709,7 +709,7 @@ std::string VariableManager::parameter_type(const std::string& name) const {
         type = "association";
     } else if ((attrs & (AttrFloat | AttrExponent)) != 0) {
         type = "float";
-    } else if ((attrs & AttrInteger) != 0 || is_dynamic_bash_scalar(name) || is_line_number(name)) {
+    } else if ((attrs & AttrInteger) != 0 || is_dynamic_scalar(name) || is_line_number(name)) {
         type = "integer";
     }
     if (parameter_local(name)) {
@@ -752,8 +752,8 @@ std::string VariableManager::parameter_type(const std::string& name) const {
         type += "-hideval";
     }
     if (!hides_special_parameter(name) &&
-        ((tie && tie->special) || is_dynamic_array(name) || is_dynamic_bash_scalar(name) ||
-         is_line_number(name) || config::is_zsh_dimension(name) || config::is_zsh_id(name) ||
+        ((tie && tie->special) || is_dynamic_array(name) || is_dynamic_scalar(name) ||
+         is_line_number(name) || config::is_terminal_dimension(name) || config::is_identity_parameter(name) ||
          !prompt_peer(name).empty() || name == "SPROMPT" || name == "USERNAME" ||
          name == "IFS" || name == "HISTSIZE" || name == "SAVEHIST")) {
         type += "-special";

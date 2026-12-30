@@ -121,7 +121,7 @@ Show how Zsh resolves each name.
   -a, -o                       Combine two expressions with AND or OR."""
     help_text["test"] = "Usage: test EXPRESSION\n" + tests
     help_text["["] = "Usage: [ EXPRESSION ]\n" + tests
-    return help_text
+    return {key: text for key, text in help_text.items() if key in builtins}
 
 
 def on_page_markdown(markdown, page, **kwargs):
@@ -130,19 +130,22 @@ def on_page_markdown(markdown, page, **kwargs):
             return markdown.replace("<!-- README measurements -->", METRICS.read_text())
     if page.file.src_uri != "reference/builtins.md":
         return markdown
-    source = (BUILTINS / "builtin.cpp").read_text()
-    registry = re.search(r'array<BuiltinEntry, (\d+)> kBuiltins = \{\{(.*?)\}\};', source, re.S)
-    if not registry:
-        raise ValueError("Check the builtin registry format.")
-    names = re.findall(r'^\s*\{"([^"]+)"', registry[2], re.M)
-    if len(set(names)) != int(registry[1]):
-        raise ValueError("Check the builtin count and names.")
+    names = set()
+    for path in SOURCE.rglob("builtin/*.cpp"):
+        for count, body in re.findall(r'array<BuiltinEntry,\s*(\d+)>\s+kBuiltins\s*=\s*\{\{(.*?)\}\};',
+                                      path.read_text(), re.S):
+            table = re.findall(r'^\s*\{"([^"]+)"', body, re.M)
+            if len(table) != int(count) or len(set(table)) != len(table):
+                raise ValueError(f"Check the builtin count and names in {path}.")
+            names.update(table)
     examples = yaml.safe_load(Path(__file__).with_name("builtin-examples.yml").read_text())
+    for path in SOURCE.rglob("builtin/builtin-examples.yml"):
+        examples.update(yaml.safe_load(path.read_text()))
     help_text = builtin_help(names)
     if set(names) != examples.keys() or set(names) != help_text.keys():
         raise ValueError(f"Check builtin examples {set(names) ^ examples.keys()} and help {set(names) ^ help_text.keys()}.")
     parts = [markdown]
-    for name in names:
+    for name in sorted(names):
         example, status = examples[name]
         anchor = {".": "dot", ":": "colon", "[": "bracket"}.get(name, name)
         parts.extend([f"## {name} {{#{anchor}}}", f"```{{.text .no-copy}}\n{help_text[name]}\n```",

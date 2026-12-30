@@ -1422,7 +1422,7 @@ void sync_env_vars_from_system(Shell& shell) {
         if (eq_pos != std::string::npos) {
             const auto name = env_str.substr(0, eq_pos);
             env_map.insert_or_assign(std::string(name), std::string(env_str.substr(eq_pos + 1)));
-            if (config::is_zsh_dimension(name)) {
+            if (config::is_terminal_dimension(name)) {
                 last_dimension = name;
             }
         }
@@ -1694,7 +1694,7 @@ int errexit_exit(int status) {
 
 int parameter_error_exit() {
     int status = config::is_posix_mode() ? 2 : 1;
-    if (config::uses_bash_variables() && !config::interactive_mode && config::execute_command &&
+    if (config::uses_shell_option_variables() && !config::interactive_mode && config::execute_command &&
         !SignalHandler::is_forked_child()) {
         status = 127;
     }

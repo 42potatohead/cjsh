@@ -26,6 +26,7 @@
   SOFTWARE.
 */
 
+#include "zsh_dialect.h"
 #include "zsh_modules.h"
 
 #include <cstddef>

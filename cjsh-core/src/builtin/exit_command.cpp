@@ -112,7 +112,7 @@ int exit_command(const std::vector<std::string>& args) {
         if (!end_of_options && operands.empty() && args[i] == "--") {
             end_of_options = true;
         } else if (!end_of_options && (args[i] == "-f" || args[i] == "--force") &&
-                   (config::interactive_mode || config::uses_bash_variables() ||
+                   (config::interactive_mode || config::uses_shell_option_variables() ||
                     config::is_posix_mode())) {
             force_exit = true;
         } else {

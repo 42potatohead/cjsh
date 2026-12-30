@@ -1091,7 +1091,7 @@ void Shell::apply_startup_options(const std::vector<std::pair<std::string, bool>
 void Shell::set_shell_option(ShellOption option, bool value) {
     change_shell_option(option, value);
     // A child process reads the current options from an exported SHELLOPTS.
-    if (interpreter != nullptr && config::uses_bash_variables() &&
+    if (interpreter != nullptr && config::uses_shell_option_variables() &&
         std::getenv("SHELLOPTS") != nullptr) {
         (void)cjsh_env::set_process_env("SHELLOPTS",
                                         interpreter->get_variable_value("SHELLOPTS").c_str(), 1);
@@ -1101,7 +1101,7 @@ void Shell::set_shell_option(ShellOption option, bool value) {
 // A pattern in GLOBIGNORE changes the Bash default without changing other dialects.
 void Shell::set_globignore_dotglob(bool enabled) {
     const auto index = to_index(ShellOption::Dotglob);
-    if (config::uses_bash_variables() || !explicit_shell_options[index]) {
+    if (config::uses_shell_option_variables() || !explicit_shell_options[index]) {
         shell_options[index] = enabled;
         explicit_shell_options[index] = false;
     }
@@ -1193,7 +1193,7 @@ bool Shell::get_dynamic_shell_option(ShellOption option) const {
     switch (option) {
         case ShellOption::Dotglob:
             return profile.option_default(option) ||
-                   (profile.policy.bash_dynamic_vars && shell_options[index]);
+                   (profile.policy.shell_option_variables && shell_options[index]);
         case ShellOption::Rcs:
             return profile.option_default(option) && !config::no_config;
         case ShellOption::Failglob:

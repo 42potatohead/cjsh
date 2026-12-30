@@ -86,7 +86,7 @@ bool parameter_operation_at(std::string_view expr, size_t pos) {
         return true;
     }
     if (expr[pos] == '@') {
-        return config::uses_bash_variables() && pos + 2 == expr.size() &&
+        return config::uses_shell_option_variables() && pos + 2 == expr.size() &&
                std::string_view("UuLQEPAKak").find(expr[pos + 1]) != std::string_view::npos;
     }
     if (expr[pos] == ':') {

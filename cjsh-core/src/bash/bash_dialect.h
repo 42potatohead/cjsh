@@ -39,6 +39,8 @@ std::optional<std::string> bash_prompt_callback(const std::string& text);
 
 constexpr DialectProfile bash_profile(DialectProfile profile) {
     profile.enable_extensions();
+    profile.parameters = &shell_parameters;
+    profile.readonly_parameter = readonly_shell_parameter;
     profile.prompt_callback = bash_prompt_callback;
     profile.enable(
         {DialectFeature::ExtensionBuiltins, DialectFeature::ShoptOptions, DialectFeature::CdableVars});
@@ -55,7 +57,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.numbered_history = true;
     policy.job_error_status_one = true;
     policy.signal_table = true;
-    policy.extended_printf = true;
+    policy.extended_printf_formats = true;
     policy.truncate_printf_nul = true;
     policy.option_error_status_two = true;
     policy.list_functions_with_set = true;
@@ -93,7 +95,7 @@ constexpr DialectProfile bash_profile(DialectProfile profile) {
     policy.readonly_ppid = true;
     policy.assignment_failure_aborts_list = true;
     policy.pipestatus_array = true;
-    policy.bash_dynamic_vars = true;
+    policy.shell_option_variables = true;
     policy.dynamic_random = true;
     policy.dynamic_comp_wordbreaks = true;
     policy.reports_bad_subscripts = true;

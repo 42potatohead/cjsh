@@ -53,6 +53,13 @@ std::unique_ptr<DialectEditor> make_zsh_editor();
 std::unique_ptr<DialectRedirections> make_zsh_redirections(const Command& command);
 std::unique_ptr<DialectHistory> make_zsh_history();
 std::unique_ptr<DialectModules> make_zsh_modules();
+inline bool is_command_trace_array(std::string_view name) {
+    return name == "funcstack" || name == "functrace" || name == "funcfiletrace" ||
+           name == "funcsourcetrace";
+}
+
+extern const DialectParameters zsh_parameters;
+bool readonly_zsh_parameter(std::string_view name);
 bool is_readonly_zsh_module_parameter(std::string_view name);
 const char* zsh_default_parameter(std::string_view name);
 ParameterTie zsh_parameter_tie(std::string_view name);
@@ -72,7 +79,8 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     profile.history = make_zsh_history;
     profile.hooks = {"_functions", "zshexit", "zshaddhistory", true};
     profile.modules = make_zsh_modules;
-    profile.readonly_parameter = is_readonly_zsh_module_parameter;
+    profile.parameters = &zsh_parameters;
+    profile.readonly_parameter = readonly_zsh_parameter;
     profile.default_parameter = zsh_default_parameter;
     profile.parameter_tie = zsh_parameter_tie;
     profile.prompt_peer = prompt_peer;
@@ -148,7 +156,7 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     policy.nomatch_errors = true;
     policy.zsh_globbing = true;
     policy.supplies_pipestatus = false;
-    policy.zsh_dynamic_vars = true;
+    policy.positional_parameters = true;
     policy.dynamic_random = true;
     policy.posix_signal_defaults = true;
     policy.home_from_passwd = true;

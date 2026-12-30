@@ -168,38 +168,28 @@ inline bool is_posix_mode() {
     return uses_posix_grammar(shell_dialect());
 }
 
-inline bool uses_bash_variables() {
-    return dialect_policy().bash_dynamic_vars;
+inline bool uses_shell_option_variables() {
+    return dialect_policy().shell_option_variables;
 }
 
-inline bool is_zsh_positional(std::string_view name) {
+inline bool is_numeric_positional(std::string_view name) {
     return !name.empty() && name.front() >= '0' && name.front() <= '9' &&
-           dialect_policy().zsh_dynamic_vars &&
+           dialect_policy().positional_parameters &&
            name.find_first_not_of("0123456789") == std::string_view::npos;
 }
 
-inline bool is_command_trace_array(std::string_view name) {
-    return name == "funcstack" || name == "functrace" || name == "funcfiletrace" ||
-           name == "funcsourcetrace";
-}
-
-inline bool is_zsh_dimension(std::string_view name) {
+inline bool is_terminal_dimension(std::string_view name) {
     return (name == "LINES" || name == "COLUMNS") && dialect_policy().terminal_parameters;
 }
-inline bool is_zsh_id(std::string_view name) {
+inline bool is_identity_parameter(std::string_view name) {
     return (name == "UID" || name == "EUID" || name == "GID" || name == "EGID") && dialect_policy().group_parameters;
 }
 
 inline bool is_readonly_dialect_variable(std::string_view name) {
-    const auto& policy = dialect_policy();
-    return ((name == "UID" || name == "EUID") && policy.extended_dynamic_vars) ||
-           (policy.zsh_dynamic_vars &&
-            (name == "GID" || name == "EGID" || name == "ZSH_SUBSHELL" || name == "status" ||
-             name == "ARGC" || name == "HISTCMD" || name == "zsh_eval_context" ||
-             name == "ZSH_EVAL_CONTEXT" || (active_profile().readonly_parameter && active_profile().readonly_parameter(name)))) ||
-           ((name == "SHELLOPTS" || name == "BASHOPTS" || name == "BASH_VERSINFO") &&
-            policy.bash_dynamic_vars) ||
-           (name == "PPID" && dialect_policy().readonly_ppid);
+    const auto& profile = active_profile();
+    return ((name == "UID" || name == "EUID") && profile.policy.extended_dynamic_vars) ||
+           (name == "PPID" && profile.policy.readonly_ppid) ||
+           (profile.readonly_parameter && profile.readonly_parameter(name));
 }
 
 }  // namespace config

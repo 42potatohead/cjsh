@@ -785,13 +785,13 @@ void ShellScriptInterpreter::expand_command_word(const syntax::Word& word, std::
                                                  std::vector<ProcessSubstitution>* substitutions) {
     // This function runs for each word of each command, so it must stay small.
     if (config::dialect_policy().assignment_tilde) {
-        expand_bash_command_word(word, source, out, substitutions);
+        expand_split_command_word(word, source, out, substitutions);
     } else {
         expand_word_fields(word, source, out, substitutions);
     }
 }
 
-void ShellScriptInterpreter::expand_bash_command_word(
+void ShellScriptInterpreter::expand_split_command_word(
     const syntax::Word& word, std::string_view source, std::vector<std::string>& out,
     std::vector<ProcessSubstitution>* substitutions) {
     const auto with_homes = expand_assignment_word_tildes(word, source);

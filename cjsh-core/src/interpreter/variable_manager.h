@@ -274,7 +274,7 @@ class VariableManager {
     // Mark a variable readonly. A local variable stays readonly until its function scope ends.
     void mark_readonly(const std::string& name);
     void shadow_readonly(const std::string& name);
-    void change_zsh_scalar_type(const std::string& name);
+    void change_scalar_type(const std::string& name);
     // the variable that a write to target changes, after nameref resolution.
     std::string write_target_name(const std::string& target) const;
     bool writable(const std::string& name, const char* command_name = "assignment") const;
@@ -345,11 +345,18 @@ class VariableManager {
 
     // The variables that the shell computes for each read.
     static const std::vector<std::string_view>& dynamic_names();
-    const std::string& bash_command() const {
-        return bash_command_;
+    std::string get_global_scalar_value(const std::string& name) const;
+    long long subshell_level() const {
+        return subshell_level_;
     }
-    void set_bash_command(std::string text) {
-        bash_command_ = std::move(text);
+    bool dynamic_parameter_unset(std::string_view name) const {
+        return unset_dynamic_scalars_.count(name) != 0;
+    }
+    const std::string& command_text() const {
+        return command_text_;
+    }
+    void set_command_text(std::string text) {
+        command_text_ = std::move(text);
     }
 
    private:
@@ -437,7 +444,7 @@ class VariableManager {
     long long subshell_level_ = 0;
     // State of the RANDOM generator. It has no value before the first use in each shell process.
     mutable std::optional<std::uint32_t> random_state_;
-    std::string bash_command_;
+    std::string command_text_;
     mutable std::uint32_t last_random_ = 0;
     bool pipestatus_from_executor_ = true;
     struct SavedPrompt {
@@ -478,19 +485,19 @@ class VariableManager {
                                          const std::string& current, const std::string& value,
                                          bool append, std::optional<double>* scalar = nullptr,
                                          int* literal_base = nullptr) const;
-    bool remove_zsh_array(const std::string& name, size_t frame);
-    void reset_zsh_attributes(const std::string& name, size_t frame, bool keep_unique = false);
+    bool remove_array_binding(const std::string& name, size_t frame);
+    void reset_parameter_attributes(const std::string& name, size_t frame, bool keep_unique = false);
     std::string format_display_value(const std::string& name, size_t frame, std::string value,
                                  bool padding) const;
     void store_global_scalar(const std::string& name, const std::string& stored);
-    bool is_dynamic_bash_scalar(std::string_view name) const;
+    bool is_dynamic_scalar(std::string_view name) const;
     // True for a dynamic scalar that an assignment changes and that unset removes.
     bool is_assignable_dynamic_scalar(std::string_view name) const;
     // True for LINENO while the name has its special meaning.
     bool is_line_number(std::string_view name) const;
     std::uint32_t next_random() const;
     bool is_dynamic_array(std::string_view name) const;
-    std::optional<std::string> read_dynamic_bash_scalar(std::string_view name) const;
+    std::optional<std::string> read_dynamic_scalar(std::string_view name) const;
     std::vector<std::string> read_dynamic_array(std::string_view name) const;
     bool assign_scalar_in_frame(const std::string& name, const std::string& value, bool append,
                                 size_t frame);
@@ -511,7 +518,7 @@ class VariableManager {
     bool assign_array_element_value(const std::string& name, const std::string& index_expr,
                                     const std::string& value, bool append, bool local_scope,
                                     bool expand_subscript = true);
-    bool assign_zsh_range(const std::string& name, std::string_view subscript,
+    bool assign_parameter_range(const std::string& name, std::string_view subscript,
                           const std::vector<ArrayElement>& elements, bool append, bool local_scope,
                           bool unset = false);
     void assign_indexed_elements(const std::string& name, size_t frame, IndexedArray& array,
@@ -523,7 +530,6 @@ class VariableManager {
     void set_unassigned_attribute(const std::string& name, size_t frame, bool enable);
     std::string normalize_associative_key(std::string_view key, bool expand = true) const;
     bool has_global_scalar_binding(const std::string& name) const;
-    std::string get_global_scalar_value(const std::string& name) const;
     // A new local variable is exported when the variable that it hides is exported.
     void inherit_export(const std::string& name);
     void save_local_getopts_pos(const std::string& name);

@@ -884,7 +884,7 @@ bool assign_read_fields(const std::vector<std::string>& args, size_t var_begin, 
                 return complete;
             }
         }
-        if (config::uses_bash_variables() && variables.is_associative_array(name)) {
+        if (config::uses_shell_option_variables() && variables.is_associative_array(name)) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          kReadCommandName,
                          name + ": not an indexed array",

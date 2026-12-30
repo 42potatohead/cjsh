@@ -595,9 +595,8 @@ std::string format_typeset_array(const std::vector<std::pair<std::string, std::s
 }
 
 void print_variable_declaration(const std::string& name, ShellScriptInterpreter* interpreter) {
-    if (config::dialect_policy().typeset_attributes &&
-        (name == "ZSH_SUBSHELL" || name == "HISTCMD" || name == "LINENO" || name == "ARGC" ||
-         name == "status") &&
+    const auto* params = config::active_profile().parameters;
+    if (params && params->omit_declaration && params->omit_declaration(name) &&
         !interpreter->get_variable_manager().hides_special_parameter(name)) {
         return;
     }
@@ -643,7 +642,7 @@ void print_variable_declaration(const std::string& name, ShellScriptInterpreter*
     const auto format = variables.display_state(name);
     if ((var_attrs & VariableManager::AttrInteger) != 0) {
         attrs.push_back('i');
-        if ((config::is_zsh_dimension(name) || config::is_zsh_id(name)) &&
+        if ((config::is_terminal_dimension(name) || config::is_identity_parameter(name)) &&
             !variables.hides_special_parameter(name)) {
             attrs += "10";
         } else if (zsh && format.base) {
@@ -1145,7 +1144,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
             (opts.hide == AttributeAction::Set ||
              (opts.hide == AttributeAction::NoChange &&
               (variable_manager.get_variable_attributes(base_name) & VariableManager::AttrHide)));
-        if (config::is_zsh_dimension(base_name) && !hide_special &&
+        if (config::is_terminal_dimension(base_name) && !hide_special &&
             !variable_manager.hides_special_parameter(base_name) &&
             (associative || indexed || opts.integer_action == AttributeAction::Clear ||
              opts.float_action == AttributeAction::Set ||
@@ -1260,7 +1259,7 @@ int declare_command(const std::vector<std::string>& args, Shell* shell,
                                    (opts.exponent_action == AttributeAction::Clear &&
                                     (previous_attrs & VariableManager::AttrExponent));
         if (config::dialect_policy().typeset_attributes && (new_numeric || (clears_number && !sets_numeric))) {
-            variable_manager.change_zsh_scalar_type(base_name);
+            variable_manager.change_scalar_type(base_name);
         }
         const auto upper =
             config::dialect_policy().typeset_attributes && integer ? AttributeAction::Clear : opts.uppercase_action;

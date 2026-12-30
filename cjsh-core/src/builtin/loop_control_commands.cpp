@@ -154,7 +154,7 @@ int return_command(const std::vector<std::string>& args) {
         exit_code = *trap_status;
     }
     const bool can_return = interpreter.in_function_call() || interpreter.in_source_scope();
-    if (!can_return && config::uses_bash_variables()) {
+    if (!can_return && config::uses_shell_option_variables()) {
         print_error({ErrorType::UNKNOWN_ERROR,
                      "return",
                      "can only `return' from a function or sourced script",
@@ -177,7 +177,7 @@ int return_command(const std::vector<std::string>& args) {
             }
             return posix_special_builtin_error(2);
         }
-        if (args.size() > first + 1 && config::uses_bash_variables()) {
+        if (args.size() > first + 1 && config::uses_shell_option_variables()) {
             print_error({ErrorType::INVALID_ARGUMENT, "return", "too many arguments", {}});
             interpreter.drop_line();
             return 1;

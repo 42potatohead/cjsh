@@ -936,9 +936,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                    Command::ConnectPipes connect) -> int {
         const auto& stage = pipeline.commands[i];
         ActiveLineScope line_scope(stage_line + 1, source, stage.span.begin);
-        if (tracks_bash_command_ && stage_count > 1 && stage.kind == syntax::CommandKind::Simple &&
+        if (tracks_command_text_ && stage_count > 1 && stage.kind == syntax::CommandKind::Simple &&
             !trap_manager_action_running()) {
-            variable_manager.set_bash_command(syntax::print_command(stage, source));
+            variable_manager.set_command_text(syntax::print_command(stage, source));
         }
         pending_assignment_exit_status.reset();
         try {
@@ -1582,9 +1582,10 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     if (sourced_file) {
         (void)command_scope.emplace(*this);
     }
-    tracks_bash_command_ =
-        tracks_bash_command_ ||
-        (config::uses_bash_variables() && source.find("BASH_COMMAND") != std::string::npos);
+    if (const auto* params = config::active_profile().parameters;
+        !tracks_command_text_ && params && params->command) {
+        tracks_command_text_ = source.find(params->command) != std::string::npos;
+    }
     struct InputScope {
         ShellScriptInterpreter& self;
         bool file;
@@ -1898,11 +1899,11 @@ bool ShellScriptInterpreter::failure_stops_shell(int status) {
 }
 
 ShellScriptInterpreter::BashCommandScope::BashCommandScope(ShellScriptInterpreter& interpreter)
-    : interpreter_(interpreter), saved_(interpreter.variable_manager.bash_command()) {
+    : interpreter_(interpreter), saved_(interpreter.variable_manager.command_text()) {
 }
 
 ShellScriptInterpreter::BashCommandScope::~BashCommandScope() {
-    interpreter_.variable_manager.set_bash_command(std::move(saved_));
+    interpreter_.variable_manager.set_command_text(std::move(saved_));
 }
 
 int ShellScriptInterpreter::execute_eval(const std::string& source) {
@@ -1936,7 +1937,7 @@ bool ShellScriptInterpreter::run_debug_trap() {
 bool ShellScriptInterpreter::announce_pipeline(const syntax::Pipeline& pipeline,
                                                std::string_view source, std::string_view terminator,
                                                size_t pipeline_line) {
-    const bool tracks = tracks_bash_command_ && !trap_manager_action_running();
+    const bool tracks = tracks_command_text_ && !trap_manager_action_running();
     if (!tracks && !trap_manager_has_active_debug_trap()) {
         return true;
     }
@@ -1953,7 +1954,7 @@ bool ShellScriptInterpreter::announce_pipeline(const syntax::Pipeline& pipeline,
         if (tracks && (simple || condition ||
                        (command.kind == syntax::CommandKind::Subshell && alone &&
                         trap_manager_has_active_err_trap()))) {
-            variable_manager.set_bash_command(syntax::print_command(command, source));
+            variable_manager.set_command_text(syntax::print_command(command, source));
         }
         if (simple || (condition && alone)) {
             const size_t line =

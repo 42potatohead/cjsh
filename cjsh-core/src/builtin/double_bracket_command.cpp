@@ -71,7 +71,7 @@ int match_regular_expression(const std::string& text, const std::string& express
         shell && (config::dialect_policy().regex_match_arrays ? !shell->get_shell_option(ShellOption::CaseMatch)
                                         : shell->get_shell_option(ShellOption::Nocasematch));
     auto* interpreter = shell ? shell->get_interpreter() : nullptr;
-    if (interpreter && config::uses_bash_variables()) {
+    if (interpreter && config::uses_shell_option_variables()) {
         (void)interpreter->get_variable_manager().unset_variable("BASH_REMATCH");
     }
     struct RegexGuard {

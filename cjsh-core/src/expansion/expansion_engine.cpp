@@ -972,7 +972,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
         result.push_back(pattern);
         return result;
     }
-    const auto policy = config::dialect_policy();
+    const auto& policy = config::dialect_policy();
     if (policy.zsh_globbing &&
         ((!config::extglob_enabled && syntax::has_zsh_ksh_glob_operator(pattern)) ||
          syntax::has_zsh_unclosed_glob_bracket(pattern))) {
@@ -1078,7 +1078,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
     const bool failglob_enabled =
         non_posix && shell != nullptr && shell->get_shell_option(ShellOption::Failglob);
     const std::string globignore =
-        policy.bash_dynamic_vars ? cjsh_env::active_globignore() : std::string{};
+        policy.shell_option_variables ? cjsh_env::active_globignore() : std::string{};
     const bool has_globignore = !globignore.empty();
     const bool globasciiranges_enabled =
         shell != nullptr && shell->get_shell_option(ShellOption::Globasciiranges);

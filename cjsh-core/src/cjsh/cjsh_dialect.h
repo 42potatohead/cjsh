@@ -37,6 +37,8 @@ namespace config {
 
 constexpr DialectProfile cjsh_profile(DialectProfile profile) {
     profile.enable_extensions();
+    profile.parameters = &shell_parameters;
+    profile.readonly_parameter = readonly_shell_parameter;
     auto& policy = profile.policy;
     policy.reject_extra_unalias_operands = true;
     policy.intercept_builtin_help = true;
@@ -46,7 +48,7 @@ constexpr DialectProfile cjsh_profile(DialectProfile profile) {
     policy.preserve_substitution_quotes = true;
     policy.smart_cd = true;
     profile.enable({DialectFeature::ExtensionBuiltins});
-    profile.policy.bash_dynamic_vars = true;
+    profile.policy.shell_option_variables = true;
     profile.policy.reports_bad_subscripts = true;
     profile.policy.home_from_passwd = true;
     profile.policy.scoped_eval_and_source = true;

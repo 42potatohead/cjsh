@@ -186,7 +186,7 @@ std::uint16_t VariableManager::attributes_for_frame(const std::string& name, siz
                                                                   : global_variable_attributes;
     const auto it = attributes.find(name);
     auto bits = it == attributes.end() ? AttrNone : it->second;
-    if ((config::is_zsh_dimension(name) || config::is_zsh_id(name) ||
+    if ((config::is_terminal_dimension(name) || config::is_identity_parameter(name) ||
          (config::active_profile().history && (name == "HISTSIZE" || name == "SAVEHIST"))) &&
         !(bits & AttrOrdinary)) {
         bits |= AttrInteger;
@@ -280,7 +280,7 @@ std::string VariableManager::transform_assigned_value(const std::string& name, s
             append ? static_cast<long long>(static_cast<unsigned long long>(evaluate(current)) +
                                             static_cast<unsigned long long>(rhs))
                    : rhs;
-        if (result <= 0 && config::is_zsh_dimension(name) && !(attrs & AttrOrdinary)) {
+        if (result <= 0 && config::is_terminal_dimension(name) && !(attrs & AttrOrdinary)) {
             if (int size = shell->dialect_state.terminal.dimension(name); size > 0) {
                 result = size;
             }

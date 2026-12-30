@@ -376,7 +376,7 @@ class ShellScriptInterpreter {
     bool announce_pipeline(const syntax::Pipeline& pipeline, std::string_view source,
                            std::string_view terminator, size_t pipeline_line);
     // True after the shell read a text that names BASH_COMMAND. Other scripts do not pay for it.
-    bool tracks_bash_command_ = false;
+    bool tracks_command_text_ = false;
     // eval and source restore BASH_COMMAND at the end.
     class BashCommandScope {
        public:
@@ -465,7 +465,7 @@ class ShellScriptInterpreter {
     void expand_command_word(const syntax::Word& word, std::string_view source,
                              std::vector<std::string>& out,
                              std::vector<ProcessSubstitution>* substitutions = nullptr);
-    void expand_bash_command_word(const syntax::Word& word, std::string_view source,
+    void expand_split_command_word(const syntax::Word& word, std::string_view source,
                                   std::vector<std::string>& out,
                                   std::vector<ProcessSubstitution>* substitutions);
     // How a field with an unquoted pattern becomes path names.

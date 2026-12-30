@@ -386,7 +386,7 @@ static void print_esc_string(const std::string& value) {
 }
 
 static std::string shell_escape(const std::string& str) {
-    if (config::dialect_policy().extended_printf || config::dialect_policy().extended_printf_formats) {
+    if (config::dialect_policy().extended_printf_formats) {
         return cjsh_env::quote_backslash_value(str);
     }
 

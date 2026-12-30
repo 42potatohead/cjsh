@@ -199,7 +199,7 @@ inline bool is_dynamic_parameter(std::string_view name) {
     if (name == "PPID" || name == "LINENO" || name == "OPTIND") {
         return true;
     }
-    const auto policy = config::dialect_policy();
+    const auto& policy = config::dialect_policy();
     if (!policy.extended_dynamic_vars) {
         return false;
     }
@@ -207,18 +207,9 @@ inline bool is_dynamic_parameter(std::string_view name) {
         return policy.dynamic_random;
     }
 
-    if (policy.zsh_dynamic_vars) {
-        return name == "ZSH_SUBSHELL" || name == "SECONDS" || name == "HISTCMD" || name == "UID" ||
-               name == "EUID" || name == "GID" || name == "EGID" || name == "OSTYPE" ||
-               name == "MACHTYPE";
-    }
-    if (name == "BASHPID" || name == "BASH_SUBSHELL" || name == "SHELLOPTS" || name == "BASHOPTS" ||
-        name == "BASH_COMMAND" || name == "BASH_VERSINFO") {
-        return policy.bash_dynamic_vars;
-    }
-    return name == "SRANDOM" || name == "SECONDS" || name == "EPOCHSECONDS" ||
-           name == "EPOCHREALTIME" || name == "HISTCMD" || name == "DIRSTACK" || name == "UID" ||
-           name == "EUID" || name == "OSTYPE" || name == "HOSTTYPE" || name == "MACHTYPE";
+    const auto* params = config::active_profile().parameters;
+    return name == "SECONDS" || name == "HISTCMD" || name == "UID" || name == "EUID" ||
+           name == "OSTYPE" || name == "MACHTYPE" || (params && params->dynamic(name));
 }
 
 struct TildePrefix {

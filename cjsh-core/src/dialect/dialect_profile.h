@@ -36,6 +36,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "dialect.h"
 #include "grammar_rules.h"
@@ -50,6 +51,7 @@ class DialectHistory;
 class DialectModules;
 class DialectRedirections;
 struct Command;
+class VariableManager;
 
 namespace config {
 
@@ -62,6 +64,26 @@ struct ParameterTie {
     const char* scalar;
     const char* array;
 };
+
+struct DialectParameters {
+    using Predicate = bool (*)(std::string_view);
+    using Lookup = bool (*)(const VariableManager&, std::string_view);
+
+    Predicate dynamic;
+    Lookup has_scalar;
+    std::string (*read_scalar)(const VariableManager&, std::string_view);
+    Lookup has_array;
+    std::vector<std::string> (*read_array)(const VariableManager&, std::string_view);
+    Predicate assignable = nullptr;
+    Predicate requires_elements = nullptr;
+    Predicate omit_declaration = nullptr;
+    const char* command = nullptr;
+    const char* writable_subshell = nullptr;
+    std::initializer_list<const char*> listed{};
+};
+
+extern const DialectParameters shell_parameters;
+bool readonly_shell_parameter(std::string_view name);
 
 struct DialectHooks {
     const char* array_suffix = nullptr;
@@ -82,8 +104,8 @@ struct DialectPolicy {
     bool supplies_pipestatus = true;
     bool pipestatus_array = false;
     bool extended_dynamic_vars = false;
-    bool bash_dynamic_vars = false;
-    bool zsh_dynamic_vars = false;
+    bool shell_option_variables = false;
+    bool positional_parameters = false;
     bool dynamic_random = false;
     bool dynamic_comp_wordbreaks = false;
     bool namerefs = false;
@@ -113,7 +135,6 @@ struct DialectPolicy {
     bool numbered_history = false;
     bool job_error_status_one = false;
     bool signal_table = false;
-    bool extended_printf = false;
     bool truncate_printf_nul = false;
     bool option_error_status_two = false;
     bool list_functions_with_set = false;
@@ -229,6 +250,7 @@ struct DialectProfile {
     std::unique_ptr<DialectEditor> (*editor)() = nullptr;
     std::unique_ptr<DialectHistory> (*history)() = nullptr;
     std::unique_ptr<DialectModules> (*modules)() = nullptr;
+    const DialectParameters* parameters = nullptr;
     bool (*readonly_parameter)(std::string_view) = nullptr;
     const char* (*default_parameter)(std::string_view) = nullptr;
     ParameterTie (*parameter_tie)(std::string_view) = nullptr;

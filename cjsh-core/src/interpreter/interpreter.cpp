@@ -107,7 +107,7 @@ struct ParsedAssignmentToken {
 };
 
 bool is_identifier_or_indexed_target(const std::string& lhs) {
-    if (is_valid_identifier(lhs) || config::is_zsh_positional(lhs)) {
+    if (is_valid_identifier(lhs) || config::is_numeric_positional(lhs)) {
         return true;
     }
 
@@ -539,8 +539,8 @@ int ShellScriptInterpreter::execute_function_call(
             exit_code = *returned;
         }
         (void)set_last_status(exit_code);
-        if (zsh_traps) {
-            zsh_traps->execute_exit(exit_code);
+        if (traps) {
+            traps->execute_exit(exit_code);
         }
         // As in Bash, the action reads the parameters and local variables of the function.
         if (trap_manager_has_active_return_trap()) {
@@ -576,7 +576,7 @@ int ShellScriptInterpreter::assign_array_values(
         list_abort_ = list_abort_ || config::dialect_policy().assignment_failure_aborts_list;
         return external_prefix ? 1 : cjsh_env::readonly_assignment_exit();
     }
-    if (!subscript && !is_valid_identifier(name) && !config::is_zsh_positional(name)) {
+    if (!subscript && !is_valid_identifier(name) && !config::is_numeric_positional(name)) {
         throw InterpreterError(name + ": cannot assign list to array member",
                                InterpreterError::Kind::ListAbort);
     }

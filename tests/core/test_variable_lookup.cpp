@@ -82,10 +82,10 @@ static_assert(!kCjsh.pipestatus_array && !kPosix.pipestatus_array && kBash.pipes
               !kZsh.pipestatus_array);
 static_assert(kCjsh.extended_dynamic_vars && !kPosix.extended_dynamic_vars &&
               kBash.extended_dynamic_vars && kZsh.extended_dynamic_vars);
-static_assert(kCjsh.bash_dynamic_vars && !kPosix.bash_dynamic_vars && kBash.bash_dynamic_vars &&
-              !kZsh.bash_dynamic_vars);
-static_assert(!kCjsh.zsh_dynamic_vars && !kPosix.zsh_dynamic_vars && !kBash.zsh_dynamic_vars &&
-              kZsh.zsh_dynamic_vars);
+static_assert(kCjsh.shell_option_variables && !kPosix.shell_option_variables && kBash.shell_option_variables &&
+              !kZsh.shell_option_variables);
+static_assert(!kCjsh.positional_parameters && !kPosix.positional_parameters && !kBash.positional_parameters &&
+              kZsh.positional_parameters);
 static_assert(!kCjsh.dynamic_random && !kPosix.dynamic_random && kBash.dynamic_random &&
               kZsh.dynamic_random);
 static_assert(!kCjsh.dynamic_comp_wordbreaks && !kPosix.dynamic_comp_wordbreaks &&

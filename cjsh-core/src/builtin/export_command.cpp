@@ -102,7 +102,7 @@ bool parse_unset_target(const std::string& text, std::string& base_name, bool& h
     }
 
     std::string name = text.substr(0, left_bracket);
-    if (!is_valid_identifier(name) && !config::is_zsh_positional(name)) {
+    if (!is_valid_identifier(name) && !config::is_numeric_positional(name)) {
         return false;
     }
 
@@ -372,7 +372,7 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
         std::string base_name;
         bool has_index = false;
 
-        if (config::is_zsh_positional(name)) {
+        if (config::is_numeric_positional(name)) {
             continue;
         }
         if (!parse_unset_target(name, base_name, has_index)) {
@@ -388,7 +388,7 @@ int unset_command(const std::vector<std::string>& args, Shell* shell) {
             continue;
         }
 
-        if (config::is_zsh_positional(base_name) && base_name != "0") {
+        if (config::is_numeric_positional(base_name) && base_name != "0") {
             continue;
         }
         if (config::dialect_policy().typeset_attributes && has_index && name.size() == base_name.size() + 2) {

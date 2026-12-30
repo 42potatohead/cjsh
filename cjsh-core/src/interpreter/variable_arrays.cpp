@@ -138,10 +138,10 @@ bool VariableManager::assign_array_literal(const std::string& name,
     if (resolved_name != name) {
         return assign_array_literal(resolved_name, elements, append, force_global, initializing);
     }
-    if (config::is_zsh_positional(name)) {
-        return assign_zsh_range(name, name, elements, append, false);
+    if (config::is_numeric_positional(name)) {
+        return assign_parameter_range(name, name, elements, append, false);
     }
-    if (config::is_zsh_dimension(name) && !hides_special_parameter(name)) {
+    if (config::is_terminal_dimension(name) && !hides_special_parameter(name)) {
         throw InterpreterError(name + ": cannot assign an array to this parameter",
                                InterpreterError::Kind::Parameter);
     }
@@ -155,7 +155,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
             throw InterpreterError(parsed.name + ": cannot assign an array to this parameter",
                                    InterpreterError::Kind::Parameter);
         }
-        return assign_zsh_range(parsed.name, parsed.index, elements, append,
+        return assign_parameter_range(parsed.name, parsed.index, elements, append,
                                 !force_global && is_local_variable(parsed.name));
     }
     if (!writable(name) || !is_valid_identifier(name)) {
@@ -212,7 +212,7 @@ bool VariableManager::assign_array_literal(const std::string& name,
         record_array_write(name, frame);
         return true;
     }
-    if (config::dialect_policy().zsh_dynamic_vars && name == "argv") {
+    if (config::dialect_policy().positional_parameters && name == "argv") {
         auto arguments = append ? positional_array() : IndexedArray{};
         assign_indexed_elements(name, frame, arguments, elements);
         finish_indexed_assignment(name, frame, arguments);
@@ -270,7 +270,7 @@ bool VariableManager::set_indexed_array_elements(const std::string& name,
     if (resolved_name != name) {
         return set_indexed_array_elements(resolved_name, elements, force_global);
     }
-    if (config::is_zsh_dimension(name) && !hides_special_parameter(name)) {
+    if (config::is_terminal_dimension(name) && !hides_special_parameter(name)) {
         print_error(
             {ErrorType::INVALID_ARGUMENT, name, "cannot assign an array to this parameter", {}});
         if (shell && shell->get_interpreter()) {
@@ -305,27 +305,27 @@ bool VariableManager::set_indexed_array_elements(const std::string& name,
     return true;
 }
 
-bool VariableManager::remove_zsh_array(const std::string& name, size_t frame) {
+bool VariableManager::remove_array_binding(const std::string& name, size_t frame) {
     const bool local = frame < local_variable_stack.size();
     auto& indexed = local ? local_array_stack[frame] : global_array_variables;
     auto& maps = local ? local_associative_array_stack[frame] : global_associative_array_variables;
     if (!indexed.erase(name) && !maps.erase(name)) {
         return false;
     }
-    reset_zsh_attributes(name, frame);
+    reset_parameter_attributes(name, frame);
     return true;
 }
 
-void VariableManager::change_zsh_scalar_type(const std::string& name) {
+void VariableManager::change_scalar_type(const std::string& name) {
     const size_t frame = find_local_frame(name);
-    if (!remove_zsh_array(name, frame)) {
-        reset_zsh_attributes(name, frame);
+    if (!remove_array_binding(name, frame)) {
+        reset_parameter_attributes(name, frame);
     } else if (frame < local_variable_stack.size()) {
         local_variable_stack[frame][name] = "";
     }
 }
 
-void VariableManager::reset_zsh_attributes(const std::string& name, size_t frame,
+void VariableManager::reset_parameter_attributes(const std::string& name, size_t frame,
                                            bool keep_unique) {
     const bool local = frame < local_variable_stack.size();
     auto& attributes = local ? local_attribute_stack[frame] : global_variable_attributes;
@@ -374,7 +374,7 @@ bool VariableManager::declare_array_attribute(const std::string& name, bool asso
         if (associative ? maps.count(name) : indexed.count(name)) {
             return true;
         }
-        reset_zsh_attributes(name, frame);
+        reset_parameter_attributes(name, frame);
         if (use_local) {
             local_variable_stack[frame].erase(name);
             local_nameref_stack[frame].erase(name);
@@ -459,11 +459,9 @@ bool VariableManager::is_indexed_array(const std::string& name) const {
         return true;
     }
     if (is_dynamic_array(name)) {
-        if (config::dialect_policy().zsh_dynamic_vars || name == "BASH_VERSINFO" ||
-            name == "DIRSTACK") {
-            return true;
-        }
-        return !read_dynamic_array(name).empty();
+        const auto* params = config::active_profile().parameters;
+        return !params->requires_elements || !params->requires_elements(name) ||
+               !read_dynamic_array(name).empty();
     }
     const std::string resolved = resolve_nameref_reference(name);
     const size_t frame = find_local_frame(resolved);
@@ -598,11 +596,11 @@ std::optional<std::vector<std::string>> VariableManager::get_indexed_array_slice
     return values;
 }
 
-bool VariableManager::assign_zsh_range(const std::string& name, std::string_view subscript,
+bool VariableManager::assign_parameter_range(const std::string& name, std::string_view subscript,
                                        const std::vector<ArrayElement>& elements, bool append,
                                        bool local_scope, bool unset) {
     const auto frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
-    const bool numeric = config::is_zsh_positional(name);
+    const bool numeric = config::is_numeric_positional(name);
     const bool positional = numeric || name == "argv";
     IndexedArray arguments;
     if (positional) {
@@ -828,7 +826,7 @@ bool VariableManager::parse_array_reference_view(std::string_view target, std::s
 
     const std::string_view candidate_name = trimmed.substr(0, left_bracket);
     if (!is_valid_identifier(candidate_name) &&
-        !(candidate_name == "0" && config::dialect_policy().zsh_dynamic_vars)) {
+        !(candidate_name == "0" && config::dialect_policy().positional_parameters)) {
         return false;
     }
 
@@ -1141,7 +1139,7 @@ VariableManager::IndexedArray& VariableManager::prepare_indexed_array(const std:
     }
     if (convert) {
         // Assignment keeps uniqueness. A declaration keeps the export flag instead.
-        reset_zsh_attributes(name, frame, true);
+        reset_parameter_attributes(name, frame, true);
     }
     return target;
 }
@@ -1194,8 +1192,8 @@ bool VariableManager::assign_array_element_value(const std::string& name,
     }
 
     IndexedArray* array = local_scope ? get_local_array(name) : get_global_array(name);
-    if (config::dialect_policy().zsh_dynamic_vars && name == "argv") {
-        return assign_zsh_range(name, index_expr, {{value, std::nullopt, append}}, false,
+    if (config::dialect_policy().positional_parameters && name == "argv") {
+        return assign_parameter_range(name, index_expr, {{value, std::nullopt, append}}, false,
                                 local_scope);
     }
     if (config::dialect_policy().dense_arrays && !is_dynamic_array(name)) {
@@ -1212,7 +1210,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
             return name == "0" ? assign_variable(name, scalar)
                                : assign_scalar_in_frame(name, scalar, false, frame);
         }
-        return assign_zsh_range(name, index_expr, {{value, std::nullopt, append}}, false,
+        return assign_parameter_range(name, index_expr, {{value, std::nullopt, append}}, false,
                                 local_scope);
     }
     bool out_of_bounds = false;

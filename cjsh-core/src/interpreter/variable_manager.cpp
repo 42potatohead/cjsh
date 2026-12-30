@@ -64,7 +64,7 @@ using namespace cjsh::variable_detail;
 
 namespace {
 
-bool is_zsh_try_flag(std::string_view name) {
+bool is_try_flag(std::string_view name) {
     return (name == "TRY_BLOCK_ERROR" || name == "TRY_BLOCK_INTERRUPT") && config::dialect_policy().try_blocks;
 }
 
@@ -296,7 +296,7 @@ void VariableManager::declare_local_unset(const std::string& name, bool hide_spe
         (!hide_special && config::active_profile().parameter_tie && declare_special_parameter(name))) {
         return;
     }
-    if (config::dialect_policy().zsh_dynamic_vars && name == "argv") {
+    if (config::dialect_policy().positional_parameters && name == "argv") {
         local_array_stack.back().try_emplace(name);
         flags::set_positional_parameters({});
         return;
@@ -381,8 +381,8 @@ void VariableManager::unexport_local(const std::string& name, size_t frame) {
 
 void VariableManager::declare_global_unset(const std::string& name) {
     if (!is_valid_identifier(name) ||
-        (config::dialect_policy().zsh_dynamic_vars &&
-         (name == "argv" || is_dynamic_array(name) || is_dynamic_bash_scalar(name)))) {
+        (config::dialect_policy().positional_parameters &&
+         (name == "argv" || is_dynamic_array(name) || is_dynamic_scalar(name)))) {
         return;
     }
     if (!has_global_value(name) && get_global_array(name) == nullptr &&
@@ -409,7 +409,7 @@ bool VariableManager::is_declared_unset(const std::string& name, bool force_glob
 }
 
 bool VariableManager::has_global_value(const std::string& name) const {
-    return is_dynamic_bash_scalar(name) || lookup_global_scalar(name, false).is_set;
+    return is_dynamic_scalar(name) || lookup_global_scalar(name, false).is_set;
 }
 
 // The frame of a global binding. More functions can be active when it returns.
@@ -561,7 +561,8 @@ void VariableManager::set_environment_variable(const std::string& name, const st
         if (name == "SECONDS") {
             seconds_origin_ = std::chrono::steady_clock::now();
             seconds_offset_ = parsed;
-        } else if (name == "BASH_SUBSHELL") {
+        } else if (const auto* params = config::active_profile().parameters;
+                   params && params->writable_subshell && name == params->writable_subshell) {
             subshell_level_ = parsed;
         } else if (name == "RANDOM") {
             random_state_ = static_cast<std::uint32_t>(parsed);
@@ -570,7 +571,7 @@ void VariableManager::set_environment_variable(const std::string& name, const st
         return;
     }
     if (shell) {
-        if (global_variable_attributes.empty() && !config::is_zsh_dimension(name)) {
+        if (global_variable_attributes.empty() && !config::is_terminal_dimension(name)) {
             store_global_scalar(name, value);
         } else {
             store_global_scalar(
@@ -658,13 +659,13 @@ void VariableManager::record_global_variable_write(std::string_view name) {
 
 bool VariableManager::assign_variable(const std::string& target, const std::string& value,
                                       bool append, bool expand_subscript) {
-    if (config::is_zsh_positional(target)) {
+    if (config::is_numeric_positional(target)) {
         if (target.find_first_not_of('0') == std::string::npos) {
             auto& zero = cjsh_env::env_vars()["0"];
             zero = append ? zero + value : value;
             return true;
         }
-        return assign_zsh_range(target, target, {{value, std::nullopt, append}}, false, false);
+        return assign_parameter_range(target, target, {{value, std::nullopt, append}}, false, false);
     }
     if (config::dialect_policy().dense_arrays && append && is_indexed_array(target)) {
         return assign_array_literal(target, {{value, std::nullopt, false}}, true);
@@ -714,7 +715,7 @@ bool VariableManager::append_to_variable(const std::string& target, std::string_
     if (!has_any_nameref() && is_valid_identifier(target) && shell &&
         local_variable_stack.empty() && global_associative_array_variables.empty() &&
         global_array_variables.empty() && global_variable_attributes.empty() &&
-        !is_assignable_dynamic_scalar(target) && !config::is_zsh_dimension(target)) {
+        !is_assignable_dynamic_scalar(target) && !config::is_terminal_dimension(target)) {
         auto& env_vars = cjsh_env::env_vars();
         const auto it = env_vars.find(target);
         if (it != env_vars.end()) {
@@ -956,7 +957,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         if (config::dialect_policy().dense_arrays) {
             try {
                 if (array != nullptr || parsed.name == "argv") {
-                    return assign_zsh_range(parsed.name, parsed.index, {{"", std::nullopt, false}},
+                    return assign_parameter_range(parsed.name, parsed.index, {{"", std::nullopt, false}},
                                             false, local_scope, true);
                 }
                 if (!is_dynamic_array(parsed.name) && variable_is_set(parsed.name)) {
@@ -1020,7 +1021,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         return array != nullptr && index && array->erase(*index) > 0;
     }
 
-    if (config::dialect_policy().zsh_dynamic_vars && parsed.name == "argv") {
+    if (config::dialect_policy().positional_parameters && parsed.name == "argv") {
         flags::set_positional_parameters({});
         if (local_scope) {
             return unset_local_variable(parsed.name);
@@ -1080,9 +1081,9 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
 bool VariableManager::unset_global_binding(const std::string& name) {
     bool removed = false;
     if (is_assignable_dynamic_scalar(name) || is_line_number(name) || name == "COMP_WORDBREAKS" ||
-        is_zsh_try_flag(name) ||
+        is_try_flag(name) ||
         (config::active_profile().default_parameter &&
-         (name == "NULLCMD" || name == "READNULLCMD" || name == "ZSH_VERSION"))) {
+         config::active_profile().default_parameter(name) && !parameter_tie(name))) {
         (void)unset_dynamic_scalars_.insert(name);
         removed = true;
     }
@@ -1180,7 +1181,7 @@ bool VariableManager::in_function_scope() const {
 
 VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     const std::string& name) const {
-    if (is_line_number(name) || is_dynamic_bash_scalar(name) || is_dynamic_array(name) ||
+    if (is_line_number(name) || is_dynamic_scalar(name) || is_dynamic_array(name) ||
         has_any_nameref() ||
         (config::active_profile().editor && shell && shell->dialect_editor().has_parameter(name)) ||
         (config::dialect_policy().typeset_attributes &&
@@ -1232,7 +1233,7 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
             return {value, value != nullptr};
         }
     }
-    if (!cjsh_env::process_env_may_have(name) && !is_zsh_try_flag(name)) {
+    if (!cjsh_env::process_env_may_have(name) && !is_try_flag(name)) {
         return {nullptr, true};
     }
     return {};
@@ -1262,7 +1263,7 @@ bool VariableManager::assign_numeric_variable(const std::string& name, long long
     const size_t length =
         (ec == std::errc{}) ? static_cast<size_t>(ptr - buffer) : static_cast<size_t>(0);
     if (ec == std::errc{} && !has_any_nameref() && is_valid_identifier(name) &&
-        !is_dynamic_bash_scalar(name)) {
+        !is_dynamic_scalar(name)) {
         if (!local_variable_stack.empty()) {
             const size_t frame = find_local_frame(name);
             if (frame < local_variable_stack.size()) {
@@ -1369,8 +1370,8 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         }
         return {include_value ? std::to_string(line) : std::string{}, true};
     }
-    if (is_dynamic_bash_scalar(name)) {
-        return {include_value ? *read_dynamic_bash_scalar(name) : std::string{}, true};
+    if (is_dynamic_scalar(name)) {
+        return {include_value ? *read_dynamic_scalar(name) : std::string{}, true};
     }
     if (!config::dialect_policy().typeset_attributes && !has_any_nameref() && is_valid_identifier(name) &&
         !is_dynamic_array(name)) {
@@ -1538,7 +1539,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
             return {};
         }
     }
-    if (key == "argv" && config::dialect_policy().zsh_dynamic_vars && is_dynamic_array(key)) {
+    if (key == "argv" && config::dialect_policy().positional_parameters && is_dynamic_array(key)) {
         return indexed_value(positional_array());
     }
     if (frame < local_variable_stack.size()) {
@@ -1599,7 +1600,7 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         VariableLookup positional;
         // Parameter zero is the invocation name. Other numeric parameters have
         // one authoritative store, including after set/shift inside functions.
-        if (key == "0" || (config::dialect_policy().zsh_dynamic_vars &&
+        if (key == "0" || (config::dialect_policy().positional_parameters &&
                            key.find_first_not_of('0') == std::string::npos)) {
             positional = lookup_global_scalar("0", include_value);
         } else {
@@ -1657,9 +1658,8 @@ bool VariableManager::variable_is_set(const std::string& var_name) const {
 
 std::vector<std::string> VariableManager::get_variable_names() const {
     std::unordered_set<std::string> name_set;
-    if (config::dialect_policy().zsh_dynamic_vars) {
-        for (const auto* name :
-             {"argv", "ARGC", "status", "zsh_eval_context", "ZSH_EVAL_CONTEXT", "ZSH_VERSION"}) {
+    if (const auto* params = config::active_profile().parameters) {
+        for (const auto* name : params->listed) {
             if (variable_is_set(name)) {
                 (void)name_set.insert(name);
             }
@@ -1764,14 +1764,14 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         throw InterpreterError(name + ": cannot assign a scalar to a special association",
                                InterpreterError::Kind::ListAbort);
     }
-    if (config::dialect_policy().zsh_dynamic_vars && name == "argv") {
+    if (config::dialect_policy().positional_parameters && name == "argv") {
         return assign_array_literal(name, {{value, std::nullopt, false}}, append);
     }
     if (const auto tie = parameter_tie(name, frame)) {
         assign_parameter_tie(*tie, frame, name, value, append);
         return true;
     }
-    if (config::dialect_policy().dense_arrays && !append && remove_zsh_array(name, frame)) {
+    if (config::dialect_policy().dense_arrays && !append && remove_array_binding(name, frame)) {
         if (frame < local_variable_stack.size()) {
             unexport_local(name, frame);
         } else {
@@ -1779,7 +1779,7 @@ bool VariableManager::assign_scalar_in_frame(const std::string& name, const std:
         }
     }
     if (frame >= local_variable_stack.size() && is_assignable_dynamic_scalar(name)) {
-        const std::string current = append ? *read_dynamic_bash_scalar(name) : std::string{};
+        const std::string current = append ? *read_dynamic_scalar(name) : std::string{};
         const std::string final_val = transform_assigned_value(name, frame, current, value, append);
         set_environment_variable(name, final_val);
         return true;
@@ -1885,7 +1885,7 @@ VariableManager::VariableLookup VariableManager::lookup_global_scalar(const std:
     // Raw getenv here: variable manager mirrors process env.
     const char* value = cjsh_env::process_env_may_have(name) ? getenv(name.c_str()) : nullptr;
     // A scoped Zsh script can start after the session initialized its variables.
-    if (value == nullptr && is_zsh_try_flag(name) && unset_dynamic_scalars_.count(name) == 0) {
+    if (value == nullptr && is_try_flag(name) && unset_dynamic_scalars_.count(name) == 0) {
         value = "-1";
     }
     if (value == nullptr && unset_dynamic_scalars_.count(name) == 0) {

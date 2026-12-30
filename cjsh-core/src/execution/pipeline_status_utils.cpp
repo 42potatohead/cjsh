@@ -83,7 +83,7 @@ void set_last_status_env(int status_code) {
 }
 
 ScopedStatus::ScopedStatus() {
-    const auto policy = config::dialect_policy();
+    const auto& policy = config::dialect_policy();
     if (policy.supplies_pipestatus && !cjsh_env::shell_variable_is_set("PIPESTATUS")) {
         return;
     }
@@ -111,7 +111,7 @@ void ScopedStatus::restore() const {
     if (shell && shell->executor && !pipeline.empty()) {
         shell->executor->set_last_pipeline_statuses(pipeline);
     }
-    const auto policy = config::dialect_policy();
+    const auto& policy = config::dialect_policy();
     if (!policy.supplies_pipestatus) {
         return;
     }
@@ -132,7 +132,7 @@ void ScopedStatus::restore() const {
 
 void apply_execution_status_env(int status_code, Exec* executor) {
     set_last_status_env(status_code);
-    const auto policy = config::dialect_policy();
+    const auto& policy = config::dialect_policy();
     if (!policy.supplies_pipestatus) {
         return;
     }

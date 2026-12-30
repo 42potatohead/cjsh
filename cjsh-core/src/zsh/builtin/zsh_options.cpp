@@ -45,7 +45,7 @@
 #include "string_utils.h"
 
 namespace {
-constexpr ZshOption zsh_options[] = {
+constexpr DialectOption zsh_options[] = {
     {"aliases", ShellOption::ExpandAliases, 0, true},
     {"aliasfuncdef", ShellOption::AliasFuncDef},
     {"allexport", ShellOption::Allexport, 'a'},
@@ -126,7 +126,12 @@ constexpr ZshOption zsh_options[] = {
     {"xtrace", ShellOption::Xtrace, 'x'},
     {"zle", ShellOption::Zle}};
 
-bool emulation_default(const ZshOption& entry, std::string_view mode) {
+std::string_view emulation_name(const Shell& owner) {
+    const auto name = owner.dialect_state.options.emulation;
+    return name.empty() ? "zsh" : name;
+}
+
+bool emulation_default(const DialectOption& entry, std::string_view mode) {
     const bool sh = mode == "sh" || mode == "ksh";
     switch (entry.option) {
         case ShellOption::AliasFuncDef:
@@ -210,8 +215,8 @@ bool reset_option(ShellOption option, bool all) {
     }
 }
 
-void apply_emulation(Shell& owner, const ZshEmulation& mode) {
-    owner.zsh.options.emulation = mode.name;
+void apply_emulation(Shell& owner, const DialectEmulation& mode) {
+    owner.dialect_state.options.emulation = mode.name;
     for (const auto& entry : zsh_options) {
         if (reset_option(entry.option, mode.reset)) {
             const bool value = emulation_default(entry, mode.name) != entry.inverted;
@@ -226,52 +231,8 @@ void apply_emulation(Shell& owner, const ZshEmulation& mode) {
 }
 }  // namespace
 
-Shell::ZshOptionScope::ZshOptionScope(Shell& owner,
-                                      const std::shared_ptr<const ZshEmulation>& sticky)
-    : owner(owner),
-      emulation(owner.zsh.options.emulation),
-      previous(owner.zsh.options.sticky),
-      values(owner.shell_options),
-      explicit_values(owner.explicit_shell_options),
-      restore(sticky && sticky != previous) {
-    if (restore) {
-        owner.zsh.options.sticky = sticky;
-        apply_emulation(owner, *sticky);
-    }
-}
-
-Shell::ZshOptionScope::~ZshOptionScope() {
-    owner.zsh.options.sticky = previous;
-    if (restore || owner.get_shell_option(ShellOption::LocalOptions)) {
-        owner.zsh.options.emulation = emulation;
-        const size_t vi = static_cast<size_t>(ShellOption::Vi);
-        if (owner.shell_options[vi] != values[vi]) {
-            owner.set_shell_option(ShellOption::Vi, values[vi]);
-        }
-        for (const auto& entry : zsh_options) {
-            const size_t index = static_cast<size_t>(entry.option);
-            if (entry.option == ShellOption::Monitor &&
-                owner.shell_options[index] != values[index]) {
-                owner.set_shell_option(entry.option, values[index]);
-            }
-            owner.shell_options[index] = values[index];
-            owner.explicit_shell_options[index] = explicit_values[index];
-        }
-        if (config::is_zsh_mode()) {
-            config::extglob_enabled = owner.get_shell_option(ShellOption::KshGlob);
-        }
-    } else {
-        for (auto option :
-             {ShellOption::LocalOptions, ShellOption::LocalPatterns, ShellOption::Xtrace}) {
-            const size_t index = static_cast<size_t>(option);
-            owner.shell_options[index] = values[index];
-            owner.explicit_shell_options[index] = explicit_values[index];
-        }
-    }
-}
-
 namespace {
-char option_letter(const ZshOption& entry, std::string_view mode) {
+char option_letter(const DialectOption& entry, std::string_view mode) {
     if (mode != "sh" && mode != "ksh") {
         return entry.flag;
     }
@@ -285,10 +246,10 @@ char option_letter(const ZshOption& entry, std::string_view mode) {
 }
 }  // namespace
 
-std::optional<ZshOption> zsh_option(char flag) {
+std::optional<DialectOption> zsh_option(char flag) {
     for (auto entry : zsh_options) {
         if (flag != 0 &&
-            option_letter(entry, shell ? shell->zsh.options.emulation : "zsh") == flag) {
+            option_letter(entry, shell ? emulation_name(*shell) : "zsh") == flag) {
             entry.inverted = entry.flag_inverted;
             return entry;
         }
@@ -299,7 +260,7 @@ std::optional<ZshOption> zsh_option(char flag) {
 std::string zsh_option_flags(const Shell& owner) {
     std::string flags;
     for (const auto& entry : zsh_options) {
-        const char flag = option_letter(entry, owner.zsh.options.emulation);
+        const char flag = option_letter(entry, emulation_name(owner));
         if (flag && owner.get_shell_option(entry.option) != entry.flag_inverted) {
             flags += flag;
         }
@@ -322,7 +283,7 @@ std::vector<std::string_view> zsh_option_names() {
     return names;
 }
 
-std::optional<ZshOption> zsh_option(const std::string& name) {
+std::optional<DialectOption> zsh_option(const std::string& name) {
     auto key = string_utils::to_lower_copy(name);
     key.erase(std::remove(key.begin(), key.end(), '_'), key.end());
     if (key == "histappend" || key == "nohistappend") {
@@ -332,10 +293,10 @@ std::optional<ZshOption> zsh_option(const std::string& name) {
         key.replace(key.size() - 7, 7, "globdots");
     }
     if (key == "login" || key == "nologin") {
-        return ZshOption{"login", ShellOption::LoginShell, 0, false, key == "nologin"};
+        return DialectOption{"login", ShellOption::LoginShell, 0, false, key == "nologin"};
     }
     if (key == "braceexpand" || key == "nobraceexpand") {
-        return ZshOption{"braceexpand", ShellOption::BraceExpand, 0, true, key == "nobraceexpand"};
+        return DialectOption{"braceexpand", ShellOption::BraceExpand, 0, true, key == "nobraceexpand"};
     }
     for (auto entry : zsh_options) {
         if (key == entry.name) {
@@ -352,7 +313,7 @@ std::optional<ZshOption> zsh_option(const std::string& name) {
 
 void print_zsh_options(const Shell& owner, bool reusable) {
     for (const auto& entry : zsh_options) {
-        const bool default_on = emulation_default(entry, owner.zsh.options.emulation);
+        const bool default_on = emulation_default(entry, emulation_name(owner));
         const std::string name = (default_on ? "no" : "") + std::string(entry.name);
         const bool changed = (owner.get_shell_option(entry.option) != entry.inverted) != default_on;
         if (reusable) {
@@ -373,9 +334,9 @@ namespace {
 
 // setopt applies changes immediately. emulate saves the changes for its new option scope.
 int read_zsh_options(const std::vector<std::string>& args, size_t& i, Shell& owner,
-                     ZshEmulation* mode, bool& command) {
+                     DialectEmulation* mode, bool& command) {
     int status = 0;
-    const auto apply = [&](const std::optional<ZshOption>& entry, const std::string& name,
+    const auto apply = [&](const std::optional<DialectOption>& entry, const std::string& name,
                            bool enable) {
         if (!entry) {
             std::cerr << "cjsh: " << args.front() << ": no such option: " << name << '\n';
@@ -447,7 +408,7 @@ int setopt_command(const std::vector<std::string>& args, Shell* shell) {
     if (args.size() == 1) {
         for (const auto& entry : zsh_options) {
             const bool enabled = shell->get_shell_option(entry.option) != entry.inverted;
-            const bool default_on = emulation_default(entry, shell->zsh.options.emulation);
+            const bool default_on = emulation_default(entry, emulation_name(*shell));
             if ((enabled != default_on) == enable) {
                 std::cout << (default_on ? "no" : "") << entry.name << '\n';
             }
@@ -466,14 +427,15 @@ int emulate_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
     if (args.size() == 1) {
-        std::cout << shell->zsh.options.emulation << '\n';
+        std::cout << emulation_name(*shell) << '\n';
         return 0;
     }
     const auto error = [](const std::string& message) {
         std::cerr << "cjsh: emulate: " << message << '\n';
         return 1;
     };
-    ZshEmulation mode;
+    DialectEmulation mode;
+    mode.name = "zsh";
     bool local = false;
     size_t i = 1;
     while (i < args.size() && args[i].size() > 1 && args[i][0] == '-') {
@@ -513,7 +475,7 @@ int emulate_command(const std::vector<std::string>& args, Shell* shell) {
         if (local || i + 1 != args.size()) {
             return error(local ? "cannot combine -L and -c" : "expected one command after -c");
         }
-        const Shell::ZshOptionScope scope(*shell, std::make_shared<ZshEmulation>(mode));
+        const Shell::EmulationScope scope(*shell, std::make_shared<DialectEmulation>(mode));
         return shell->get_interpreter()->execute_eval(args[i]);
     }
     if (i != args.size()) {
@@ -527,3 +489,6 @@ int emulate_command(const std::vector<std::string>& args, Shell* shell) {
     }
     return 0;
 }
+
+constexpr DialectOptions config::zsh_option_set{std::begin(zsh_options), std::end(zsh_options),
+    zsh_option, zsh_option, zsh_option_flags, print_zsh_options, apply_emulation};

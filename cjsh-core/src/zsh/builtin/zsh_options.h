@@ -35,20 +35,10 @@
 #include <string_view>
 #include <vector>
 
-class Shell;
-enum class ShellOption : std::uint8_t;
+#include "dialect_options.h"
 
-struct ZshOption {
-    std::string_view name;
-    ShellOption option;
-    char flag = 0;
-    bool default_on = false;
-    bool inverted = false;
-    bool flag_inverted = false;
-};
-
-std::optional<ZshOption> zsh_option(const std::string& name);
-std::optional<ZshOption> zsh_option(char flag);
+std::optional<DialectOption> zsh_option(const std::string& name);
+std::optional<DialectOption> zsh_option(char flag);
 std::vector<std::string_view> zsh_option_names();
 std::string zsh_option_flags(const Shell& owner);
 void print_zsh_options(const Shell& owner, bool reusable);

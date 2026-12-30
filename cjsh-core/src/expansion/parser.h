@@ -120,7 +120,7 @@ struct Command {
         std::string declaration;
         size_t program = 0;
     };
-    std::shared_ptr<ZshTrace> zsh_trace;
+    std::shared_ptr<ZshTrace> command_trace;
     bool login_name = false;
     bool pipeline_input = false;
     bool pipeline_output = false;

@@ -37,35 +37,27 @@
 #include <string>
 #include <vector>
 
+#include "dialect_services.h"
+
 class Shell;
 
-class ZshHistory {
+class ZshHistory final : public DialectHistory {
    public:
-    struct Event {
-        long number;
-        std::string text;
-        std::optional<std::vector<std::string>> words;
-        std::time_t started = std::time(nullptr);
-        long duration = 0;
-        bool imported = false;
-        bool skip_write = false;
-    };
-
-    void add(std::string text, std::optional<std::vector<std::string>> words = {});
-    void start_command(const std::string& text, bool skip_write);
-    bool writes_editor_file() const;
-    void save_at_exit();
-    void finish_command();
-    bool temporary() const {
+    void add(std::string text, std::optional<std::vector<std::string>> words = {}) override;
+    void start_command(const std::string& text, bool skip_write) override;
+    bool writes_editor_file() const override;
+    void save_at_exit() override;
+    void finish_command() override;
+    bool temporary() const override {
         return !stack.empty();
     }
-    void update_editor(const std::string& directory);
-    long current_number() const;
-    const std::deque<Event>& events() const;
-    std::optional<std::string> find(const std::string& key) const;
-    std::vector<std::string> words() const;
-    void restore_scope(size_t depth);
-    std::optional<int> command(const std::vector<std::string>& args, Shell& owner);
+    void update_editor(const std::string& directory) override;
+    long current_number() const override;
+    const std::deque<Event>& events() const override;
+    std::optional<std::string> find(const std::string& key) const override;
+    std::vector<std::string> words() const override;
+    void restore_scope(size_t depth) override;
+    std::optional<int> command(const std::vector<std::string>& args, Shell& owner) override;
 
    private:
     struct Context {

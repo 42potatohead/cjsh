@@ -71,7 +71,7 @@ bool VariableManager::is_assignable_dynamic_scalar(std::string_view name) const 
 
 // unset removes the special meaning of LINENO, as in Bash and yash.
 bool VariableManager::is_line_number(std::string_view name) const {
-    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0 && !zsh_hides_special(name);
+    return name == "LINENO" && unset_dynamic_scalars_.count(name) == 0 && !hides_special_parameter(name);
 }
 
 void VariableManager::enter_subshell() {
@@ -119,16 +119,16 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
                !has_global_scalar_binding("COMP_WORDBREAKS");
     }
     if (policy.zsh_dynamic_vars && shell && (name == "EPOCHSECONDS" || name == "EPOCHREALTIME")) {
-        return shell->zsh.modules.provides_time(name) && !is_local_variable(std::string(name));
+        return shell->dialect_modules().provides_time(name) && !is_local_variable(std::string(name));
     }
     if (name == "UID" || name == "EUID" ||
         ((name == "GID" || name == "EGID") && policy.zsh_dynamic_vars)) {
-        return !zsh_hides_special(name) && !has_global_scalar_binding(std::string(name));
+        return !hides_special_parameter(name) && !has_global_scalar_binding(std::string(name));
     }
     if (name == "HISTCMD" ||
         (policy.zsh_dynamic_vars && (name == "ZSH_SUBSHELL" || name == "ARGC" || name == "status" ||
                                      name == "ZSH_EVAL_CONTEXT"))) {
-        return !zsh_hides_special(name);
+        return !hides_special_parameter(name);
     }
     return ((name == "EPOCHSECONDS" || name == "EPOCHREALTIME" || name == "BASHPID" ||
              name == "SHELLOPTS" || name == "BASHOPTS") &&
@@ -138,7 +138,7 @@ bool VariableManager::is_dynamic_bash_scalar(std::string_view name) const {
 bool VariableManager::is_dynamic_array(std::string_view name) const {
     if (config::dialect_policy().zsh_dynamic_vars) {
         if (name == "epochtime") {
-            return shell && shell->zsh.modules.provides_time(name) &&
+            return shell && shell->dialect_modules().provides_time(name) &&
                    !is_local_variable("epochtime");
         }
         if (name == "argv") {
@@ -149,13 +149,13 @@ bool VariableManager::is_dynamic_array(std::string_view name) const {
             return true;
         }
         if (!shell ||
-            (!config::is_zsh_trace_array(name) && name != "keymaps" && name != "historywords" &&
+            (!config::is_command_trace_array(name) && name != "keymaps" && name != "historywords" &&
              name != "dirstack") ||
             is_local_variable(std::string(name))) {
             return false;
         }
-        const auto kind = shell->zsh.modules.parameter(name);
-        return kind == ZshModules::Parameter::Array || kind == ZshModules::Parameter::ReadonlyArray;
+        const auto kind = shell->dialect_modules().parameter(name);
+        return kind == DialectModules::Parameter::Array || kind == DialectModules::Parameter::ReadonlyArray;
     }
     return (name == "DIRSTACK" || name == "FUNCNAME" || name == "BASH_SOURCE" ||
             name == "BASH_LINENO" || name == "BASH_VERSINFO") &&
@@ -218,7 +218,7 @@ std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string
         return std::to_string(secs);
     }
     if (name == "EPOCHREALTIME") {
-        if (config::is_zsh_mode()) {
+        if (config::dialect_policy().evaluation_stack) {
             char output[64];
             const auto elapsed = std::chrono::system_clock::now().time_since_epoch();
             (void)std::snprintf(output, sizeof(output), "%.10f",
@@ -235,8 +235,8 @@ std::optional<std::string> VariableManager::read_dynamic_bash_scalar(std::string
         return std::string(buf);
     }
     if (name == "HISTCMD") {
-        if (config::is_zsh_mode() && shell) {
-            return std::to_string(shell->zsh.history.current_number());
+        if (config::active_profile().history && shell) {
+            return std::to_string(shell->dialect_history().current_number());
         }
         return std::to_string(cjsh_env::command_sequence() + 1);
     }
@@ -296,18 +296,18 @@ std::vector<std::string> VariableManager::read_dynamic_array(std::string_view na
         return flags::get_positional_parameters();
     }
     if (name == "keymaps") {
-        return shell->zsh.editor.keymap_names();
+        return shell->dialect_editor().keymap_names();
     }
     if (name == "dirstack") {
         const auto& stack = shell->get_directory_stack();
         return {stack.rbegin(), stack.rend()};
     }
     if (name == "historywords") {
-        return shell->zsh.history.words();
+        return shell->dialect_history().words();
     }
-    if (config::is_zsh_trace_array(name)) {
+    if (config::is_command_trace_array(name)) {
         std::vector<std::string> result;
-        const auto& frames = shell->zsh.evaluations;
+        const auto& frames = shell->dialect_state.evaluations;
         for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
             if (it->name.empty()) {
                 continue;
@@ -326,7 +326,7 @@ std::vector<std::string> VariableManager::read_dynamic_array(std::string_view na
     }
     if (name == "zsh_eval_context") {
         std::vector<std::string> result{config::execute_command ? "cmdarg" : "toplevel"};
-        for (const auto& frame : shell->zsh.evaluations) {
+        for (const auto& frame : shell->dialect_state.evaluations) {
             result.emplace_back(frame.context);
         }
         return result;

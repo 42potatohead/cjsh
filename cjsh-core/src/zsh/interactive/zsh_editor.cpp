@@ -43,6 +43,7 @@
 #include "isocline/isocline.h"
 #include "numeric_utils.h"
 #include "shell.h"
+#include "zsh_modules.h"
 #include "shell_env.h"
 
 namespace {
@@ -235,7 +236,7 @@ int ZshEditor::watch_descriptor(const std::vector<std::string>& args) {
 }
 
 int ZshEditor::zle(const std::vector<std::string>& args, Shell& owner) {
-    owner.zsh.modules.load_editor();
+    zsh_modules(owner).load_editor();
     if (args.size() == 1) {
         return editing ? 0 : 1;
     }
@@ -307,10 +308,18 @@ int ZshEditor::zle(const std::vector<std::string>& args, Shell& owner) {
         if (!completion_widget(args[first + 1])) {
             return zle_error(args[first + 1] + ": not a completion widget");
         }
-        owner.zsh.modules.load_completion();
+        zsh_modules(owner).load_completion();
         functions[name] = Widget{args.back(), args[first + 1], false};
     } else {
         functions[name] = Widget{args.back(), {}, false};
     }
     return 0;
+}
+
+std::unique_ptr<DialectEditor> config::make_zsh_editor() {
+    return std::make_unique<ZshEditor>();
+}
+
+ZshEditor& zsh_editor(Shell& owner) {
+    return static_cast<ZshEditor&>(owner.editors.get(config::make_zsh_editor));
 }

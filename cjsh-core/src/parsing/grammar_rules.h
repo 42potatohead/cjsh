@@ -40,7 +40,7 @@ namespace syntax {
 
 // The parser uses the same extension flags for syntax checks and execution.
 struct GrammarRules {
-    config::ShellDialect dialect = config::ShellDialect::Posix;
+    config::ShellDialect dialect = config::default_dialect;
     bool runtime_extensions = false;
     bool double_bracket_test = false;  // [[ expression ]]
     bool function_keyword = false;     // function name { list; }

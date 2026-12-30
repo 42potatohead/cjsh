@@ -40,20 +40,22 @@
 #include "interpreter.h"
 #include "job_control.h"
 #include "shell.h"
+#include "zsh_history.h"
+#include "zsh_editor.h"
 #include "shell_dialect.h"
 #include "zsh_modules.h"
 #include "zsh_options.h"
 
 namespace {
 
-ZshState::AliasMap* alias_table(const std::string& name) {
+DialectState::AliasMap* alias_table(const std::string& name) {
     if (name == "aliases") {
         return &shell->get_aliases();
     }
     if (name == "galiases") {
-        return &shell->zsh.global_aliases;
+        return &shell->dialect_state.global_aliases;
     }
-    return name == "saliases" ? &shell->zsh.suffix_aliases : nullptr;
+    return name == "saliases" ? &shell->dialect_state.suffix_aliases : nullptr;
 }
 
 std::string job_state(const JobControlJob& job, JobManager& manager) {
@@ -83,27 +85,8 @@ std::string job_state(const JobControlJob& job, JobManager& manager) {
 
 }  // namespace
 
-bool VariableManager::has_zsh_parameter_binding(const std::string& name) const {
-    return is_local_variable(name) || global_declared_unset.count(name) ||
-           global_associative_array_variables.count(name) || global_array_variables.count(name) ||
-           has_global_scalar_binding(name);
-}
-
-bool VariableManager::zsh_association(const std::string& name) const {
-    if (!config::is_zsh_mode() || !shell) {
-        return false;
-    }
-    auto kind = shell->zsh.modules.parameter(name, false);
-    if (kind == ZshModules::Parameter::Autoload && !is_local_variable(name)) {
-        kind = shell->zsh.modules.parameter(name);
-    }
-    return (kind == ZshModules::Parameter::Association ||
-            kind == ZshModules::Parameter::ReadonlyAssociation) &&
-           !has_zsh_parameter_binding(name);
-}
-
-std::optional<std::string> VariableManager::zsh_table_value(const std::string& name,
-                                                            const std::string& key) const {
+std::optional<std::string> ZshModules::table_value(const VariableManager& variables, const std::string& name,
+                                                            const std::string& key) {
     if (name == "options") {
         if (const auto option = zsh_option(key)) {
             return shell->get_shell_option(option->option) != option->inverted ? "on" : "off";
@@ -111,10 +94,10 @@ std::optional<std::string> VariableManager::zsh_table_value(const std::string& n
         return std::nullopt;
     }
     if (name == "history") {
-        return shell->zsh.history.find(key);
+        return shell->dialect_history().find(key);
     }
     if (name == "functions") {
-        return shell->get_interpreter()->zsh_function_body(key);
+        return shell->get_interpreter()->function_body(key);
     }
     if (name == "functions_source") {
         const auto* interpreter = shell->get_interpreter();
@@ -138,24 +121,24 @@ std::optional<std::string> VariableManager::zsh_table_value(const std::string& n
         return std::nullopt;
     }
     if (name == "parameters") {
-        auto type = zsh_parameter_type(key);
+        auto type = variables.parameter_type(key);
         if (!type.empty()) {
             return type;
         }
         return std::nullopt;
     }
-    if (const auto* value = zsh_table(name)->find(key)) {
+    if (const auto* value = table(variables, name).find(key)) {
         return *value;
     }
     return std::nullopt;
 }
 
-const AssociativeArray* VariableManager::zsh_table(const std::string& name) const {
+const AssociativeArray& ZshModules::table(const VariableManager& variables, const std::string& name) {
     // Refresh a table only for operations that need its contents.
-    auto& table = zsh_tables_[name];
+    auto& table = tables_[name];
     table.clear();
     const auto add = [&](const std::string& key) {
-        if (auto value = zsh_table_value(name, key)) {
+        if (auto value = table_value(variables, name, key)) {
             table[key] = std::move(*value);
         }
     };
@@ -179,25 +162,25 @@ const AssociativeArray* VariableManager::zsh_table(const std::string& name) cons
             table[key] = value;
         }
     } else if (name == "parameters") {
-        for (const auto& key : get_variable_names()) {
+        for (const auto& key : variables.get_variable_names()) {
             add(key);
         }
         for (const auto key : ZshModules::parameter_names()) {
             add(std::string(key));
         }
     } else if (name == "history") {
-        const auto& history = shell->zsh.history;
+        const auto& history = shell->dialect_history();
         for (const auto& event : history.events()) {
             if (event.number != history.current_number()) {
                 table[std::to_string(event.number)] = event.text;
             }
         }
     } else if (name == "widgets") {
-        for (const auto& [key, widget] : shell->zsh.editor.widgets()) {
+        for (const auto& [key, widget] : zsh_editor(*shell).widgets()) {
             table[key] = widget.describe();
         }
     } else if (name == "modules") {
-        for (const auto key : shell->zsh.modules.module_names()) {
+        for (const auto key : module_names()) {
             table[std::string(key)] = "loaded";
         }
     } else if (name == "builtins" || name == "dis_builtins") {
@@ -217,12 +200,12 @@ const AssociativeArray* VariableManager::zsh_table(const std::string& name) cons
                                                                      : job->command;
         }
     }
-    return &table;
+    return table;
 }
 
-bool VariableManager::write_zsh_table(const std::string& name, const std::string& key,
+bool ZshModules::write_table(const VariableManager& variables, const std::string& name, const std::string& key,
                                       const std::optional<std::string>& value, bool append) {
-    const auto text = (append ? zsh_table_value(name, key).value_or("") : "") + value.value_or("");
+    const auto text = (append ? table_value(variables, name, key).value_or("") : "") + value.value_or("");
     if (name == "options") {
         if (value && text != "on" && text != "off") {
             print_error({ErrorType::INVALID_ARGUMENT, name, "invalid value: " + text, {}});
@@ -233,7 +216,7 @@ bool VariableManager::write_zsh_table(const std::string& name, const std::string
     }
     if (name == "functions") {
         if (value) {
-            (void)shell->get_interpreter()->set_zsh_function(key, text);
+            (void)shell->get_interpreter()->set_function_body(key, text);
         } else {
             (void)shell->get_interpreter()->unset_function(key);
         }

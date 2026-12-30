@@ -1,5 +1,5 @@
 /*
-  logout_command.cpp
+  dialect_redirections.h
 
   This file is part of cjsh, CJ's Shell
 
@@ -26,22 +26,34 @@
   SOFTWARE.
 */
 
-#include <string>
-#include <vector>
+#ifndef CJSH_CORE_SRC_DIALECT_DIALECT_REDIRECTIONS_H
+#define CJSH_CORE_SRC_DIALECT_DIALECT_REDIRECTIONS_H
 
-#include "bash_commands.h"
-#include "builtin_help.h"
-#include "error_out.h"
-#include "exit_command.h"
-#include "shell_env.h"
+#include <memory>
+#include <optional>
 
-int logout_command(const std::vector<std::string>& args) {
-    if (builtin_handle_help(args, {"Usage: logout [N]", "Exit a login shell."})) {
-        return 0;
-    }
-    if (!config::login_mode) {
-        print_error({ErrorType::INVALID_ARGUMENT, "logout", "not login shell: use `exit'", {}});
-        return 1;
-    }
-    return exit_command(args);
+#include "shell.h"
+#include "shell_dialect.h"
+
+struct Command;
+struct CommandRedirection;
+
+class DialectRedirections {
+   public:
+    virtual ~DialectRedirections() = default;
+    // A provider reports the descriptor when a redirection mixes input and output.
+    virtual std::optional<int> before(const CommandRedirection& redirection) = 0;
+    virtual void connect() = 0;
+    virtual void wait(bool cancel) = 0;
+    virtual void supervise_child() = 0;
+};
+
+inline bool uses_multiple_redirections() {
+    return config::active_profile().redirections && shell && shell->get_shell_option(ShellOption::Multios);
 }
+
+inline std::unique_ptr<DialectRedirections> prepare_redirections(const Command& command) {
+    return uses_multiple_redirections() ? config::active_profile().redirections(command) : nullptr;
+}
+
+#endif  // CJSH_CORE_SRC_DIALECT_DIALECT_REDIRECTIONS_H

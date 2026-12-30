@@ -1,5 +1,5 @@
 /*
-  programmable_completion.h
+  dialect_expansion.h
 
   This file is part of cjsh, CJ's Shell
 
@@ -26,33 +26,33 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_BASH_INTERACTIVE_PROGRAMMABLE_COMPLETION_H
-#define CJSH_CORE_SRC_BASH_INTERACTIVE_PROGRAMMABLE_COMPLETION_H
+#ifndef CJSH_CORE_SRC_DIALECT_DIALECT_EXPANSION_H
+#define CJSH_CORE_SRC_DIALECT_DIALECT_EXPANSION_H
 
 #include <cstddef>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
-class Shell;
+#include "expansion_engine.h"
+#include "interpreter.h"
 
-struct ProgrammableCompletionResult {
-    bool handled = false;
-    bool fallback_default = false;
-    bool nospace = false;
-    bool filenames = false;
-    bool noquote = false;
-    bool dirnames = false;
-    bool plusdirs = false;
-    bool nosort = false;
-    size_t replace_len = 0;
-    std::vector<std::string> candidates;
+class VariableManager;
+class PatternMatcher;
+
+struct DialectExpansion {
+    using Fields = ShellScriptInterpreter::ArrayFields;
+    std::string (*key)(std::string_view source, std::string expanded);
+    std::string_view (*search_flags)(std::string_view key);
+    std::vector<std::string> (*search)(const VariableManager&, const PatternMatcher&,
+            const Fields&, std::string_view key, std::optional<size_t>* position,
+            const std::vector<std::string>* nested, bool nested_array);
+    bool (*is_modifier)(std::string_view operation);
+    std::string (*modify)(std::string value, std::string_view modifiers, ExpansionEngine::ModifierSource);
+    size_t (*word_count)(const Fields&, const std::vector<std::string>&);
+    void (*set_flags)(Fields&, std::string_view flags, bool associative);
+    void (*apply_flags)(const Fields&, std::vector<std::string>&, bool quoted);
 };
 
-// The names in the file HOSTFILE, or in /etc/hosts, that start with WORD.
-void collect_host_completions(const std::string& word, std::vector<std::string>& out);
-
-ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, const std::string& line,
-                                                              size_t cursor_pos, bool is_empty_line,
-                                                              bool is_command_pos);
-
-#endif  // CJSH_CORE_SRC_BASH_INTERACTIVE_PROGRAMMABLE_COMPLETION_H
+#endif  // CJSH_CORE_SRC_DIALECT_DIALECT_EXPANSION_H

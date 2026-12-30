@@ -165,10 +165,16 @@ class ShellScriptInterpreter {
     bool resolves_to_function(const std::string& name) const;
     bool unset_function(const std::string& name);
     std::vector<std::string> get_function_names() const;
-    std::optional<std::string> zsh_function_body(const std::string& name) const;
-    bool set_zsh_function(const std::string& name, const std::string& body);
-    bool zsh_autoload_pending(const std::string& name) const;
-    int zsh_functions_command(const std::vector<std::string>& args);
+    std::optional<std::string> function_body(const std::string& name) const;
+    bool set_function_body(const std::string& name, const std::string& body);
+    std::string autoload_flags(const std::string& name) const;
+    bool autoload_pending(const std::string& name) const {
+        const auto it = functions.find(name);
+        return it != functions.end() && it->second->loader;
+    }
+    bool register_autoload(const std::string& name, std::string flags, const std::string& path,
+                           function_evaluator::FunctionLoader loader);
+    bool load_function(const std::string& name, const std::vector<std::string>& parameters);
     std::optional<std::string> get_function_definition_text(const std::string& name) const;
     int invoke_function(const std::vector<std::string>& args);
 
@@ -313,7 +319,6 @@ class ShellScriptInterpreter {
     int run_pipeline(const std::vector<Command>& cmds);
 
     function_evaluator::FunctionMap::const_iterator resolve_function(const std::string& name) const;
-    bool load_zsh_function(const std::string& name, const std::vector<std::string>& parameters);
     int execute_function_call(const function_evaluator::FunctionMap::value_type& function,
                               std::vector<std::string> parameters);
     int assign_array_values(const std::string& name,
@@ -455,7 +460,7 @@ class ShellScriptInterpreter {
                            std::string& out, bool escape_slash = false);
     std::optional<int> try_tree_assignments(
         const syntax::Command& command, std::string_view source, bool redirections_applied = false,
-        int default_status = 0, VariableManager::ZshCommandScope* prefix_scope = nullptr);
+        int default_status = 0, VariableManager::ParameterScope* prefix_scope = nullptr);
     // Expand an argument of a command or a word of a for loop.
     void expand_command_word(const syntax::Word& word, std::string_view source,
                              std::vector<std::string>& out,
@@ -481,7 +486,7 @@ class ShellScriptInterpreter {
                              std::vector<ProcessSubstitution>* substitutions, Pathnames pathnames);
     std::vector<VariableManager::ArrayElement> expand_array_assignment(
         const syntax::WordPart& array, std::string_view source, bool associative);
-    static void append_zsh_trace_array(std::string& line,
+    static void append_command_trace_array(std::string& line,
                                        const std::vector<VariableManager::ArrayElement>& elements);
     void trace_array_assignment(const std::string& target, const syntax::WordPart& array,
                                 std::string_view source,

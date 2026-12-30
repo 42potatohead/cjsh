@@ -86,6 +86,92 @@ foreach(fuzzer IN ITEMS parser validation exec pattern)
     endif()
 endforeach()
 
+# Exercise the selected modules before registering fixtures that require the full distribution.
+if(Python3_Interpreter_FOUND)
+    cjsh_add_test(NAME scoped_dialect.core
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_scoped_dialects.py"
+                $<TARGET_FILE:cjsh> ${CJSH_ENABLED_DIALECTS})
+    if("cjsh" IN_LIST CJSH_ENABLED_DIALECTS)
+        cjsh_add_test(NAME native.recorded
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
+                    $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/cjsh_cases.txt")
+    endif()
+    if("posix" IN_LIST CJSH_ENABLED_DIALECTS)
+        foreach(category core expansion errors restrictions builtins invocation)
+            cjsh_add_test(NAME posix.${category}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_mode.py"
+                        $<TARGET_FILE:cjsh> "${category}")
+            set_tests_properties(posix.${category} PROPERTIES LABELS "posix")
+        endforeach()
+        cjsh_add_test(NAME posix.interactive
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_interactive.py"
+                    "$<TARGET_FILE:cjsh>")
+        set_tests_properties(posix.interactive PROPERTIES LABELS "posix")
+    endif()
+    if("bash" IN_LIST CJSH_ENABLED_DIALECTS AND "posix" IN_LIST CJSH_ENABLED_DIALECTS)
+        cjsh_add_test(NAME bash.differential
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_mode.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(bash.differential PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
+        cjsh_add_test(NAME bash.recorded
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
+                    $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/bash_cases.txt" --dialect bash)
+        set_tests_properties(bash.recorded PROPERTIES LABELS "bash")
+        foreach(plugin hooks starship oh-my-posh zoxide starship+zoxide oh-my-posh+zoxide)
+            cjsh_add_test(NAME bash.${plugin}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_plugins.py"
+                        $<TARGET_FILE:cjsh> "${plugin}")
+            set_tests_properties(bash.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
+        endforeach()
+    endif()
+    if(UNIX AND "bash" IN_LIST CJSH_ENABLED_DIALECTS)
+        cjsh_add_test(NAME bash.readline_interactive
+            COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_readline_interactive.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(bash.readline_interactive PROPERTIES
+            LABELS "bash"
+            ENVIRONMENT "TERM=xterm-256color")
+    endif()
+
+    if(UNIX AND "zsh" IN_LIST CJSH_ENABLED_DIALECTS)
+        foreach(plugin atuin starship zoxide fzf oh-my-posh direnv
+                       atuin.picker fzf.picker zoxide.picker)
+            cjsh_add_test(NAME zsh.${plugin}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_plugins.py"
+                        $<TARGET_FILE:cjsh> "${plugin}")
+            set_tests_properties(zsh.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "zsh"
+                ENVIRONMENT "TERM=xterm-256color")
+        endforeach()
+        cjsh_add_test(NAME zsh.completion
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_completion.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.completion PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+        cjsh_add_test(NAME zsh.history
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_history.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.history PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+        cjsh_add_test(NAME zsh.widgets
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_widgets.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.widgets PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+        cjsh_add_test(NAME zsh.prompts
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_prompts.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.prompts PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+        cjsh_add_test(NAME zsh.hooks
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_hooks.py"
+                    $<TARGET_FILE:cjsh>)
+        set_tests_properties(zsh.hooks PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
+    endif()
+endif()
+
+foreach(required IN ITEMS cjsh posix bash zsh)
+    if(NOT required IN_LIST CJSH_ENABLED_DIALECTS)
+        return()
+    endif()
+endforeach()
+
 # Register shell files individually so CTest can schedule them with --parallel.
 file(GLOB CJSH_SHELL_TEST_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shell/test_*.sh")
 foreach(test_script IN LISTS CJSH_SHELL_TEST_SCRIPTS)
@@ -342,66 +428,8 @@ if(Python3_Interpreter_FOUND)
                          shell_isolation_tests oils_runner_tests
                          PROPERTIES LABELS "tooling")
 
-    cjsh_add_test(NAME bash.differential
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_mode.py"
-                $<TARGET_FILE:cjsh>)
-    set_tests_properties(bash.differential PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
-    cjsh_add_test(NAME bash.recorded
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
-                $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/bash_cases.txt" --dialect bash)
-    cjsh_add_test(NAME native.recorded
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
-                $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/cjsh_cases.txt")
-    set_tests_properties(bash.recorded PROPERTIES LABELS "bash")
-    foreach(plugin hooks starship oh-my-posh zoxide starship+zoxide oh-my-posh+zoxide)
-        cjsh_add_test(NAME bash.${plugin}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_plugins.py"
-                    $<TARGET_FILE:cjsh> "${plugin}")
-        set_tests_properties(bash.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
-    endforeach()
-    if(UNIX)
-        foreach(plugin atuin starship zoxide fzf oh-my-posh direnv
-                       atuin.picker fzf.picker zoxide.picker)
-            cjsh_add_test(NAME zsh.${plugin}
-                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_plugins.py"
-                        $<TARGET_FILE:cjsh> "${plugin}")
-            set_tests_properties(zsh.${plugin} PROPERTIES SKIP_RETURN_CODE 77 LABELS "zsh"
-                ENVIRONMENT "TERM=xterm-256color")
-        endforeach()
-        cjsh_add_test(NAME zsh.completion
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_completion.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(zsh.completion PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
-        cjsh_add_test(NAME zsh.history
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_history.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(zsh.history PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
-        cjsh_add_test(NAME zsh.widgets
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_widgets.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(zsh.widgets PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
-        cjsh_add_test(NAME zsh.prompts
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_prompts.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(zsh.prompts PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
-        cjsh_add_test(NAME zsh.hooks
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/zsh/test_zsh_hooks.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(zsh.hooks PROPERTIES LABELS "zsh" ENVIRONMENT "TERM=xterm-256color")
-        cjsh_add_test(NAME bash.readline_interactive
-            COMMAND "${Python3_EXECUTABLE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_bash_readline_interactive.py"
-                    $<TARGET_FILE:cjsh>)
-        set_tests_properties(bash.readline_interactive PROPERTIES
-            LABELS "bash"
-            ENVIRONMENT "TERM=xterm-256color")
-    endif()
-
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
-                $<TARGET_FILE:cjsh>)
-    cjsh_add_test(NAME scoped_dialect.core
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_scoped_dialects.py"
                 $<TARGET_FILE:cjsh>)
     if(UNIX)
         foreach(scoped_group hooks starship+zoxide_bash oh-my-posh+zoxide_bash zoxide_posix fzf)
@@ -417,16 +445,6 @@ if(Python3_Interpreter_FOUND)
     cjsh_add_test(NAME time_test_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_time_test_binaries.py"
                 $<TARGET_FILE:cjsh>)
-    foreach(category core expansion errors restrictions builtins invocation)
-        cjsh_add_test(NAME posix.${category}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_mode.py"
-                    $<TARGET_FILE:cjsh> "${category}")
-        set_tests_properties(posix.${category} PROPERTIES LABELS "posix")
-    endforeach()
-    cjsh_add_test(NAME posix.interactive
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/posix/test_posix_interactive.py"
-                "$<TARGET_FILE:cjsh>")
-    set_tests_properties(posix.interactive PROPERTIES LABELS "posix")
     cjsh_add_test(NAME syntax_regression_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_regressions.py"
                 $<TARGET_FILE:cjsh> $<TARGET_FILE:syntax_validation_probe>)

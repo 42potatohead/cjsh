@@ -53,7 +53,7 @@
 namespace {
 
 bool zsh_groups_enabled() {
-    return config::is_zsh_mode() && (!shell || !shell->get_shell_option(ShellOption::ShGlob));
+    return config::dialect_policy().extended_patterns && (!shell || !shell->get_shell_option(ShellOption::ShGlob));
 }
 
 enum class PatternNodeKind : std::uint8_t {
@@ -86,7 +86,7 @@ struct PatternNode {
 };
 
 bool zsh_extended_glob() {
-    return config::is_zsh_mode() && shell && shell->get_shell_option(ShellOption::Extglob);
+    return config::dialect_policy().extended_patterns && shell && shell->get_shell_option(ShellOption::Extglob);
 }
 
 // The offset of the character after the one at POS.

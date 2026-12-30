@@ -40,6 +40,8 @@
 
 #include "cjsh_filesystem.h"
 #include "expansion_engine.h"
+#include "dialect_expansion.h"
+#include "zsh_dialect.h"
 #include "grammar_rules.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
@@ -198,7 +200,7 @@ std::string apply_zsh_modifier(std::string value, const syntax::ZshModifier& mod
             break;
         case 's':
         case '&': {
-            auto& state = shell->zsh;
+            auto& state = shell->dialect_state;
             if (op == 's') {
                 if (modifiers.empty()) {
                     throw InterpreterError("missing substitution delimiter",
@@ -270,10 +272,10 @@ std::string quote_zsh_parameter(const std::string& value, std::string_view flag)
         return result;
     }
     if (flag == "qqqq") {
-        return cjsh_env::quote_ansi_value(value, cjsh_env::AnsiQuoteStyle::Zsh);
+        return cjsh_env::quote_ansi_value(value, cjsh_env::AnsiQuoteStyle::Octal);
     }
     if (flag == "q+" && zsh_text::needs_escapes(value)) {
-        return cjsh_env::quote_ansi_value(value, cjsh_env::AnsiQuoteStyle::ZshReadable);
+        return "$'" + zsh_text::visible(value, true) + "'";
     }
     if (flag == "q") {
         return cjsh_env::quote_backslash_value(value);
@@ -398,7 +400,7 @@ std::string unquote_zsh_parameter(const std::string& value) {
 
 }  // namespace
 
-std::string expand_zsh_associative_key(std::string_view source_key, std::string expanded_key) {
+static std::string expand_key(std::string_view source_key, std::string expanded_key) {
     if (const auto quote = zsh_associative_quote(source_key)) {
         return std::string(1, *quote) + expanded_key + *quote;
     }
@@ -410,7 +412,7 @@ std::string expand_zsh_associative_key(std::string_view source_key, std::string 
     return expanded_key;
 }
 
-std::string_view zsh_search_flags(std::string_view key) {
+static std::string_view search_flags(std::string_view key) {
     if (key.size() < 3 || key.front() != '(') {
         return {};
     }
@@ -425,11 +427,11 @@ std::string_view zsh_search_flags(std::string_view key) {
                : std::string_view{};
 }
 
-std::vector<std::string> zsh_search(const VariableManager& variables, const PatternMatcher& matcher,
+static std::vector<std::string> search_values(const VariableManager& variables, const PatternMatcher& matcher,
                                     const ArrayFields& array, std::string_view key,
                                     std::optional<size_t>* position,
                                     const std::vector<std::string>* nested, bool nested_array) {
-    const auto flags = zsh_search_flags(key);
+    const auto flags = search_flags(key);
     const bool index = flags.front() == 'i' || flags.front() == 'I';
     const bool reverse = flags.front() == 'I' || flags.front() == 'R';
     const bool associative = !nested && variables.is_associative_array(array.name);
@@ -510,8 +512,8 @@ std::vector<std::string> zsh_search(const VariableManager& variables, const Patt
     return result;
 }
 
-bool is_zsh_modifier(std::string_view operation) {
-    return operation.size() > 1 && operation.front() == ':' && config::is_zsh_mode() &&
+static bool is_modifier(std::string_view operation) {
+    return operation.size() > 1 && operation.front() == ':' &&
            (is_valid_identifier_start(operation[1]) || operation[1] == '&');
 }
 
@@ -533,13 +535,13 @@ std::vector<std::string> ZshHistory::words() const {
     return words;
 }
 
-std::string ExpansionEngine::zsh_modifiers(std::string value, std::string_view modifiers,
-                                           ModifierSource source) {
+static std::string modify_parameter(std::string value, std::string_view modifiers,
+                                           ExpansionEngine::ModifierSource source) {
     using cjsh::tree_detail::apply_zsh_modifier;
     while (!modifiers.empty()) {
         const auto modifier = syntax::zsh_modifier(modifiers);
         if (!modifier.length) {
-            if (source == ModifierSource::Glob) {
+            if (source == ExpansionEngine::ModifierSource::Glob) {
                 break;
             }
             throw InterpreterError("invalid Zsh modifier", InterpreterError::Kind::Parameter);
@@ -598,7 +600,7 @@ std::string ExpansionEngine::zsh_modifiers(std::string value, std::string_view m
 
 namespace cjsh::tree_detail {
 
-void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associative) {
+static void set_flags(ArrayFields& array, std::string_view flags, bool associative) {
     bool escapes = false;
     for (size_t i = 0; i < flags.size(); ++i) {
         const char ch = flags[i];
@@ -683,7 +685,7 @@ void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associ
     }
 }
 
-size_t zsh_word_count(const ArrayFields& array, const std::vector<std::string>& values) {
+static size_t word_count(const ArrayFields& array, const std::vector<std::string>& values) {
     const auto ifs = cjsh_env::get_ifs_delimiters();
     size_t count = 0;
     for (const auto& value : values) {
@@ -709,7 +711,7 @@ size_t zsh_word_count(const ArrayFields& array, const std::vector<std::string>& 
     return count;
 }
 
-void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values,
+static void apply_flags(const ArrayFields& array, std::vector<std::string>& values,
                            bool quoted) {
     if (array.join || (quoted && array.join_quoted)) {
         std::string ifs_storage;
@@ -806,9 +808,9 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
     }
     if (!array.index_order && (array.numeric_sort || array.ignore_case)) {
         std::stable_sort(values.begin(), values.end(), [&](const auto& left, const auto& right) {
-            return array.reverse_sort ? ExpansionEngine::zsh_sort_less(
+            return array.reverse_sort ? ExpansionEngine::glob_sort_less(
                                             right, left, array.numeric_sort, array.ignore_case)
-                                      : ExpansionEngine::zsh_sort_less(
+                                      : ExpansionEngine::glob_sort_less(
                                             left, right, array.numeric_sort, array.ignore_case);
         });
     } else if (array.sort) {
@@ -822,3 +824,8 @@ void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& v
 }
 
 }  // namespace cjsh::tree_detail
+
+constexpr DialectExpansion config::zsh_expansion{
+    cjsh::tree_detail::expand_key, cjsh::tree_detail::search_flags, cjsh::tree_detail::search_values,
+    cjsh::tree_detail::is_modifier, modify_parameter, cjsh::tree_detail::word_count,
+    cjsh::tree_detail::set_flags, cjsh::tree_detail::apply_flags};

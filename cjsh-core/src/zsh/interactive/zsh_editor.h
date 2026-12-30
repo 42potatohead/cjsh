@@ -38,10 +38,12 @@
 #include <string_view>
 #include <vector>
 
+#include "dialect_services.h"
+
 class Shell;
 struct ic_completion_env_s;
 
-class ZshEditor {
+class ZshEditor final : public DialectEditor {
    public:
     struct Widget {
         std::string function;
@@ -51,28 +53,28 @@ class ZshEditor {
     };
 
     const std::map<std::string, Widget>& widgets();
-    std::vector<std::string> keymap_names() const;
+    std::vector<std::string> keymap_names() const override;
     int zle(const std::vector<std::string>& args, Shell& owner);
     int bindkey(const std::vector<std::string>& args, Shell& owner);
 
     int compadd(const std::vector<std::string>& args, Shell& owner);
-    bool publish_completions(ic_completion_env_s* env) const;
-    bool completing() const {
+    bool publish_completions(ic_completion_env_s* env) const override;
+    bool completing() const override {
         return completion != nullptr;
     }
 
-    void begin(Shell& owner);
-    bool handle_key(std::uint32_t key, Shell& owner);
-    void mode_changed(Shell& owner);
-    bool handle_descriptor(Shell& owner);
-    void finish(Shell& owner);
-    std::string_view parameter_type(std::string_view name) const;
-    bool has_parameter(std::string_view name) const;
-    void unset_numeric();
-    std::optional<std::string> value(std::string_view name) const;
-    bool assign(std::string_view name, const std::string& text, bool append);
-    void push(std::string line, size_t cursor);
-    std::optional<std::string> pop_line();
+    void begin(Shell& owner) override;
+    bool handle_key(std::uint32_t key, Shell& owner) override;
+    void mode_changed(Shell& owner) override;
+    bool handle_descriptor(Shell& owner) override;
+    void finish(Shell& owner) override;
+    std::string_view parameter_type(std::string_view name) const override;
+    bool has_parameter(std::string_view name) const override;
+    void unset_numeric() override;
+    std::optional<std::string> value(std::string_view name) const override;
+    bool assign(std::string_view name, const std::string& text, bool append) override;
+    void push(std::string line, size_t cursor) override;
+    std::optional<std::string> pop_line() override;
 
    private:
     std::map<std::string, Widget> functions;
@@ -164,5 +166,7 @@ class ZshEditor {
                           const std::string& prefix);
     void set_keymap(const std::string& name, std::shared_ptr<Keymap> map);
 };
+
+ZshEditor& zsh_editor(Shell& owner);
 
 #endif  // CJSH_CORE_SRC_ZSH_INTERACTIVE_ZSH_EDITOR_H

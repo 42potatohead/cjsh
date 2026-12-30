@@ -56,7 +56,7 @@ int execute_source_impl(const std::vector<std::string>& args, const std::string&
                         bool allow_p_option) {
     size_t file_index = 1;
     std::vector<BuiltinParsedShortOption> options;
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().function_arg_zero;
     if (zsh) {
         if (args.size() > 1 && args[1] == "--") {
             ++file_index;
@@ -142,7 +142,7 @@ int execute_source_impl(const std::vector<std::string>& args, const std::string&
     }
 
     const flags::ScopedParameterZero parameter_zero(
-        filename, config::is_zsh_mode() && shell->get_shell_option(ShellOption::FunctionArgZero));
+        filename, config::dialect_policy().function_arg_zero && shell->get_shell_option(ShellOption::FunctionArgZero));
     int status = 0;
     if (args.size() == file_index + 1) {
         status = shell->execute_script_file(target_path);
@@ -198,7 +198,7 @@ int source_command(const std::vector<std::string>& args) {
                      {}});
         return 1;
     }
-    if (!config::is_zsh_mode() &&
+    if (!config::dialect_policy().function_arg_zero &&
         builtin_handle_help(
             args, {"Usage: " + command_name + " [--dialect NAME] [-p PATH] [--] FILE [ARG ...]",
                    "Execute commands from FILE in the current shell environment.",

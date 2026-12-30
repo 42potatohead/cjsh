@@ -199,7 +199,7 @@ int ShellScriptInterpreter::execute_tree_list(
         const std::string_view item_terminator = background_terminator(item, source);
         const bool is_last_item = (item_idx + 1 == list.items.size()) && item_terminator.empty();
         // Zsh backgrounds only the last pipeline of an and-or list.
-        const bool zsh_list = config::is_zsh_mode() && item.and_or.pipelines.size() > 1;
+        const bool zsh_list = config::dialect_policy().scoped_traps && item.and_or.pipelines.size() > 1;
         std::optional<syntax::AndOr> background;
         const bool background_pipeline_with_process_substitution =
             item.background && item.and_or.pipelines.size() == 1 &&
@@ -264,7 +264,7 @@ int ShellScriptInterpreter::execute_tree_list(
             }
             const size_t pipeline_line = line_at(pipeline.span.begin);
             ActiveLineScope pipeline_line_scope(pipeline_line + 1, source, pipeline.span.begin);
-            if ((i == 0 || !config::is_zsh_mode()) &&
+            if ((i == 0 || !config::dialect_policy().scoped_traps) &&
                 !announce_pipeline(pipeline, source, terminator, pipeline_line)) {
                 continue;
             }
@@ -279,7 +279,7 @@ int ShellScriptInterpreter::execute_tree_list(
                 if (const auto status = try_tree_assignments(pipeline.commands.front(), source)) {
                     cjsh_env::set_underscore_variable("");
                     last_code = *status;
-                    if (config::is_bash_mode()) {
+                    if (config::dialect_policy().pipestatus_array) {
                         shell->executor->set_last_single_pipeline_status(last_code);
                         (void)set_last_status(last_code);
                     }
@@ -413,7 +413,7 @@ int ShellScriptInterpreter::execute_tree_list(
                                 handled = true;
                             } else if (cmd_name == "return" && stage.words.size() <= 2 &&
                                        (in_function_call() || in_source_scope()) &&
-                                       !(config::is_zsh_mode() &&
+                                       !(config::dialect_policy().scoped_traps &&
                                          trap_manager_has_active_err_trap())) {
                                 if (stage.words.size() == 1) {
                                     shell->mark_terminal_dirty();
@@ -853,7 +853,7 @@ std::optional<int> ShellScriptInterpreter::try_alias_pipeline(const syntax::Pipe
                                                               std::string_view terminator,
                                                               size_t line) {
     // Only the native dialect expands aliases when each pipeline runs.
-    if (!config::is_native_mode() || source.data() == expanded_alias_source ||
+    if (!config::dialect_policy().expand_command_aliases || source.data() == expanded_alias_source ||
         shell->get_aliases().empty() || !shell->get_shell_option(ShellOption::ExpandAliases)) {
         return std::nullopt;
     }
@@ -943,14 +943,14 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         pending_assignment_exit_status.reset();
         try {
             prepared.zsh_simple_command =
-                config::is_zsh_mode() && stage.kind == syntax::CommandKind::Simple;
-            const bool words_first = config::is_zsh_mode() && stage_count > 1;
+                config::dialect_policy().trace_redirections && stage.kind == syntax::CommandKind::Simple;
+            const bool words_first = config::dialect_policy().pipeline_words_first && stage_count > 1;
             if (!words_first) {
                 connect(prepared);
             }
             std::optional<TreeNode> deferred_node;
             bool redirections_first = false;
-            using Prefix = VariableManager::ZshCommandScope;
+            using Prefix = VariableManager::ParameterScope;
             std::optional<Prefix::Mode> zsh_prefix_mode;
             bool zsh_declaration = false;
             if (stage.kind == syntax::CommandKind::Subshell) {
@@ -964,15 +964,15 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     shell->is_job_control_enabled() || !stage.redirections.empty();
                 prepared.subshell_stage = true;
                 const bool final_group =
-                    config::is_zsh_mode() && !trap_manager_has_active_exit_trap_for_current_pid() &&
+                    config::dialect_policy().tail_exec_groups && !trap_manager_has_active_exit_trap_for_current_pid() &&
                     (tail == TailContext::ZshCommand ||
-                     (tail == TailContext::Subshell && shell->zsh.update_job_marks));
+                     (tail == TailContext::Subshell && shell->dialect_state.update_job_marks));
                 prepared.tree_action = [this, &stage, source, stage_line, final_group,
                                         job = prepared.subshell_job](Command&) {
                     return execute_subshell_body(
                         [&] {
-                            if (config::is_zsh_mode()) {
-                                shell->zsh.update_job_marks = final_group;
+                            if (config::dialect_policy().implicit_redirect_command) {
+                                shell->dialect_state.update_job_marks = final_group;
                             }
                             return execute_tree_list(stage.lists.front(), source, stage.span.begin,
                                                      stage_line);
@@ -981,7 +981,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 };
             } else if (stage.kind == syntax::CommandKind::Simple && stage.words.empty() &&
                        stage.assignments.empty() && !stage.redirections.empty() &&
-                       config::is_zsh_mode() && !shell->get_shell_option(ShellOption::ShNullCmd)) {
+                       config::dialect_policy().implicit_redirect_command && !shell->get_shell_option(ShellOption::ShNullCmd)) {
                 auto command = variable_manager.get_variable_if_set("NULLCMD");
                 if (shell->get_shell_option(ShellOption::CshNullCmd) || !command) {
                     throw InterpreterError("redirection with no command",
@@ -1010,7 +1010,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 // expanded words to distinguish a bare command modifier from a utility.
                 redirections_first =
                     !stage.redirections.empty() && !stage.assignments.empty() &&
-                    (config::is_zsh_mode() ||
+                    (config::dialect_policy().redirect_before_assignment ||
                      (config::is_posix_mode() &&
                       std::any_of(stage.assignments.begin(), stage.assignments.end(),
                                   [source](const syntax::Word& word) {
@@ -1023,7 +1023,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                       const auto name = text.substr(0, text.find_first_of("+="));
                                       return readonly_manager_is_declared(std::string(name));
                                   })));
-                const bool zsh_prefix = config::is_zsh_mode() && !stage.assignments.empty();
+                const bool zsh_prefix = config::dialect_policy().scoped_prefixes && !stage.assignments.empty();
                 if (zsh_prefix) {
                     const auto span = stage.words.front().span;
                     const auto utility = source.substr(span.begin, span.end - span.begin);
@@ -1061,10 +1061,10 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         }
                     } else if (!zsh_prefix) {
                         if (program != 0 && traces()) {
-                            if (!prepared.zsh_trace) {
-                                prepared.zsh_trace = std::make_shared<Command::ZshTrace>();
+                            if (!prepared.command_trace) {
+                                prepared.command_trace = std::make_shared<Command::ZshTrace>();
                             }
-                            prepared.zsh_trace->program = program;
+                            prepared.command_trace->program = program;
                         }
                     } else if (scope == ZshPrefixScope::Command) {
                         zsh_prefix_mode = Prefix::Mode::External;
@@ -1126,7 +1126,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     substitution.destination = ProcessSubstitutionDestination::Redirection;
                     substitution.index = redirection_index;
                     prepared.process_substitutions.push_back(std::move(substitution));
-                } else if (config::is_zsh_mode() && shell->get_shell_option(ShellOption::Multios) &&
+                } else if (config::active_profile().redirections && shell->get_shell_option(ShellOption::Multios) &&
                            type != CommandRedirectionType::HereString &&
                            type != CommandRedirectionType::Duplicate) {
                     expand_word_fields(redirect.target, source, targets, nullptr, Pathnames::All);
@@ -1246,7 +1246,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     Command command;
                     command.args = std::move(redirected.args);
                     command.login_name = redirected.login_name;
-                    command.zsh_trace = std::move(redirected.zsh_trace);
+                    command.command_trace = std::move(redirected.command_trace);
                     command.source_line = redirected.source_line;
                     command.job_text = redirected.job_text;
                     // The child sees typed values in later assignments. Only scalars enter
@@ -1269,13 +1269,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         command.args.clear();
                         expand_arguments(stage, source, command, ArgumentPhase::Words);
                     }
-                    if (command.zsh_trace) {
-                        command.zsh_trace->prefix = std::move(bindings.trace);
+                    if (command.command_trace) {
+                        command.command_trace->prefix = std::move(bindings.trace);
                         if (!external && !command.args.empty()) {
-                            command.zsh_trace->prefix += prompt::render_trace_prompt();
+                            command.command_trace->prefix += prompt::render_trace_prompt();
                         }
                         (void)zsh_prefix_scope(*shell, command.args, 0,
-                                               &command.zsh_trace->program);
+                                               &command.command_trace->program);
                     }
                     command.empty_command_status =
                         std::exchange(pending_assignment_exit_status, std::nullopt)
@@ -1342,7 +1342,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                     };
                 }
             } else if (!prepared.traced && !prepared.tree_action &&
-                       (!prepared.zsh_trace || prepared.redirection_order.empty()) &&
+                       (!prepared.command_trace || prepared.redirection_order.empty()) &&
                        prepared.process_substitutions.empty() &&
                        (stage_count != 1 || pipeline.negated || !terminator.empty() ||
                         !prepared.redirection_order.empty())) {
@@ -1483,11 +1483,11 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         stage_cmd.source_line = stage_line + 1;
         // POSIX: jobs prints the command that the user gave, as Bash, yash, and zsh do. Bash
         // also prints the text of each here-document. yash prints one line.
-        if ((stage.kind == syntax::CommandKind::Simple || config::is_zsh_mode()) &&
+        if ((stage.kind == syntax::CommandKind::Simple || config::active_profile().jobs) &&
             (background || shell->is_job_control_enabled())) {
-            stage_cmd.job_text = config::is_bash_mode() ? syntax::print_command(stage, source)
+            stage_cmd.job_text = config::dialect_policy().print_job_syntax ? syntax::print_command(stage, source)
                                                         : syntax::print_command_line(stage, source);
-            if (config::is_zsh_mode() && i < pipeline.operators.size() &&
+            if (config::active_profile().jobs && i < pipeline.operators.size() &&
                 pipeline.operators[i] == "|&") {
                 stage_cmd.job_text += " 2>&1";
             }
@@ -1529,7 +1529,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         terminator.empty() && !single_stage.tree_action &&
                         single_stage.redirection_order.empty() &&
                         single_stage.process_substitutions.empty();
-    stages[0].negate_pipeline = pipeline.negated && !(background && config::is_zsh_mode());
+    stages[0].negate_pipeline = pipeline.negated && !(background && config::active_profile().jobs);
     auto& last_stage = stages[stage_count - 1];
     last_stage.background = background;
     last_stage.disowned = terminator == "&|";
@@ -1563,7 +1563,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         return true;
     };
     // Zsh reads the input of -c and eval as one unit.
-    if (!aliases_expanded && config::is_zsh_mode() && !sourced_file &&
+    if (!aliases_expanded && config::dialect_policy().parse_eval_as_unit && !sourced_file &&
         (config::execute_command || eval_execution_depth)) {
         aliases_expanded = true;
         if (parser->has_aliases() && shell->get_shell_option(ShellOption::ExpandAliases)) {
@@ -1610,7 +1610,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
     }
     const auto input_rules = [input_text, sourced_file] {
         auto rules = syntax::current_grammar_rules();
-        if (input_text && !sourced_file && config::is_zsh_mode() && config::commands_from_stdin &&
+        if (input_text && !sourced_file && config::dialect_policy().evaluation_stack && config::commands_from_stdin &&
             shell->get_interactive_mode()) {
             rules.comments = shell->get_shell_option(ShellOption::InteractiveComments);
         }
@@ -1811,7 +1811,7 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
         std::string expanded;
         const bool preexpand_aliases =
             config::is_posix_mode() ||
-            (!config::is_native_mode() && shell->get_shell_option(ShellOption::ExpandAliases));
+            (!config::dialect_policy().expand_command_aliases && shell->get_shell_option(ShellOption::ExpandAliases));
         if (!aliases_expanded && preexpand_aliases && parser->has_aliases()) {
             if (!expand_aliases(std::string(text), expanded)) {
                 return 1;
@@ -1850,8 +1850,8 @@ int ShellScriptInterpreter::execute_source(const std::string& source, size_t fir
                 std::exchange(expanded_alias_source, aliases_expanded ? view.data() : nullptr);
 
             list_abort_ = false;
-            if (config::is_zsh_mode() && config::execute_command &&
-                shell->zsh.evaluations.empty() &&
+            if (config::dialect_policy().tail_exec_groups && config::execute_command &&
+                shell->dialect_state.evaluations.empty() &&
                 only_trailing_comments(std::string_view(source).substr(end))) {
                 tail_context_ = TailContext::ZshCommand;
             }
@@ -1885,10 +1885,10 @@ bool ShellScriptInterpreter::failure_stops_shell(int status) {
     // Bash skips the trap after an expansion error. After an arithmetic error it also
     // ignores errexit and continues at the next line.
     const bool line_dropped = list_abort_;
-    if (!line_dropped || !config::is_bash_mode()) {
+    if (!line_dropped || !config::dialect_policy().assignment_failure_aborts_list) {
         // Zsh runs ERR once for a failure that propagates through function calls.
         if (!zsh_err_handled_ && !shell->errexit_suppressed()) {
-            zsh_err_handled_ = trap_manager_execute_err_trap(status) && config::is_zsh_mode();
+            zsh_err_handled_ = trap_manager_execute_err_trap(status) && config::dialect_policy().scoped_traps;
         }
         list_abort_ = line_dropped;
     } else if (arithmetic_abort_) {
@@ -1911,7 +1911,7 @@ int ShellScriptInterpreter::execute_eval(const std::string& source) {
                                InterpreterError::Kind::Nesting);
     }
     ++eval_execution_depth;
-    const ZshEvaluation evaluation("eval", "(eval)");
+    const DialectEvaluation evaluation("eval", "(eval)");
     struct EvalScope {
         size_t& depth;
         ~EvalScope() {
@@ -1920,10 +1920,10 @@ int ShellScriptInterpreter::execute_eval(const std::string& source) {
     } scope{eval_execution_depth};
     const BashCommandScope command_scope(*this);
     // Bash counts the lines from the line of eval. Zsh starts at 1.
-    const size_t line = config::is_bash_mode() ? ActiveLineScope::current_line() : 0;
+    const size_t line = config::dialect_policy().eval_caller_line ? ActiveLineScope::current_line() : 0;
     // With set -v, Bash also writes the text that eval reads. Zsh does not.
     return execute_source(source, line > 0 ? line - 1 : 0, false, false, false,
-                          config::is_bash_mode());
+                          config::dialect_policy().verbose_eval);
 }
 
 bool ShellScriptInterpreter::run_debug_trap() {
@@ -1940,7 +1940,7 @@ bool ShellScriptInterpreter::announce_pipeline(const syntax::Pipeline& pipeline,
     if (!tracks && !trap_manager_has_active_debug_trap()) {
         return true;
     }
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().scoped_traps) {
         return run_debug_trap();
     }
     const bool alone = pipeline.commands.size() == 1 && terminator.empty();

@@ -31,7 +31,7 @@
 #include <string>
 #include <vector>
 
-#include "bash_commands.h"
+#include "extension_commands.h"
 #include "builtin_help.h"
 #include "error_out.h"
 #include "interpreter.h"

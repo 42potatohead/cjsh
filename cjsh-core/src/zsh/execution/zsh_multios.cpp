@@ -122,16 +122,16 @@ pid_t wait_for(pid_t pid, int& status, int options) {
 
 }  // namespace
 
-bool ZshMultios::enabled() {
-    return config::is_zsh_mode() && shell && shell->get_shell_option(ShellOption::Multios);
+std::unique_ptr<DialectRedirections> config::make_zsh_redirections(const Command& command) {
+    if (command.redirection_order.empty() ||
+        (command.redirection_order.size() == 1 && !command.pipeline_input &&
+         !command.pipeline_output)) {
+        return nullptr;
+    }
+    return std::make_unique<ZshMultios>(command);
 }
 
 ZshMultios::ZshMultios(const Command& command) {
-    if (!enabled() || command.redirection_order.empty() ||
-        (command.redirection_order.size() == 1 && !command.pipeline_input &&
-         !command.pipeline_output)) {
-        return;
-    }
     int highest = 9;
     for (const auto& redirect : command.redirection_order) {
         highest = std::max({highest, redirect.destination_fd(), redirect.target_fd});

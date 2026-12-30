@@ -30,7 +30,7 @@
 #include <string>
 #include <vector>
 
-#include "bash_commands.h"
+#include "extension_commands.h"
 #include "builtin_help.h"
 #include "compspec.h"
 #include "error_out.h"
@@ -48,23 +48,23 @@ int compgen_command(const std::vector<std::string>& args, Shell* shell) {
         return 0;
     }
 
-    bash_completion::ParsedCompArgs parsed;
-    if (!bash_completion::parse_comp_args(args, false, "compgen", parsed)) {
+    programmable_completion::ParsedCompArgs parsed;
+    if (!programmable_completion::parse_comp_args(args, false, "compgen", parsed)) {
         return 2;
     }
 
     const std::string word = parsed.operands.empty() ? std::string{} : parsed.operands.front();
     std::vector<std::string> candidates;
-    (void)bash_completion::generate_completions_from_spec(parsed.spec, word, "compgen", {}, *shell,
+    (void)programmable_completion::generate_completions_from_spec(parsed.spec, word, "compgen", {}, *shell,
                                                           false, candidates);
-    if (candidates.empty() && bash_completion::spec_has_option(parsed.spec, "dirnames")) {
-        bash_completion::collect_file_completions(word, true, candidates);
+    if (candidates.empty() && programmable_completion::spec_has_option(parsed.spec, "dirnames")) {
+        programmable_completion::collect_file_completions(word, true, candidates);
     }
-    if (candidates.empty() && bash_completion::spec_has_option(parsed.spec, "default")) {
-        bash_completion::collect_file_completions(word, false, candidates);
+    if (candidates.empty() && programmable_completion::spec_has_option(parsed.spec, "default")) {
+        programmable_completion::collect_file_completions(word, false, candidates);
     }
-    if (bash_completion::spec_has_option(parsed.spec, "plusdirs")) {
-        bash_completion::collect_file_completions(word, true, candidates);
+    if (programmable_completion::spec_has_option(parsed.spec, "plusdirs")) {
+        programmable_completion::collect_file_completions(word, true, candidates);
     }
     const int status = candidates.empty() && parsed.has_spec_flags ? 1 : 0;
     if (!parsed.array_name.empty()) {

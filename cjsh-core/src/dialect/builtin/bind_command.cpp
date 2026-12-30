@@ -45,7 +45,7 @@
 #include <utility>
 #include <vector>
 
-#include "bash_commands.h"
+#include "extension_commands.h"
 #include "builtin_help.h"
 #include "cjsh_completions.h"
 #include "error_out.h"
@@ -112,9 +112,9 @@ ReadlineState& readline_state() {
 }
 
 bool is_readline_function(std::string_view name) {
-    return std::find(bash_readline::kReadlineFunctions.begin(),
-                     bash_readline::kReadlineFunctions.end(),
-                     name) != bash_readline::kReadlineFunctions.end();
+    return std::find(readline_keys::kReadlineFunctions.begin(),
+                     readline_keys::kReadlineFunctions.end(),
+                     name) != readline_keys::kReadlineFunctions.end();
 }
 
 std::string normalize_keymap(std::string_view keymap) {
@@ -142,7 +142,7 @@ std::string escape_double_quotes(std::string_view text) {
 }
 
 bool split_binding_spec(std::string_view spec, std::string& keyseq_out, std::string& target_out) {
-    std::string trimmed = bash_readline::trim_ascii(spec);
+    std::string trimmed = readline_keys::trim_ascii(spec);
     if (trimmed.empty()) {
         return false;
     }
@@ -184,10 +184,10 @@ bool split_binding_spec(std::string_view spec, std::string& keyseq_out, std::str
         if (colon == std::string::npos || colon == 0) {
             return false;
         }
-        keyseq_out = bash_readline::trim_ascii(std::string_view(trimmed).substr(0, colon));
+        keyseq_out = readline_keys::trim_ascii(std::string_view(trimmed).substr(0, colon));
     }
 
-    target_out = bash_readline::trim_ascii(std::string_view(trimmed).substr(colon + 1));
+    target_out = readline_keys::trim_ascii(std::string_view(trimmed).substr(colon + 1));
     return !keyseq_out.empty();
 }
 
@@ -213,7 +213,7 @@ void rebuild_active_bindings(ReadlineState& state) {
 
     auto add_binding = [&](const std::string& keymap, const std::string& raw_keyseq, BindKind kind,
                            std::string payload, config::StickyDialectPtr sticky = nullptr) {
-        auto keys = bash_readline::decode_readline_keyseq(raw_keyseq);
+        auto keys = readline_keys::decode_readline_keyseq(raw_keyseq);
         if (keys.empty()) {
             return;
         }
@@ -242,7 +242,7 @@ void rebuild_active_bindings(ReadlineState& state) {
     for (const auto& [keymap, entries] : state.macro_bindings) {
         for (const auto& [keyseq, macro] : entries) {
             add_binding(keymap, keyseq, BindKind::Macro,
-                        bash_readline::decode_readline_macro_bytes(macro));
+                        readline_keys::decode_readline_macro_bytes(macro));
         }
     }
     for (const auto& [keymap, entries] : state.shell_bindings) {
@@ -278,15 +278,15 @@ void rebuild_active_bindings(ReadlineState& state) {
 }
 
 bool readline_bool(std::string_view value) {
-    const std::string lower = bash_readline::to_lower_ascii(bash_readline::trim_ascii(value));
+    const std::string lower = readline_keys::to_lower_ascii(readline_keys::trim_ascii(value));
     return lower.empty() || lower == "on" || lower == "1";
 }
 
 void apply_readline_variable(const std::string& var_name, const std::string& raw_value,
                              Shell* shell) {
     auto& state = readline_state();
-    const std::string lower_name = bash_readline::to_lower_ascii(var_name);
-    const std::string lower_val = bash_readline::to_lower_ascii(raw_value);
+    const std::string lower_name = readline_keys::to_lower_ascii(var_name);
+    const std::string lower_val = readline_keys::to_lower_ascii(raw_value);
 
     if (lower_name == "editing-mode") {
         if (lower_val == "vi") {
@@ -348,16 +348,16 @@ void sync_readline_variables_from_runtime(Shell* shell) {
 }
 
 bool apply_bind_line(const std::string& line, const std::string& keymap, Shell* shell) {
-    std::string trimmed = bash_readline::trim_ascii(line);
+    std::string trimmed = readline_keys::trim_ascii(line);
     if (trimmed.empty() || trimmed.front() == '#') {
         return true;
     }
 
     if (trimmed.rfind("set ", 0) == 0 || trimmed.rfind("set\t", 0) == 0) {
-        std::string rest = bash_readline::trim_ascii(std::string_view(trimmed).substr(3));
+        std::string rest = readline_keys::trim_ascii(std::string_view(trimmed).substr(3));
         const size_t sep = std::min(rest.find_first_of(" \t"), rest.size());
         const std::string var_name = rest.substr(0, sep);
-        const std::string var_value = bash_readline::trim_ascii(std::string_view(rest).substr(sep));
+        const std::string var_value = readline_keys::trim_ascii(std::string_view(rest).substr(sep));
         apply_readline_variable(var_name, var_value, shell);
         return true;
     }
@@ -370,7 +370,7 @@ bool apply_bind_line(const std::string& line, const std::string& keymap, Shell* 
 
     auto& state = readline_state();
     if (!target.empty() && (target.front() == '"' || target.front() == '\'')) {
-        state.macro_bindings[keymap][keyseq] = bash_readline::strip_matching_quotes(target);
+        state.macro_bindings[keymap][keyseq] = readline_keys::strip_matching_quotes(target);
         state.function_bindings[keymap].erase(keyseq);
         state.shell_bindings[keymap].erase(keyseq);
         state.shell_binding_dialects[keymap].erase(keyseq);
@@ -390,7 +390,7 @@ bool apply_bind_shell_command(const std::string& spec, const std::string& keymap
     if (!split_binding_spec(spec, keyseq, command)) {
         return false;
     }
-    command = bash_readline::strip_matching_quotes(command);
+    command = readline_keys::strip_matching_quotes(command);
     auto& state = readline_state();
     state.shell_bindings[keymap][keyseq] = command;
     if (auto sticky = config::sticky_dialect_for_definitions()) {
@@ -681,7 +681,7 @@ bool fallback_saved_action(const ReadlineState& state, ic_keycode_t key,
 
 }  // namespace
 
-bool bash_handle_readline_key(ic_keycode_t key, Shell* shell) {
+bool handle_readline_key(ic_keycode_t key, Shell* shell) {
     auto& state = readline_state();
     if (state.active_bindings.empty() && state.saved_key_actions.empty()) {
         return false;
@@ -900,7 +900,7 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
     int status = 0;
 
     if (list_functions) {
-        for (const char* fn : bash_readline::kReadlineFunctions) {
+        for (const char* fn : readline_keys::kReadlineFunctions) {
             std::cout << fn << '\n';
         }
     }
@@ -925,7 +925,7 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
                 if (print_macros_reusable) {
                     std::cout << keyseq << ": \"" << macro << "\"\n";
                 } else {
-                    std::cout << bash_readline::strip_matching_quotes(keyseq) << " outputs "
+                    std::cout << readline_keys::strip_matching_quotes(keyseq) << " outputs "
                               << macro << '\n';
                 }
             }
@@ -1002,8 +1002,8 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
 
     for (const auto& raw_key : remove_keys) {
         const std::string quoted =
-            bash_readline::has_outer_quotes(raw_key) ? raw_key : ("\"" + raw_key + "\"");
-        const auto target_codes = bash_readline::decode_readline_keyseq(quoted);
+            readline_keys::has_outer_quotes(raw_key) ? raw_key : ("\"" + raw_key + "\"");
+        const auto target_codes = readline_keys::decode_readline_keyseq(quoted);
 
         auto erase_matching = [&](std::map<std::string, std::string>& table) {
             if (table.erase(raw_key) > 0) {
@@ -1014,7 +1014,7 @@ int bind_command(const std::vector<std::string>& args, Shell* shell) {
             }
             if (!target_codes.empty()) {
                 for (auto it = table.begin(); it != table.end();) {
-                    if (bash_readline::decode_readline_keyseq(it->first) == target_codes) {
+                    if (readline_keys::decode_readline_keyseq(it->first) == target_codes) {
                         it = table.erase(it);
                         modified_bindings = true;
                     } else {

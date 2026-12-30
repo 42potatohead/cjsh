@@ -96,13 +96,13 @@ void collect_host_completions(const std::string& word, std::vector<std::string>&
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_";
             if (starts_with(field, word) &&
                 field.find_first_not_of(host_chars) == std::string::npos) {
-                (void)bash_completion::add_unique_item(out, field);
+                (void)programmable_completion::add_unique_item(out, field);
             }
         }
     }
 }
 
-namespace bash_completion {
+namespace programmable_completion {
 
 void collect_file_completions(const std::string& word, bool dirs_only,
                               std::vector<std::string>& out) {
@@ -226,12 +226,15 @@ void collect_action_completions(const std::string& action, const std::string& wo
     } else if (action == "keyword") {
         collect_matching_names(kShellKeywords, word, out);
     } else if (action == "binding") {
-        collect_matching_names(bash_readline::kReadlineFunctions, word, out);
+        collect_matching_names(readline_keys::kReadlineFunctions, word, out);
     } else if (action == "shopt" || action == "setopt") {
         const bool shopt = action == "shopt";
         std::set<std::string> names;
         if (!shopt) {
-            names.insert({"interactive-comments", "posix"});
+            names.insert("interactive-comments");
+            if (config::posix_selector) {
+                names.insert("posix");
+            }
         }
         for (const auto& descriptor : get_shell_option_descriptors()) {
             if (descriptor.shopt == shopt && descriptor.available()) {
@@ -427,7 +430,7 @@ int generate_completions_from_spec(CompSpec& spec, const std::string& word,
     return func_status;
 }
 
-}  // namespace bash_completion
+}  // namespace programmable_completion
 
 namespace {
 
@@ -561,8 +564,8 @@ void split_comp_line_words(const std::string& line, size_t cursor_pos, std::stri
     }
 }
 
-const bash_completion::CompSpec* lookup_completion_spec(
-    const bash_completion::ProgrammableCompletionRegistry& reg,
+const programmable_completion::CompSpec* lookup_completion_spec(
+    const programmable_completion::ProgrammableCompletionRegistry& reg,
     const std::vector<std::string>& words, bool is_empty_line, bool is_command_pos) {
     if (is_empty_line) {
         return reg.empty_spec.has_value() ? &*reg.empty_spec : nullptr;
@@ -593,7 +596,7 @@ const bash_completion::CompSpec* lookup_completion_spec(
 
 }  // namespace
 
-ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, const std::string& line,
+ProgrammableCompletionResult try_programmable_completion(Shell* shell, const std::string& line,
                                                               size_t cursor_pos, bool is_empty_line,
                                                               bool is_command_pos) {
     ProgrammableCompletionResult result;
@@ -602,7 +605,7 @@ ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, cons
         return result;
     }
 
-    const auto& reg = bash_completion::completion_registry();
+    const auto& reg = programmable_completion::completion_registry();
     const bool session_progcomp = shell->get_shell_option(ShellOption::Progcomp);
     if (!session_progcomp && reg.commands.empty() && !reg.default_spec.has_value() &&
         !reg.empty_spec.has_value() && !reg.initial_spec.has_value()) {
@@ -621,7 +624,7 @@ ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, cons
     auto& vm = shell->get_interpreter()->get_variable_manager();
 
     for (int attempt = 0; attempt < kMaxCompletionRetries; ++attempt) {
-        const bash_completion::CompSpec* stored_spec =
+        const programmable_completion::CompSpec* stored_spec =
             lookup_completion_spec(reg, comp_words, is_empty_line, is_command_pos);
         if (stored_spec == nullptr) {
             return result;
@@ -636,7 +639,7 @@ ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, cons
             }
         }
 
-        bash_completion::CompSpec active_spec = *stored_spec;
+        programmable_completion::CompSpec active_spec = *stored_spec;
         const size_t clamped_cursor = std::min(cursor_pos, line.size());
         (void)vm.assign_global_variable("COMP_LINE", line);
         (void)vm.assign_global_variable("COMP_POINT", std::to_string(clamped_cursor));
@@ -652,7 +655,7 @@ ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, cons
                                      : std::string{};
 
         result.candidates.clear();
-        const int func_status = bash_completion::generate_completions_from_spec(
+        const int func_status = programmable_completion::generate_completions_from_spec(
             active_spec, cur, cmd, prev, *shell, true, result.candidates);
 
         (void)vm.unset_variable("COMP_LINE");
@@ -667,16 +670,16 @@ ProgrammableCompletionResult bash_try_programmable_completion(Shell* shell, cons
         }
 
         result.handled = true;
-        result.nospace = bash_completion::spec_has_option(active_spec, "nospace");
-        result.filenames = bash_completion::spec_has_option(active_spec, "filenames");
-        result.noquote = bash_completion::spec_has_option(active_spec, "noquote");
-        result.dirnames = bash_completion::spec_has_option(active_spec, "dirnames");
-        result.plusdirs = bash_completion::spec_has_option(active_spec, "plusdirs");
-        result.nosort = bash_completion::spec_has_option(active_spec, "nosort");
+        result.nospace = programmable_completion::spec_has_option(active_spec, "nospace");
+        result.filenames = programmable_completion::spec_has_option(active_spec, "filenames");
+        result.noquote = programmable_completion::spec_has_option(active_spec, "noquote");
+        result.dirnames = programmable_completion::spec_has_option(active_spec, "dirnames");
+        result.plusdirs = programmable_completion::spec_has_option(active_spec, "plusdirs");
+        result.nosort = programmable_completion::spec_has_option(active_spec, "nosort");
         result.replace_len = clamped_cursor >= cur_start ? (clamped_cursor - cur_start) : 0;
         result.fallback_default = result.candidates.empty() &&
-                                  (bash_completion::spec_has_option(active_spec, "default") ||
-                                   bash_completion::spec_has_option(active_spec, "bashdefault"));
+                                  (programmable_completion::spec_has_option(active_spec, "default") ||
+                                   programmable_completion::spec_has_option(active_spec, "bashdefault"));
 
         if (!result.nosort && result.candidates.size() > 1) {
             std::sort(result.candidates.begin(), result.candidates.end());

@@ -55,6 +55,7 @@
 #include "pipeline_status_utils.h"
 #include "prompt.h"
 #include "shell.h"
+#include "zsh_modules.h"
 #include "string_utils.h"
 #include "variable_manager.h"
 
@@ -399,7 +400,7 @@ void ZshEditor::begin(Shell& owner) {
     if (editing) {
         return;
     }
-    owner.zsh.modules.load_editor();
+    zsh_modules(owner).load_editor();
     if (maps.empty()) {
         reset_maps();
     }

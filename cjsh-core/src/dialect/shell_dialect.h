@@ -44,21 +44,21 @@
 #include "dialect_registry.h"  // IWYU pragma: export
 #include "shell_option.h"      // IWYU pragma: export
 
-struct ZshEmulation;
+struct DialectEmulation;
 
 namespace config {
 
-struct ZshOptionState {
-    std::string_view emulation = "zsh";
-    std::shared_ptr<const ::ZshEmulation> sticky;
+struct DialectOptionState {
+    std::string_view emulation;
+    std::shared_ptr<const ::DialectEmulation> sticky;
 };
 
 // Definitions from one sticky switch or scope share the dialect and script options.
 struct StickyDialectContext {
-    ShellDialect dialect = ShellDialect::Cjsh;
+    ShellDialect dialect = default_dialect;
     std::vector<std::pair<::ShellOption, bool>> option_overrides;
     std::optional<bool> extglob_override;
-    ZshOptionState zsh_options;
+    DialectOptionState emulation_options;
 };
 
 using StickyDialectPtr = std::shared_ptr<const StickyDialectContext>;
@@ -78,7 +78,16 @@ inline ShellDialect session_dialect() {
 
 void set_shell_dialect(ShellDialect dialect, bool sticky = false);
 void set_posix_mode(bool enabled);
-std::optional<ShellDialect> parse_shell_dialect(std::string_view name);
+constexpr std::optional<ShellDialect> parse_shell_dialect(std::string_view name) {
+    for (const auto& profile : dialects) {
+        if (name == profile.name || (profile.alias && name == profile.alias)) {
+            return profile.id;
+        }
+    }
+    return std::nullopt;
+}
+
+inline constexpr auto posix_selector = parse_shell_dialect("posix");
 ShellDialect dialect_for_invocation(std::string_view name);
 enum class DialectList : std::uint8_t {
     Names,
@@ -127,6 +136,10 @@ class ScopedDialect {
     StickyDialectPtr context_;
 };
 
+inline const DialectProfile& active_profile() {
+    return dialect_profile(shell_dialect());
+}
+
 constexpr const DialectPolicy& dialect_policy(ShellDialect dialect = shell_dialect()) {
     return dialect_profile(dialect).policy;
 }
@@ -155,18 +168,6 @@ inline bool is_posix_mode() {
     return uses_posix_grammar(shell_dialect());
 }
 
-constexpr bool is_native_mode(ShellDialect dialect = shell_dialect()) {
-    return dialect_policy(dialect).runtime == DialectRuntime::Native;
-}
-
-constexpr bool is_zsh_mode(ShellDialect dialect = shell_dialect()) {
-    return dialect_policy(dialect).runtime == DialectRuntime::Zsh;
-}
-
-constexpr bool is_bash_mode(ShellDialect dialect = shell_dialect()) {
-    return dialect_policy(dialect).runtime == DialectRuntime::Bash;
-}
-
 inline bool uses_bash_variables() {
     return dialect_policy().bash_dynamic_vars;
 }
@@ -177,19 +178,17 @@ inline bool is_zsh_positional(std::string_view name) {
            name.find_first_not_of("0123456789") == std::string_view::npos;
 }
 
-inline bool is_zsh_trace_array(std::string_view name) {
+inline bool is_command_trace_array(std::string_view name) {
     return name == "funcstack" || name == "functrace" || name == "funcfiletrace" ||
            name == "funcsourcetrace";
 }
 
 inline bool is_zsh_dimension(std::string_view name) {
-    return (name == "LINES" || name == "COLUMNS") && is_zsh_mode();
+    return (name == "LINES" || name == "COLUMNS") && dialect_policy().terminal_parameters;
 }
 inline bool is_zsh_id(std::string_view name) {
-    return (name == "UID" || name == "EUID" || name == "GID" || name == "EGID") && is_zsh_mode();
+    return (name == "UID" || name == "EUID" || name == "GID" || name == "EGID") && dialect_policy().group_parameters;
 }
-
-bool is_readonly_zsh_module_parameter(std::string_view name);
 
 inline bool is_readonly_dialect_variable(std::string_view name) {
     const auto& policy = dialect_policy();
@@ -197,10 +196,10 @@ inline bool is_readonly_dialect_variable(std::string_view name) {
            (policy.zsh_dynamic_vars &&
             (name == "GID" || name == "EGID" || name == "ZSH_SUBSHELL" || name == "status" ||
              name == "ARGC" || name == "HISTCMD" || name == "zsh_eval_context" ||
-             name == "ZSH_EVAL_CONTEXT" || is_readonly_zsh_module_parameter(name))) ||
+             name == "ZSH_EVAL_CONTEXT" || (active_profile().readonly_parameter && active_profile().readonly_parameter(name)))) ||
            ((name == "SHELLOPTS" || name == "BASHOPTS" || name == "BASH_VERSINFO") &&
             policy.bash_dynamic_vars) ||
-           (name == "PPID" && is_bash_mode());
+           (name == "PPID" && dialect_policy().readonly_ppid);
 }
 
 }  // namespace config

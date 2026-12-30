@@ -512,7 +512,7 @@ void test_derived_profiles() {
 
     bash.grammar.here_string = false;
     bash.enable({ShellOption::Autocd});
-    expect(bash.policy.runtime == config::DialectRuntime::Bash &&
+    expect(bash.policy.assignment_tilde &&
                bash.option_default(ShellOption::Progcomp) &&
                bash.option_default(ShellOption::Autocd),
            "A Bash derivative can add an option to the inherited defaults");

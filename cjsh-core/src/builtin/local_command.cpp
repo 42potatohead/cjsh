@@ -59,7 +59,7 @@ int local_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     auto* interpreter = shell->get_interpreter();
-    if (interpreter == nullptr || (!config::is_zsh_mode() && !interpreter->in_function_scope())) {
+    if (interpreter == nullptr || (!config::dialect_policy().top_level_local && !interpreter->in_function_scope())) {
         print_error({ErrorType::RUNTIME_ERROR, "local", "not available outside of functions", {}});
         return 1;
     }

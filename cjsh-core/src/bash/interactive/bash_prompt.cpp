@@ -1,5 +1,5 @@
 /*
-  bash_commands.h
+  bash_prompt.cpp
 
   This file is part of cjsh, CJ's Shell
 
@@ -26,24 +26,32 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_BASH_BUILTIN_BASH_COMMANDS_H
-#define CJSH_CORE_SRC_BASH_BUILTIN_BASH_COMMANDS_H
+#include "bash_dialect.h"
 
+#include <optional>
 #include <string>
-#include <vector>
 
-class Built_ins;
-class Shell;
+#include "interpreter.h"
+#include "parser_utils.h"
+#include "pipeline_status_utils.h"
+#include "shell.h"
+#include "shell_env.h"
 
-int bind_command(const std::vector<std::string>& args, Shell* shell);
-int caller_command(const std::vector<std::string>& args, Shell* shell);
-int compgen_command(const std::vector<std::string>& args, Shell* shell);
-int complete_command(const std::vector<std::string>& args, Shell* shell);
-int compopt_command(const std::vector<std::string>& args, Shell* shell);
-int enable_command(const std::vector<std::string>& args, Built_ins* builtins);
-int let_command(const std::vector<std::string>& args, Shell* shell);
-int logout_command(const std::vector<std::string>& args);
-int mapfile_command(const std::vector<std::string>& args, Shell* shell);
-int shopt_command(const std::vector<std::string>& args, Shell* shell);
+namespace config {
 
-#endif  // CJSH_CORE_SRC_BASH_BUILTIN_BASH_COMMANDS_H
+std::optional<std::string> bash_prompt_callback(const std::string& text) {
+    // Only accept a complete function call. Never parse a rendered path as shell code.
+    if (!config::secure_mode && shell &&
+        shell->get_shell_option(ShellOption::Promptvars) && text.size() > 3 &&
+        text.compare(0, 2, "$(") == 0 && text.back() == ')') {
+        const auto name = text.substr(2, text.size() - 3);
+        auto* interpreter = shell->get_interpreter();
+        if (is_valid_identifier(name) && interpreter && interpreter->has_function(name)) {
+            const pipeline_status_utils::ScopedStatus saved_status;
+            return interpreter->expand_substitutions(text);
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace config

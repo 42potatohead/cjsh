@@ -35,7 +35,7 @@
 #include <utility>
 #include <vector>
 
-#include "bash_commands.h"
+#include "extension_commands.h"
 #include "builtin_help.h"
 #include "compspec.h"
 #include "error_out.h"
@@ -49,14 +49,14 @@ void remove_item(std::vector<std::string>& items, std::string_view value) {
 void print_compopt_line(const std::vector<std::string>& options, const std::string& target,
                         const char* special_flag = nullptr) {
     std::cout << "compopt";
-    for (const char* name : bash_completion::kCompOptNames) {
+    for (const char* name : programmable_completion::kCompOptNames) {
         const bool enabled = std::find(options.begin(), options.end(), name) != options.end();
         std::cout << (enabled ? " -o " : " +o ") << name;
     }
     if (special_flag != nullptr) {
         std::cout << ' ' << special_flag;
     } else if (!target.empty()) {
-        std::cout << ' ' << bash_completion::quote_operand(target);
+        std::cout << ' ' << programmable_completion::quote_operand(target);
     }
     std::cout << '\n';
 }
@@ -110,7 +110,7 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
                                  {}});
                     return 2;
                 }
-                if (!bash_completion::is_valid_compopt_name(value)) {
+                if (!programmable_completion::is_valid_compopt_name(value)) {
                     print_error({ErrorType::INVALID_ARGUMENT,
                                  "compopt",
                                  value + ": invalid option name",
@@ -141,7 +141,7 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
         ++i;
     }
 
-    bash_completion::keep_first_special_flag(default_flag, empty_flag, initial_flag);
+    programmable_completion::keep_first_special_flag(default_flag, empty_flag, initial_flag);
     if (default_flag || empty_flag || initial_flag) {
         operands.clear();
     }
@@ -149,7 +149,7 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
     auto apply_changes = [&](std::vector<std::string>& opts) {
         for (const auto& [enable, name] : changes) {
             if (enable) {
-                (void)bash_completion::add_unique_item(opts, name);
+                (void)programmable_completion::add_unique_item(opts, name);
             } else {
                 remove_item(opts, name);
             }
@@ -157,7 +157,7 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
     };
 
     if (!default_flag && !empty_flag && !initial_flag && operands.empty()) {
-        auto* active = bash_completion::active_completion_options();
+        auto* active = programmable_completion::active_completion_options();
         if (active == nullptr || active->options == nullptr) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "compopt",
@@ -173,10 +173,10 @@ int compopt_command(const std::vector<std::string>& args, Shell*) {
         return 0;
     }
 
-    auto& reg = bash_completion::completion_registry();
+    auto& reg = programmable_completion::completion_registry();
     int status = 0;
 
-    auto handle_special = [&](std::optional<bash_completion::CompSpec>& slot, const char* flag) {
+    auto handle_special = [&](std::optional<programmable_completion::CompSpec>& slot, const char* flag) {
         if (!slot.has_value()) {
             print_error({ErrorType::INVALID_ARGUMENT,
                          "compopt",

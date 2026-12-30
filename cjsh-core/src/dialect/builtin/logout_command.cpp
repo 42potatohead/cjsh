@@ -1,5 +1,5 @@
 /*
-  let_command.cpp
+  logout_command.cpp
 
   This file is part of cjsh, CJ's Shell
 
@@ -26,42 +26,22 @@
   SOFTWARE.
 */
 
-#include <cstddef>
 #include <string>
 #include <vector>
 
-#include "arithmetic_evaluator.h"
-#include "bash_commands.h"
+#include "extension_commands.h"
 #include "builtin_help.h"
 #include "error_out.h"
-#include "interpreter.h"
-#include "shell.h"
+#include "exit_command.h"
+#include "shell_env.h"
 
-int let_command(const std::vector<std::string>& args, Shell* shell) {
-    if (builtin_handle_help(
-            args, {"Usage: let ARG [ARG ...]", "Evaluate arithmetic expressions.",
-                   "Returns 0 if the last expression evaluates to non-zero, otherwise 1."})) {
+int logout_command(const std::vector<std::string>& args) {
+    if (builtin_handle_help(args, {"Usage: logout [N]", "Exit a login shell."})) {
         return 0;
     }
-
-    size_t start = 1;
-    if (start < args.size() && args[start] == "--") {
-        ++start;
-    }
-    if (start >= args.size()) {
-        print_error({ErrorType::INVALID_ARGUMENT, "let", "expression expected", {}});
+    if (!config::login_mode) {
+        print_error({ErrorType::INVALID_ARGUMENT, "logout", "not login shell: use `exit'", {}});
         return 1;
     }
-
-    auto* interpreter = shell->get_interpreter();
-    long long last_value = 0;
-    for (size_t i = start; i < args.size(); ++i) {
-        try {
-            last_value = interpreter->evaluate_arithmetic_expression(args[i]);
-        } catch (const ArithmeticError& e) {
-            print_error({ErrorType::INVALID_ARGUMENT, "let", std::string(e.what()), {}});
-            return 1;
-        }
-    }
-    return last_value == 0 ? 1 : 0;
+    return exit_command(args);
 }

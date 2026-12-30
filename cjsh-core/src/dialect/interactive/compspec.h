@@ -26,8 +26,8 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_BASH_INTERACTIVE_COMPSPEC_H
-#define CJSH_CORE_SRC_BASH_INTERACTIVE_COMPSPEC_H
+#ifndef CJSH_CORE_SRC_DIALECT_INTERACTIVE_COMPSPEC_H
+#define CJSH_CORE_SRC_DIALECT_INTERACTIVE_COMPSPEC_H
 
 #include <array>
 #include <map>
@@ -41,7 +41,7 @@
 
 class Shell;
 
-namespace bash_completion {
+namespace programmable_completion {
 
 inline constexpr std::array<const char*, 9> kCompOptNames = {
     "bashdefault", "default", "dirnames", "filenames", "fullquote",
@@ -113,6 +113,6 @@ int generate_completions_from_spec(CompSpec& spec, const std::string& word,
                                    const std::string& cmd_name, const std::string& prev_word,
                                    Shell& shell, bool from_editor, std::vector<std::string>& out);
 
-}  // namespace bash_completion
+}  // namespace programmable_completion
 
-#endif  // CJSH_CORE_SRC_BASH_INTERACTIVE_COMPSPEC_H
+#endif  // CJSH_CORE_SRC_DIALECT_INTERACTIVE_COMPSPEC_H

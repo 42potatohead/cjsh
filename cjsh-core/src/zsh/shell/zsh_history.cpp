@@ -675,3 +675,7 @@ std::optional<int> ZshHistory::command(const std::vector<std::string>& args, She
     }
     return owner.execute(commands);
 }
+
+std::unique_ptr<DialectHistory> config::make_zsh_history() {
+    return std::make_unique<ZshHistory>();
+}

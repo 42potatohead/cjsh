@@ -130,3 +130,8 @@ std::string visible(std::string_view text, bool quoted) {
 }
 
 }  // namespace zsh_text
+
+config::CharacterWidth config::zsh_character_width(std::string_view text) {
+    const auto ch = zsh_text::next(text, shell && shell->get_shell_option(ShellOption::Multibyte));
+    return {ch.length, ch.printable};
+}

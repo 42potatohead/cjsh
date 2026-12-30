@@ -283,10 +283,10 @@ bool config::is_readonly_zsh_module_parameter(std::string_view name) {
     if (!shell || !shell->get_interpreter()) {
         return false;
     }
-    const auto kind = shell->zsh.modules.parameter(name, false);
+    const auto kind = zsh_modules(*shell).parameter(name, false);
     return (kind == Kind::ReadonlyAssociation || kind == Kind::ReadonlyArray ||
-            (kind == Kind::Autoload && is_zsh_trace_array(name)) ||
-            shell->zsh.modules.provides_time(name)) &&
+            (kind == Kind::Autoload && is_command_trace_array(name)) ||
+            zsh_modules(*shell).provides_time(name)) &&
            !shell->get_interpreter()->get_variable_manager().is_local_variable(std::string(name));
 }
 
@@ -313,7 +313,7 @@ int ZshModules::command(const std::vector<std::string>& args, Shell& owner) {
         if (feature.substr(0, 2) == "p:" && !features.count(feature)) {
             const std::string name(feature.substr(2));
             const auto& variables = owner.get_interpreter()->get_variable_manager();
-            if (variables.has_zsh_parameter_binding(name)) {
+            if (variables.has_parameter_binding(name)) {
                 module_error(name + ": parameter already exists");
                 result = 2;
                 return;
@@ -425,4 +425,12 @@ int ZshModules::command(const std::vector<std::string>& args, Shell& owner) {
         }
     }
     return result;
+}
+
+std::unique_ptr<DialectModules> config::make_zsh_modules() {
+    return std::make_unique<ZshModules>();
+}
+
+ZshModules& zsh_modules(Shell& owner) {
+    return static_cast<ZshModules&>(owner.module_sets.get(config::make_zsh_modules));
 }

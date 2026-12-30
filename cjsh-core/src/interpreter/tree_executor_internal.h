@@ -343,18 +343,7 @@ std::vector<std::string> array_values(const VariableManager& variables, const Ar
 
 inline constexpr std::string_view kZshPatternCharacters = "*?[]()|\\#~^<>";
 
-std::string expand_zsh_associative_key(std::string_view source_key, std::string expanded_key);
-std::string_view zsh_search_flags(std::string_view key);
-std::vector<std::string> zsh_search(const VariableManager& variables, const PatternMatcher& matcher,
-                                    const ArrayFields& array, std::string_view key,
-                                    std::optional<size_t>* position = nullptr,
-                                    const std::vector<std::string>* nested = nullptr,
-                                    bool nested_array = false);
-bool is_zsh_modifier(std::string_view operation);
 std::optional<std::string> zsh_equals_expansion(std::string_view value, bool delimited = false);
-size_t zsh_word_count(const ArrayFields& array, const std::vector<std::string>& values);
-void set_zsh_array_flags(ArrayFields& array, std::string_view flags, bool associative);
-void apply_zsh_array_flags(const ArrayFields& array, std::vector<std::string>& values, bool quoted);
 
 // Zsh treats &! and &| as the same background operator.
 inline std::string_view background_terminator(const syntax::ListItem& item,

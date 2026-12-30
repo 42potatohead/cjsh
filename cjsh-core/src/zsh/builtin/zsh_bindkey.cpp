@@ -43,6 +43,7 @@
 
 #include "error_out.h"
 #include "shell.h"
+#include "zsh_modules.h"
 #include "shell_env.h"
 
 namespace {
@@ -519,7 +520,7 @@ void ZshEditor::list_keys(const Keymap& map, const std::string& name, bool comma
 }
 
 int ZshEditor::bindkey(const std::vector<std::string>& args, Shell& owner) {
-    owner.zsh.modules.load_editor();
+    zsh_modules(owner).load_editor();
     if (maps.empty()) {
         reset_maps();
     }

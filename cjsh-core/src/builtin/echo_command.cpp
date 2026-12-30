@@ -126,7 +126,7 @@ bool parse_hex_byte(std::string_view text, size_t& i, unsigned int& value) {
 }  // namespace
 
 bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
-    const bool zsh_print = print && config::is_zsh_mode();
+    const bool zsh_print = print && config::dialect_policy().echo_escapes;
 
     size_t i = 0;
     while (i < input.length()) {
@@ -158,7 +158,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                 break;
             case 'E':
                 out +=
-                    config::is_posix_mode() || (!print && config::is_zsh_mode()) ? "\\E" : "\x1B";
+                    config::is_posix_mode() || (!print && config::dialect_policy().echo_escapes) ? "\\E" : "\x1B";
                 break;
             case 'f':
                 out += '\f';
@@ -179,7 +179,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                 unsigned int value = 0;
                 if (parse_hex_byte(input, i, value)) {
                     out += static_cast<char>(static_cast<unsigned char>(value));
-                } else if (config::is_zsh_mode()) {
+                } else if (config::dialect_policy().echo_escapes) {
                     out += '\0';
                 } else {
                     out += "\\x";
@@ -197,7 +197,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
                     codepoint = codepoint * 16U + static_cast<uint32_t>(from_hex_digit(input[i]));
                     ++digits;
                 }
-                if (digits == 0 && !config::is_zsh_mode()) {
+                if (digits == 0 && !config::dialect_policy().echo_escapes) {
                     out += '\\';
                     out += static_cast<char>(c);
                 } else {
@@ -207,7 +207,7 @@ bool append_echo_escapes(std::string& out, std::string_view input, bool print) {
             }
             case '0': {
                 unsigned int value = 0;
-                if (!print && config::is_zsh_mode()) {
+                if (!print && config::dialect_policy().echo_escapes) {
                     // Zsh accepts a sign or an x prefix in the three bytes after \0.
                     const size_t begin = i;
                     if (i + 1 < input.size() && input[i + 1] == 'x') {
@@ -279,7 +279,7 @@ std::string format_echo(const std::vector<std::string>& args) {
     }
     static const std::string kPosixlyCorrect = "POSIXLY_CORRECT";
     bool append_newline = true;
-    bool interpret_escapes = config::is_zsh_mode();
+    bool interpret_escapes = config::dialect_policy().echo_escapes;
     bool posixly_correct = cjsh_env::shell_variable_is_set(kPosixlyCorrect);
     if (shell && shell->get_shell_option(ShellOption::XpgEcho)) {
         interpret_escapes = true;
@@ -397,15 +397,15 @@ int print_command(const std::vector<std::string>& args) {
     }
     const auto output = [&](const std::string& text) {
         if (destination == 'z') {
-            shell->zsh.editor.push(text, text.size());
+            shell->dialect_editor().push(text, text.size());
             return 0;
         }
         if (destination == 's') {
-            shell->zsh.history.add(text, std::move(words));
+            shell->dialect_history().add(text, std::move(words));
             return 0;
         }
         if (destination == 'S') {
-            shell->zsh.history.add(text);
+            shell->dialect_history().add(text);
             return 0;
         }
         if (fd == STDOUT_FILENO) {
@@ -430,7 +430,7 @@ int print_command(const std::vector<std::string>& args) {
             return output(out);
         }
         if (expand_prompt) {
-            out.replace(begin, std::string::npos, prompt::decode_zsh_prompt(out.substr(begin)));
+            out.replace(begin, std::string::npos, config::active_profile().decode_prompt(out.substr(begin),true));
         }
         if (destination == 's') {
             words.push_back(out.substr(begin));

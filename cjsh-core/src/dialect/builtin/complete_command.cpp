@@ -31,7 +31,7 @@
 #include <string>
 #include <vector>
 
-#include "bash_commands.h"
+#include "extension_commands.h"
 #include "builtin_help.h"
 #include "compspec.h"
 #include "error_out.h"
@@ -39,16 +39,16 @@
 
 namespace {
 
-std::string format_compspec(const bash_completion::CompSpec& spec, const std::string& target,
+std::string format_compspec(const programmable_completion::CompSpec& spec, const std::string& target,
                             const char* special_flag = nullptr) {
     std::string line = "complete";
-    for (const char* opt : bash_completion::kCompOptNames) {
+    for (const char* opt : programmable_completion::kCompOptNames) {
         if (std::find(spec.options.begin(), spec.options.end(), opt) != spec.options.end()) {
             line.append(" -o ");
             line.append(opt);
         }
     }
-    for (const auto& [name, flag] : bash_completion::kActions) {
+    for (const auto& [name, flag] : programmable_completion::kActions) {
         if (std::find(spec.actions.begin(), spec.actions.end(), name) == spec.actions.end()) {
             continue;
         }
@@ -60,27 +60,27 @@ std::string format_compspec(const bash_completion::CompSpec& spec, const std::st
     }
     if (!spec.glob_pattern.empty()) {
         line.append(" -G ");
-        line.append(bash_completion::shell_quote_arg(spec.glob_pattern));
+        line.append(programmable_completion::shell_quote_arg(spec.glob_pattern));
     }
     if (!spec.wordlist.empty()) {
         line.append(" -W ");
-        line.append(bash_completion::shell_quote_arg(spec.wordlist));
+        line.append(programmable_completion::shell_quote_arg(spec.wordlist));
     }
     if (!spec.prefix.empty()) {
         line.append(" -P ");
-        line.append(bash_completion::shell_quote_arg(spec.prefix));
+        line.append(programmable_completion::shell_quote_arg(spec.prefix));
     }
     if (!spec.suffix.empty()) {
         line.append(" -S ");
-        line.append(bash_completion::shell_quote_arg(spec.suffix));
+        line.append(programmable_completion::shell_quote_arg(spec.suffix));
     }
     if (!spec.filter_pattern.empty()) {
         line.append(" -X ");
-        line.append(bash_completion::shell_quote_arg(spec.filter_pattern));
+        line.append(programmable_completion::shell_quote_arg(spec.filter_pattern));
     }
     if (!spec.command_string.empty()) {
         line.append(" -C ");
-        line.append(bash_completion::shell_quote_arg(spec.command_string));
+        line.append(programmable_completion::shell_quote_arg(spec.command_string));
     }
     if (!spec.function_name.empty()) {
         line.append(" -F ");
@@ -91,7 +91,7 @@ std::string format_compspec(const bash_completion::CompSpec& spec, const std::st
         line.append(special_flag);
     } else if (!target.empty()) {
         line.push_back(' ');
-        line.append(bash_completion::quote_operand(target));
+        line.append(programmable_completion::quote_operand(target));
     }
     return line;
 }
@@ -108,12 +108,12 @@ int complete_command(const std::vector<std::string>& args, Shell*) {
         return 0;
     }
 
-    bash_completion::ParsedCompArgs parsed;
-    if (!bash_completion::parse_comp_args(args, true, "complete", parsed)) {
+    programmable_completion::ParsedCompArgs parsed;
+    if (!programmable_completion::parse_comp_args(args, true, "complete", parsed)) {
         return 2;
     }
 
-    auto& reg = bash_completion::completion_registry();
+    auto& reg = programmable_completion::completion_registry();
 
     if (parsed.remove_mode && !parsed.print_mode) {
         int status = 0;

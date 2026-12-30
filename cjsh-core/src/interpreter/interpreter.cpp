@@ -236,7 +236,7 @@ int ShellScriptInterpreter::stop_failed_expansion(int status) {
         list_abort_ = true;
         input_stop_depth = active_input_depth_;
         // In Zsh, eval and source report their own status only in the process that read the input.
-        if (config::is_zsh_mode() && input_pid_ == getpid()) {
+        if (config::dialect_policy().source_error_context && input_pid_ == getpid()) {
             return input_from_file_ ? 126 : 1;
         }
         return status;
@@ -259,7 +259,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             break;
         case InterpreterError::Kind::Nounset:
         case InterpreterError::Kind::Parameter:
-            if (config::is_zsh_mode() && kind == InterpreterError::Kind::Nounset) {
+            if (config::dialect_policy().stop_failed_expansion && kind == InterpreterError::Kind::Nounset) {
                 status = stop_failed_expansion();
                 break;
             }
@@ -276,7 +276,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             break;
         case InterpreterError::Kind::Arithmetic:
             is_arithmetic = true;
-            if (config::is_zsh_mode()) {
+            if (config::dialect_policy().stop_failed_expansion) {
                 status = stop_failed_expansion();
                 break;
             }
@@ -291,9 +291,9 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
             break;
         case InterpreterError::Kind::GlobNoMatch:
             status = 1;
-            if (config::is_bash_mode()) {
+            if (config::dialect_policy().assignment_failure_aborts_list) {
                 list_abort_ = true;
-            } else if (config::is_zsh_mode()) {
+            } else if (config::dialect_policy().stop_failed_expansion) {
                 status = stop_failed_expansion();
             }
             break;
@@ -310,7 +310,7 @@ int ShellScriptInterpreter::handle_runtime_exception(const std::runtime_error& e
 }
 
 ShellScriptInterpreter::ShellScriptInterpreter() : parser(nullptr) {
-    if (config::is_zsh_mode()) {
+    if (config::active_profile().initialize_environment) {
         variable_manager.set_variable_attribute("KEYTIMEOUT", VariableManager::AttrInteger, true,
                                                 false, true);
     }
@@ -455,9 +455,9 @@ int ShellScriptInterpreter::execute_function_call(
                                InterpreterError::Kind::Nesting);
     }
 
-    if (!function.second->autoload_flags.empty()) {
+    if (function.second->loader) {
         const std::string name = function.first;
-        if (!load_zsh_function(name, parameters)) {
+        if (!load_function(name, parameters)) {
             return set_last_status(1);
         }
         return execute_function_call(*functions.find(name), std::move(parameters));
@@ -469,12 +469,14 @@ int ShellScriptInterpreter::execute_function_call(
     if (function_definition->sticky_dialect) {
         sticky_dialect_scope.emplace(function_definition->sticky_dialect, true);
     }
-    std::optional<ZshState::TraceScope> trace;
-    std::optional<Shell::ZshOptionScope> zsh_options;
-    std::optional<ZshTrapScope> zsh_traps;
-    if (config::is_zsh_mode()) {
-        trace.emplace(shell->zsh.trace, ZshState::Trace{});
-        zsh_options.emplace(*shell, function_definition->emulation);
+    std::optional<DialectState::TraceScope> trace;
+    std::optional<Shell::EmulationScope> zsh_options;
+    std::optional<LocalTrapScope> zsh_traps;
+    if (config::dialect_policy().scoped_traps) {
+        trace.emplace(shell->dialect_state.trace, DialectState::Trace{});
+        if (config::active_profile().options) {
+            zsh_options.emplace(*shell, function_definition->emulation);
+        }
         if (function_definition->traced) {
             shell->set_shell_option(ShellOption::Xtrace, true);
         }
@@ -491,7 +493,7 @@ int ShellScriptInterpreter::execute_function_call(
     } restore_loop_depth{loop_depth, std::exchange(loop_depth, 0)};
 
     variable_manager.push_scope();
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().local_getopts) {
         variable_manager.set_local_variable("OPTIND", "1");
         (void)cjsh_env::set_shell_variable_value("GETOPTS_POS", "1");
     }
@@ -501,7 +503,7 @@ int ShellScriptInterpreter::execute_function_call(
             ? function_definition->defined_source
             : (!error_source.empty() ? error_source : variable_manager.get_variable_value("0"));
     push_call_frame(function.first, call_source, ActiveLineScope::current_line());
-    const ZshEvaluation evaluation(
+    const DialectEvaluation evaluation(
         "shfunc", function.first, function_definition->defined_source,
         function_definition->tree_line + 1 - function_definition->header_lines);
     struct PopCallFrame {
@@ -518,17 +520,17 @@ int ShellScriptInterpreter::execute_function_call(
     {
         const flags::ScopedParameterZero parameter_zero(
             function.first,
-            (config::is_zsh_mode() && shell->get_shell_option(ShellOption::FunctionArgZero)));
+            (config::dialect_policy().function_arg_zero && shell->get_shell_option(ShellOption::FunctionArgZero)));
         flags::ScopedPositionalParameters positional_params(std::move(parameters));
         const auto& definition = *function_definition;
         const auto& tree = *definition.tree_list;
         const auto& body = tree.items.front().and_or.pipelines.front().commands.front();
         // The braces that define a Zsh function do not run an extra DEBUG trap.
-        const bool group = config::is_zsh_mode() && body.kind == syntax::CommandKind::Group &&
+        const bool group = config::dialect_policy().multiline_functions && body.kind == syntax::CommandKind::Group &&
                            body.lists.size() == 1 && body.redirections.empty();
         exit_code = execute_tree_list(
             group ? body.lists.front() : tree, *definition.tree_source, 0,
-            config::is_zsh_mode() ? definition.header_lines : definition.tree_line);
+            config::dialect_policy().function_relative_lines ? definition.header_lines : definition.tree_line);
 
         if (auto returned = control_flow.consume_return()) {
             exit_code = *returned;
@@ -564,11 +566,11 @@ int ShellScriptInterpreter::assign_array_values(
     bool append, bool external_prefix) {
     const int status = pending_assignment_exit_status.value_or(0);
     pending_assignment_exit_status.reset();
-    const bool subscript = config::is_zsh_mode() && name.find('[') != std::string::npos;
+    const bool subscript = config::dialect_policy().dense_arrays && name.find('[') != std::string::npos;
     if (!readonly_manager_can_assign(name, "assignment") ||
         (subscript &&
          !readonly_manager_can_assign(variable_manager.write_target_name(name), "assignment"))) {
-        list_abort_ = list_abort_ || config::is_bash_mode();
+        list_abort_ = list_abort_ || config::dialect_policy().assignment_failure_aborts_list;
         return external_prefix ? 1 : cjsh_env::readonly_assignment_exit();
     }
     if (!subscript && !is_valid_identifier(name) && !config::is_zsh_positional(name)) {
@@ -641,7 +643,7 @@ int ShellScriptInterpreter::dispatch_arguments(Command command) {
     if (command.login_name) {
         return run_pipeline({std::move(command)});
     }
-    if (command.zsh_trace && !command.traced) {
+    if (command.command_trace && !command.traced) {
         shell->trace_command(command);
         command.traced = true;
     }
@@ -721,7 +723,7 @@ int ShellScriptInterpreter::with_tree_command(size_t line, cjsh::FunctionRef<int
 // wire arithmetic reads and writes to live variable scope. assignments update an
 // existing local binding first; POSIX readonly failures become expansion errors.
 std::string ShellScriptInterpreter::format_decimal(double value, bool fixed, int precision) {
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().floating_arithmetic;
     if (std::isnan(value)) {
         return zsh ? "NaN" : "nan";
     }
@@ -916,12 +918,12 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
     };
 
     ArithmeticEvaluator evaluator(this, read_var, write_var, resolve_target);
-    if (!config::is_zsh_mode()) {
+    if (!config::dialect_policy().floating_arithmetic) {
         return evaluator.evaluate(expr);
     }
     ArithmeticEvaluator::FloatingPoint floating;
     if (shell) {
-        floating.modules = &shell->zsh.modules;
+        floating.modules = &shell->dialect_modules();
         floating.variables = &variable_manager;
     }
     floating.read = [this](std::string_view name, std::optional<double>& number) {
@@ -932,7 +934,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         if (readonly_manager_is(target)) {
             throw ArithmeticError(target + ": readonly variable");
         }
-        if (config::is_zsh_mode() && is_valid_identifier(target) &&
+        if (config::dialect_policy().floating_arithmetic && is_valid_identifier(target) &&
             !variable_manager.variable_is_set(target)) {
             variable_manager.set_variable_attribute(target, VariableManager::AttrFloat, true,
                                                     variable_manager.is_local_variable(target),
@@ -1109,7 +1111,7 @@ std::pair<long long, long long> ShellScriptInterpreter::zsh_subscript(
 
 bool ShellScriptInterpreter::match_pattern(const std::string& text, const std::string& pattern,
                                            bool top_level_alternatives) {
-    if (!config::is_zsh_mode() || pattern.find("(#") == std::string::npos) {
+    if (!config::dialect_policy().extended_patterns || pattern.find("(#") == std::string::npos) {
         return pattern_matcher.matches_pattern(text, pattern, top_level_alternatives);
     }
     PatternMatcher::Captures captures;
@@ -1272,7 +1274,7 @@ std::string ShellScriptInterpreter::expand_parameter_expression(
         const std::string_view operation = std::string_view(param_expr).substr(name_end);
         const size_t subscript = parameter_name.rfind('[');
         const bool zsh_star_transform =
-            config::is_zsh_mode() && subscript != std::string_view::npos &&
+            config::active_profile().expansion && subscript != std::string_view::npos &&
             parameter_name.substr(subscript) == "[*]" &&
             is_valid_identifier(parameter_name.substr(0, subscript)) && !operation.empty() &&
             std::string_view("#%/").find(operation.front()) != std::string_view::npos;
@@ -1309,7 +1311,7 @@ std::string ShellScriptInterpreter::function_location(const std::string& name) c
                : std::to_string(it->second->tree_line + 1) + ' ' + it->second->defined_source;
 }
 
-bool ShellScriptInterpreter::set_zsh_function(const std::string& name, const std::string& body) {
+bool ShellScriptInterpreter::set_function_body(const std::string& name, const std::string& body) {
     // Parse a definition without evaluating text outside the function body.
     const std::string source = "fn() {\n" + body + "\n}";
     try {
@@ -1414,11 +1416,11 @@ std::optional<std::string> ShellScriptInterpreter::get_function_definition_text(
     }
     const auto& body = it->second->tree_list->items.front().and_or.pipelines.front().commands;
     return syntax::print_function(
-        config::is_zsh_mode() ? cjsh_env::quote_reusable_value(name) : name, body.front(),
+        config::dialect_policy().quote_function_names ? cjsh_env::quote_reusable_value(name) : name, body.front(),
         *it->second->tree_source, it->second->traced);
 }
 
-std::optional<std::string> ShellScriptInterpreter::zsh_function_body(
+std::optional<std::string> ShellScriptInterpreter::function_body(
     const std::string& name) const {
     const auto it = functions.find(name);
     if (it == functions.end() || !it->second || !it->second->tree_source) {

@@ -35,7 +35,7 @@
 #include <string_view>
 #include <vector>
 
-#include "bash_commands.h"
+#include "extension_commands.h"
 #include "builtin_help.h"
 #include "shell.h"
 #include "shell_dialect.h"
@@ -119,7 +119,7 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
                 selected.push_back({descriptor.name, descriptor.option, false});
             }
         }
-        if (set_options) {
+        if (set_options && config::posix_selector) {
             const bool posix_enabled = config::is_posix_mode();
             if (!change || posix_enabled == *change) {
                 selected.push_back({"posix", std::nullopt, true});
@@ -129,7 +129,7 @@ int shopt_command(const std::vector<std::string>& args, Shell* shell) {
                   [](const auto& a, const auto& b) { return a.name < b.name; });
     } else {
         for (size_t i = first; i < args.size(); ++i) {
-            if (set_options && args[i] == "posix") {
+            if (set_options && config::posix_selector && args[i] == "posix") {
                 selected.push_back({"posix", std::nullopt, true});
                 continue;
             }

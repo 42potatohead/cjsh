@@ -201,7 +201,7 @@ class ZshPrompt {
             case 'g':
                 return static_cast<int>(getegid()) == count;
             case 'e':
-                return static_cast<int>(shell->zsh.evaluations.size()) >= count;
+                return static_cast<int>(shell->dialect_state.evaluations.size()) >= count;
             case 'j':
                 return static_cast<int>(JobManager::instance().get_all_jobs().size()) >= count;
             case 'V':
@@ -308,12 +308,12 @@ class ZshPrompt {
                 output += cjsh_env::get_shell_variable_value("SHLVL");
                 break;
             case 'e':
-                output += std::to_string(shell->zsh.evaluations.size());
+                output += std::to_string(shell->dialect_state.evaluations.size());
                 break;
             case 'x':
             case 'N': {
                 std::string name;
-                for (auto it = shell->zsh.evaluations.rbegin(); it != shell->zsh.evaluations.rend();
+                for (auto it = shell->dialect_state.evaluations.rbegin(); it != shell->dialect_state.evaluations.rend();
                      ++it) {
                     if (!it->name.empty() && (code == 'N' || it->context == "file")) {
                         name = it->name;

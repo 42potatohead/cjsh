@@ -552,6 +552,30 @@ exec {shlex.quote(real_compiler)} "$@"
         else:
             self.assertEqual(definitions["CJSH_CXX_STANDARD"], "17")
 
+    def test_dialect_sources_follow_selection(self) -> None:
+        source = self.source_dir / "cjsh-core" / "src"
+        for name in ("bash", "zsh"):
+            if not (source / name).exists():
+                continue
+            with self.subTest(name=name):
+                build_dir = self.configure_project(
+                    [*generator_args(), "-DCJSH_BUILD_TESTS=OFF", f"-DCJSH_DIALECTS={name}"]
+                )
+                entries = load_compile_commands_entries(build_dir)
+                sources = [Path(str(entry["file"])) for entry in entries]
+                self.assertTrue(any(path.is_relative_to(source / name) for path in sources))
+                for module in source.glob("*/*_dialect.h"):
+                    other = module.parent.name
+                    if module.stem != f"{other}_dialect" or other == name:
+                        continue
+                    self.assertFalse(any(path.is_relative_to(module.parent) for path in sources))
+                    self.assertNotIn(str(module.parent), " ".join(load_cpp_compile_arguments(build_dir)))
+
+    def test_reject_unknown_dialect(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cjsh-dialects-") as directory:
+            with self.assertRaisesRegex(AssertionError, "Unknown dialect.*missing"):
+                self.configure_project(["-DCJSH_DIALECTS=missing"], parent_dir=Path(directory))
+
     def test_metadata_isolated_to_version_command(self) -> None:
         build_dir = self.configure_project(
             [

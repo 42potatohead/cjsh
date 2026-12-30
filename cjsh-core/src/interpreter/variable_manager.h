@@ -119,7 +119,7 @@ class VariableManager {
     void declare_local_unset(const std::string& name, bool hide_special = false);
     // Declare a global scalar slot without assigning a value, keeping any existing value.
     void declare_global_unset(const std::string& name);
-    struct ZshTie {
+    struct ParameterTie {
         std::string scalar;
         std::string array;
         size_t depth;
@@ -131,26 +131,26 @@ class VariableManager {
             return special && depth == 0;
         }
     };
-    bool zsh_readonly_attribute(const std::string& name) const;
-    bool zsh_hides_special(std::string_view name) const;
-    bool zsh_parameter_local(const std::string& name) const;
-    bool declare_zsh_special(const std::string& name);
-    std::optional<ZshTie> zsh_tie(const std::string& name) const;
+    bool readonly_attribute(const std::string& name) const;
+    bool hides_special_parameter(std::string_view name) const;
+    bool parameter_local(const std::string& name) const;
+    bool declare_special_parameter(const std::string& name);
+    std::optional<ParameterTie> parameter_tie(const std::string& name) const;
     struct TiedPrefix {
-        ZshTie tie;
+        ParameterTie tie;
         IndexedArray elements;
         bool exported;
         bool scalar = false;
         bool array = false;
     };
-    void assign_tied_prefix(const ZshTie& tie, const std::string& name, const std::string& value,
+    void assign_tied_prefix(const ParameterTie& tie, const std::string& name, const std::string& value,
                             std::vector<TiedPrefix>& backups);
     void restore_tied_prefix(TiedPrefix& backup);
-    bool tie_zsh_parameters(const std::string& scalar, const std::string& array, char separator,
+    bool tie_parameters(const std::string& scalar, const std::string& array, char separator,
                             bool local, const std::optional<std::string>& value, bool array_value);
-    bool has_zsh_parameter_binding(const std::string& name) const;
-    std::string zsh_parameter_type(const std::string& name) const;
-    static std::string_view zsh_prompt_peer(std::string_view name);
+    bool has_parameter_binding(const std::string& name) const;
+    std::string parameter_type(const std::string& name) const;
+    static std::string_view prompt_peer(std::string_view name);
     bool is_declared_unset(const std::string& name, bool force_global = false) const;
     void set_variable_attribute(const std::string& name, std::uint16_t mask, bool enable,
                                 bool local_scope, bool force_global);
@@ -159,7 +159,7 @@ class VariableManager {
                              bool force_global);
     int get_float_precision(const std::string& name) const;
     DisplayState display_state(const std::string& name) const;
-    void set_zsh_format(const std::string& name, bool local, std::optional<size_t> width,
+    void set_display_format(const std::string& name, bool local, std::optional<size_t> width,
                         std::optional<int> base);
     std::string export_value(const std::string& name) const;
     std::optional<double> get_float_value(const std::string& name) const;
@@ -204,18 +204,18 @@ class VariableManager {
         std::optional<std::string> process_value;
     };
     // A builtin can change the type, scope or export of a temporary Zsh parameter.
-    class ZshCommandScope {
+    class ParameterScope {
        public:
         enum class Mode : std::uint8_t {
             Temporary,
             External,
             Persistent
         };
-        ZshCommandScope(VariableManager& owner, Mode mode) : variables(owner), mode(mode) {
+        ParameterScope(VariableManager& owner, Mode mode) : variables(owner), mode(mode) {
         }
-        ~ZshCommandScope();
-        ZshCommandScope(const ZshCommandScope&) = delete;
-        ZshCommandScope& operator=(const ZshCommandScope&) = delete;
+        ~ParameterScope();
+        ParameterScope(const ParameterScope&) = delete;
+        ParameterScope& operator=(const ParameterScope&) = delete;
         void save(const std::string& target);
         void export_parameters();
         bool is_external() const {
@@ -354,33 +354,32 @@ class VariableManager {
 
    private:
     // Depth zero denotes the global scope. Local ties stay with their declaring function.
-    bool zsh_association(const std::string& name) const;
-    const AssociativeArray* zsh_table(const std::string& name) const;
-    std::optional<std::string> zsh_table_value(const std::string& name,
+    bool module_association(const std::string& name) const;
+    const AssociativeArray* module_table(const std::string& name) const;
+    std::optional<std::string> module_table_value(const std::string& name,
                                                const std::string& key) const;
-    bool write_zsh_table(const std::string& name, const std::string& key,
+    bool write_module_table(const std::string& name, const std::string& key,
                          const std::optional<std::string>& value, bool append = false);
-    mutable AssociativeArrayMap zsh_tables_;
-    std::vector<ZshTie> zsh_ties_;
-    struct ZshSpecialArray {
+    std::vector<ParameterTie> parameter_ties_;
+    struct SpecialArray {
         IndexedArray values;
         std::optional<std::string> origin;
         bool detached = false;
     };
-    mutable std::unordered_map<std::string, ZshSpecialArray> zsh_special_arrays_;
-    std::optional<ZshTie> zsh_tie(const std::string& name, size_t frame) const;
-    IndexedArray* zsh_special_array(const std::string& name, bool writing = false) const;
+    mutable std::unordered_map<std::string, SpecialArray> special_arrays_;
+    std::optional<ParameterTie> parameter_tie(const std::string& name, size_t frame) const;
+    IndexedArray* special_array(const std::string& name, bool writing = false) const;
     bool unset_binding(const std::string& name, size_t frame);
     bool unset_global_binding(const std::string& name);
-    void save_tied_prefix(const ZshTie& tie, const std::string& name,
+    void save_tied_prefix(const ParameterTie& tie, const std::string& name,
                           std::vector<TiedPrefix>& backups);
-    void remove_zsh_tie(const ZshTie& tie);
-    void export_shadowed_tie(const ZshTie& tie, size_t frame, const IndexedArray& array) const;
+    void remove_parameter_tie(const ParameterTie& tie);
+    void export_shadowed_tie(const ParameterTie& tie, size_t frame, const IndexedArray& array) const;
     std::optional<std::string>* hidden_export(const std::string& name, size_t frame);
-    void update_tied_scalar(const ZshTie& tie, size_t frame, const IndexedArray& array);
-    IndexedArray zsh_arguments() const;
+    void update_tied_scalar(const ParameterTie& tie, size_t frame, const IndexedArray& array);
+    IndexedArray positional_array() const;
     void finish_indexed_assignment(const std::string& name, size_t frame, IndexedArray& array);
-    void assign_zsh_tie(const ZshTie& tie, size_t frame, const std::string& name,
+    void assign_parameter_tie(const ParameterTie& tie, size_t frame, const std::string& name,
                         const std::string& value, bool append);
     struct VariableLookup {
         std::string value;
@@ -447,8 +446,8 @@ class VariableManager {
         std::string value;
         config::StickyDialectPtr dialect;
     };
-    std::vector<SavedPrompt> saved_zsh_prompts_;
-    void sync_zsh_prompt(const std::string& name, const std::string& value, bool created = false);
+    std::vector<SavedPrompt> saved_prompt_peers_;
+    void sync_prompt_peer(const std::string& name, const std::string& value, bool created = false);
     void write_prompt_peer(const std::string& name, const std::string& value,
                            config::StickyDialectPtr dialect);
     std::unordered_map<std::string, config::StickyDialectPtr> prompt_var_dialects_;
@@ -481,7 +480,7 @@ class VariableManager {
                                          int* literal_base = nullptr) const;
     bool remove_zsh_array(const std::string& name, size_t frame);
     void reset_zsh_attributes(const std::string& name, size_t frame, bool keep_unique = false);
-    std::string format_zsh_value(const std::string& name, size_t frame, std::string value,
+    std::string format_display_value(const std::string& name, size_t frame, std::string value,
                                  bool padding) const;
     void store_global_scalar(const std::string& name, const std::string& stored);
     bool is_dynamic_bash_scalar(std::string_view name) const;

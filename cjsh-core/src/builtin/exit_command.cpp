@@ -72,7 +72,7 @@ int get_last_command_status() {
 }  // namespace
 
 std::optional<int> parse_status_operand(const std::string& value, bool end_of_options) {
-    if (config::is_zsh_mode()) {
+    if (config::dialect_policy().arithmetic_exit) {
         if (value.empty()) {
             return 0;
         }
@@ -143,8 +143,8 @@ int exit_command(const std::vector<std::string>& args) {
         exit_code = *status;
     }
 
-    if (config::is_zsh_mode() && !SignalHandler::shutting_down() &&
-        !JobManager::instance().confirm_zsh_exit()) {
+    if (config::active_profile().jobs && !SignalHandler::shutting_down() &&
+        !JobManager::instance().confirm_exit_with_jobs()) {
         shell->get_interpreter()->drop_line();
         return 0;
     }
@@ -158,7 +158,7 @@ int exit_command(const std::vector<std::string>& args) {
     // only stopped jobs count, as in Bash and yash.
     const bool posix = config::is_posix_mode();
     const bool should_check_confirmation =
-        !config::is_zsh_mode() && config::interactive_mode && !SignalHandler::is_forked_child() &&
+        !config::active_profile().jobs && config::interactive_mode && !SignalHandler::is_forked_child() &&
         !force_exit && !running_dash_c && !cjsh_env::startup_active() &&
         !SignalHandler::shutting_down() && !SignalHandler::executing_trap() &&
         config::exit_confirmation_mode != config::ExitConfirmationMode::Never;
@@ -237,8 +237,8 @@ int exit_command(const std::vector<std::string>& args) {
         g_last_exit_warning_command = 0;
     }
 
-    if (shell && config::is_zsh_mode()) {
-        shell->zsh.explicit_exit = true;
+    if (shell && config::dialect_policy().exit_hooks) {
+        shell->dialect_state.explicit_exit = true;
     }
     cjsh_env::request_exit();
     cjsh_env::set_exit_code(exit_code);

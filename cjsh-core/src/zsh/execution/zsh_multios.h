@@ -35,23 +35,21 @@
 #include <optional>
 #include <vector>
 
-struct Command;
-struct CommandRedirection;
+#include "dialect_redirections.h"
 
 // Preserve the order of files and pipe endpoints for each Zsh descriptor.
-class ZshMultios {
+class ZshMultios final : public DialectRedirections {
    public:
     explicit ZshMultios(const Command& command);
-    ~ZshMultios();
+    ~ZshMultios() override;
     ZshMultios(const ZshMultios&) = delete;
     ZshMultios& operator=(const ZshMultios&) = delete;
 
-    static bool enabled();
     // Return the descriptor if a redirection mixes input and output.
-    std::optional<int> before(const CommandRedirection& redirection);
-    void connect();
-    void wait(bool cancel = false);
-    void supervise_child();
+    std::optional<int> before(const CommandRedirection& redirection) override;
+    void connect() override;
+    void wait(bool cancel = false) override;
+    void supervise_child() override;
 
    private:
     struct Group {

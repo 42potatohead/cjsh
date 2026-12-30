@@ -51,6 +51,7 @@
 #include "numeric_utils.h"
 #include "pattern_matcher.h"
 #include "shell.h"
+#include "zsh_modules.h"
 #include "shell_env.h"
 #include "variable_manager.h"
 
@@ -389,7 +390,7 @@ bool add_rules(const std::string& spec, std::vector<CharacterRule>& rules) {
 }  // namespace
 
 int ZshEditor::compadd(const std::vector<std::string>& args, Shell& owner) {
-    owner.zsh.modules.load_completion();
+    zsh_modules(owner).load_completion();
     if (!completion || completion->ready) {
         return completion_error("call compadd from a completion function");
     }

@@ -46,7 +46,7 @@
 #include "shell_dialect.h"
 #include "shell_env.h"
 #include "usage.h"
-#include "zsh_options.h"
+#include "dialect_options.h"
 
 // translate the invocation into startup configuration before a Shell exists.
 // return deferred shell options, display requests, and script arguments to cjsh.cpp;
@@ -244,9 +244,9 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 const bool enable = arg[0] == '-';
                 for (std::size_t j = 1; j < arg.size(); ++j) {
                     const char flag = arg[j];
-                    const bool zsh = config::is_zsh_mode(selected_dialect);
+                    const auto* mapping = config::dialect_profile(selected_dialect).options;
 
-                    const auto mapped = zsh ? zsh_option(flag) : std::nullopt;
+                    const auto mapped = mapping ? mapping->by_flag(flag) : std::nullopt;
                     if (mapped) {
                         add_option(mapped->option, enable != mapped->inverted);
                     } else if (flag == 'c') {
@@ -290,8 +290,8 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                         std::optional<ShellOption> option;
                         if (flag == 'O') {
                             option = parse_shopt_option(operand);
-                        } else if (zsh) {
-                            if (auto entry = zsh_option(operand)) {
+                        } else if (mapping) {
+                            if (auto entry = mapping->by_name(operand)) {
                                 option = entry->option;
                                 value = enable != entry->inverted;
                             }
@@ -304,7 +304,7 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                                          "invalid shell option: " + operand,
                                          {}});
                             result.should_exit = true;
-                            result.exit_code = zsh ? 1 : 2;
+                            result.exit_code = mapping ? 1 : 2;
                             return result;
                         }
                         add_option(*option, value);
@@ -397,15 +397,14 @@ ParseResult parse_arguments(int argc, char* argv[]) {
                 config::no_system_paths = true;
                 break;
             case kOptPosix:
-                selected_dialect = config::ShellDialect::Posix;
-                break;
             case kOptDialect: {
-                auto dialect = config::parse_shell_dialect(optarg);
+                const char* name = c == kOptPosix ? "posix" : optarg;
+                auto dialect = config::parse_shell_dialect(name);
                 if (!dialect) {
                     parse_error(
                         {ErrorType::INVALID_ARGUMENT,
                          "startup",
-                         "invalid dialect: " + std::string(optarg),
+                         "invalid dialect: " + std::string(name),
                          {"Use " + config::dialect_names(config::DialectList::Suggestion)}});
                     result.should_exit = true;
                     result.exit_code = 2;

@@ -499,7 +499,7 @@ std::string resolve_explicit_command(const std::string& name,
         return name;
     }
     if (!name.empty() && name.front() != '/' && name.rfind("./", 0) != 0 &&
-        name.rfind("../", 0) != 0 && config::is_zsh_mode() && shell &&
+        name.rfind("../", 0) != 0 && config::dialect_policy().hash_paths && shell &&
         shell->get_shell_option(ShellOption::PathDirs)) {
         return scan_path_for_command(name, path ? *path : current_path_env_value());
     }
@@ -530,7 +530,7 @@ class PathHashCache {
         const bool execution = usage == CacheUsage::Execution || usage == CacheUsage::ReadOnly;
         auto it = entries_.find(name);
         if (it != entries_.end() && (hashall_enabled || !execution ||
-                                     (it->second.manually_added && !config::is_bash_mode()))) {
+                                     (it->second.manually_added && !config::dialect_policy().check_hash_option))) {
             // a valid hash keeps its selected path until invalidated or reset;
             // a missing or no-longer-executable target falls through to a fresh scan.
             if (entry_is_valid(it->second)) {
@@ -547,7 +547,7 @@ class PathHashCache {
             }
             // Like Bash without checkhash, a command runs from its remembered path, so the
             // command fails when its file is gone.
-            if (execution && config::is_bash_mode() && shell &&
+            if (execution && config::dialect_policy().check_hash_option && shell &&
                 !shell->get_shell_option(ShellOption::Checkhash)) {
                 // Let the child report the stale path when the parent probes for a spawn.
                 return usage == CacheUsage::Execution ? it->second.path : std::string{};
@@ -1267,7 +1267,7 @@ void safe_close(int fd) {
 // install a file on the target descriptor, closing only the temporary open fd.
 // restoration of an earlier target belongs to the caller's redirection scope.
 static bool protected_by_noclobber(const struct stat& file) {
-    return S_ISREG(file.st_mode) && !(file.st_size == 0 && config::is_zsh_mode() && shell &&
+    return S_ISREG(file.st_mode) && !(file.st_size == 0 && config::dialect_policy().allow_clobber_empty && shell &&
                                       shell->get_shell_option(ShellOption::ClobberEmpty));
 }
 

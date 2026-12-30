@@ -54,15 +54,15 @@ def frame(dialect):
     return dialect + "\nposix=" + ("1" if dialect == "posix" else "unset") + "\n"
 
 
-def check_transitions(check):
+def check_transitions(check, probes=PROBES):
     # The harness omits USER and LOGNAME. A container UID can lack a passwd entry.
-    for session in PROBES:
+    for session in probes:
         check("initialize shell defaults without inherited user names",
               f"{FRAME}; " + 'echo "${PWD:+cwd}:${SHLVL-unset}:${IFS+ifs}:${PS1+ps1}:${CJSH_VERSION+version}"',
               frame(session) + "cwd:1:ifs:ps1:version\n", session)
 
-    for session, target in product(PROBES, repeat=2):
-        probe, result = PROBES[target]
+    for session, target in product(probes, repeat=2):
+        probe, result = probes[target]
         body = f"{STATUS}; {probe}"
         check(f"evaluate {target}", f"cjshopt dialect eval {target} -- {quote(body)}; {RESULT}",
               f"{target}\n{result}\nrc=0\n{session}\n", session)
@@ -111,7 +111,7 @@ def check_transitions(check):
               f"{target}\n2:<a b>:<>\nrc=23\n{session}\n1:outer\n"
               f"{target}\n{result}\nrc=17\n{session}\n", session)
 
-        for inner in PROBES:
+        for inner in probes:
             nested = (f'{FRAME}; cjshopt dialect eval {inner} {quote(FRAME + "; false")}; '
                       f'echo "inner=$?"; {FRAME}')
             check(f"restore {target} after nested {inner}",
@@ -753,7 +753,40 @@ def check_definitions(check):
           f"trap - EXIT; {STATUS}", "cjsh\n")
 
 
-def main(binary):
+def check_registry(binary, enabled, check):
+    default = enabled[0]
+    flags = ["--no-config", "--no-sh-warning"]
+    actual = run(binary, flags, STATUS)
+    if actual != (0, default + "\n", ""):
+        raise AssertionError(f"wrong default dialect: {actual!r}")
+    rc, help_text, errors = run(binary, flags, "cjshopt dialect help")
+    if rc or errors:
+        raise AssertionError(f"cannot read dialect help: {errors!r}")
+    selectors = help_text.split("<", 1)[1].split(">", 1)[0].split("|")
+    for name in enabled:
+        if name not in selectors:
+            raise AssertionError(f"missing selector {name} in {selectors!r}")
+        check("select a configured dialect", STATUS, name + "\n", name)
+    for name in set(PROBES).difference(enabled):
+        if name in help_text.split() or name in selectors:
+            raise AssertionError(f"help still mentions disabled dialect {name}")
+        rc, output, errors = run(binary, [*flags, "--dialect", name], "echo unexpected")
+        if not rc or output or "invalid dialect" not in errors:
+            raise AssertionError(f"accepted disabled dialect {name}: {(rc, output, errors)!r}")
+        check("reject a disabled dialect", f"cjshopt dialect {name}; {RESULT}",
+              f"rc=2\n{default}\n", default, error="invalid dialect")
+    if ("sh" in selectors) != ("posix" in enabled):
+        raise AssertionError(f"wrong sh alias in {selectors!r}")
+    if "posix" in enabled:
+        check("resolve sh", STATUS, "posix\n", "sh")
+    else:
+        rc, output, _ = run(binary, [*flags, "--posix"], "echo unexpected")
+        if not rc or output:
+            raise AssertionError("accepted --posix without POSIX support")
+    check_transitions(check, {key: PROBES[key] for key in enabled if key in PROBES})
+
+
+def main(binary, enabled):
     total = failures = 0
     brief = Repr()
     brief.maxstring = 256
@@ -768,25 +801,27 @@ def main(binary):
             print(f"FAIL {session} {name}\n  expected {brief.repr((status, stdout, error))}"
                   f"\n  got {brief.repr(actual)}")
 
-    check_transitions(check)
-    check_control_flow(check)
-    check_builtin_forms(check)
-    check_operand_order(check)
-    check_pipeline_output(check)
-    check_operands_and_errors(check)
-    check_process_exports(check)
-    check_posixly_correct(check)
-    check_pipestatus(check)
-    check_options(check)
-    check_zsh_emulation(check)
-    check_directories(check)
-    check_zsh_blocks(check)
-    check_sticky_switch(check)
-    check_dialect_blocks(check)
-    check_definitions(check)
+    enabled = enabled or list(PROBES)
+    check_registry(binary, enabled, check)
+    if set(PROBES).issubset(enabled):
+        check_control_flow(check)
+        check_builtin_forms(check)
+        check_operand_order(check)
+        check_pipeline_output(check)
+        check_operands_and_errors(check)
+        check_process_exports(check)
+        check_posixly_correct(check)
+        check_pipestatus(check)
+        check_options(check)
+        check_zsh_emulation(check)
+        check_directories(check)
+        check_zsh_blocks(check)
+        check_sticky_switch(check)
+        check_dialect_blocks(check)
+        check_definitions(check)
     print(f"CJSH_TEST_COUNTS passed={total - failures} failed={failures} skipped=0")
     return bool(failures)
 
 
 if __name__ == "__main__":
-    sys.exit(main(str(Path(sys.argv[1]).resolve())))
+    sys.exit(main(str(Path(sys.argv[1]).resolve()), sys.argv[2:]))

@@ -65,6 +65,7 @@
 #include "exec_internal.h"
 #include "interpreter.h"
 #include "job_control.h"
+#include "dialect_jobs.h"
 #include "parser.h"
 #include "read_command.h"
 #include "shell.h"
@@ -74,7 +75,7 @@
 #include "string_utils.h"
 #include "trap_command.h"
 #include "wait_status_utils.h"
-#include "zsh_multios.h"
+#include "dialect_redirections.h"
 
 // execute prepared commands and pipelines in the appropriate process context.
 // this layer owns launch-time descriptors, child setup, and redirection scopes.
@@ -694,7 +695,7 @@ static bool exec_keeps_redirections(const std::vector<std::string>& args) {
     if (i + 1 == args.size()) {
         return true;
     }
-    return i + 2 == args.size() && args.back() == (config::is_zsh_mode() ? "-" : "--");
+    return i + 2 == args.size() && args.back() == (config::dialect_policy().login_exec ? "-" : "--");
 }
 
 // preserve parent-shell builtin effects while temporarily changing descriptors.
@@ -1020,7 +1021,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
         Command cmd = commands[0];
         if (cmd.tree_action) {
             const auto action = [&] { return cmd.tree_action(cmd); };
-            const bool persist = config::is_zsh_mode() && exec_keeps_redirections(cmd.args);
+            const bool persist = config::dialect_policy().login_exec && exec_keeps_redirections(cmd.args);
             const int status = requires_fork(cmd) ? run_with_command_redirections(
                                                         cmd, action, cmd.original_text, persist)
                                                   : action();
@@ -1155,9 +1156,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
 
         pid_t pid = -1;
 #if defined(__APPLE__) || defined(__linux__)
-        if (!(cmd.pipeline_input && ZshMultios::enabled()) && !monitor_mode &&
+        if (!(cmd.pipeline_input && uses_multiple_redirections()) && !monitor_mode &&
             !shell_is_interactive && !commands.back().background && !has_temporary_env &&
-            !cmd.zsh_trace && cmd.process_substitutions.empty() && !output_pty.has_value() &&
+            !cmd.command_trace && cmd.process_substitutions.empty() && !output_pty.has_value() &&
             !cached_exec_path.empty() && !SignalHandler::in_substitution()) {
             pid = exec_internal::spawn_external_command_with_actions(cmd.args, cached_exec_path, -1,
                                                                      -1, cmd.redirection_order);
@@ -1464,7 +1465,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 if (!is_function && !is_builtin_or_special_command(cmd.args)) {
                     // Bash pipeline children leave the parent's command table unchanged.
                     const auto path =
-                        config::is_bash_mode()
+                        config::dialect_policy().readonly_pipeline_lookup
                             ? cjsh_filesystem::resolve_executable_readonly(cmd.args[0])
                             : cjsh_filesystem::resolve_executable_for_execution(cmd.args[0]);
                     if (!path.empty()) {
@@ -1508,7 +1509,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                 wait_for_launch_and_reset_signals(launch_barrier);
                 if (!monitor_mode && commands.back().background) {
                     ignore_interrupts_in_async_list();
-                    if (config::is_zsh_mode()) {
+                    if (config::dialect_policy().detach_async_input) {
                         exec_utils::disconnect_terminal_input();
                     } else if (i == 0 && (config::is_posix_mode() ||
                                           job_utils::command_consumes_terminal_stdin(cmd))) {
@@ -1919,7 +1920,7 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     for (size_t i = 0; i < commands.size(); ++i) {
         if (i > 0) {
             pipeline_command += " | ";
-            if (config::is_zsh_mode()) {
+            if (config::active_profile().jobs) {
                 job->stage_offsets.push_back(pipeline_command.size());
             }
         }
@@ -1937,8 +1938,8 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
     if (job->background) {
         put_job_in_background(job_id);
         if (!job->suppress_notifications && prints_job_notices()) {
-            if (config::is_zsh_mode()) {
-                JobManager::instance().notify_zsh_started(*job);
+            if (config::active_profile().jobs) {
+                config::active_profile().jobs->started(*job);
             } else if (config::dialect_policy().posix_job_notices) {
                 // POSIX: the format is "[%d] %d\n". Like Bash, the process ID is the value of $!.
                 std::cerr << "[" << new_job_id << "] " << (pids.empty() ? pgid : pids.back())

@@ -35,7 +35,7 @@
 
 #include "readline_keys.h"
 
-namespace bash_readline {
+namespace readline_keys {
 
 std::string to_lower_ascii(std::string_view text) {
     std::string out;
@@ -607,4 +607,4 @@ std::vector<ic_keycode_t> decode_readline_keyseq(std::string_view raw_keyseq) {
     return keys;
 }
 
-}  // namespace bash_readline
+}  // namespace readline_keys

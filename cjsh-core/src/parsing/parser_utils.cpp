@@ -157,7 +157,7 @@ std::string decode_ansi_c_escapes(std::string_view text, bool dollar_quote) {
         }
         value += c;
     }
-    if (!config::is_zsh_mode()) {
+    if (!config::dialect_policy().typeset_attributes) {
         value.resize(std::min(value.find('\0'), value.size()));
     }
     return value;
@@ -715,7 +715,7 @@ bool parse_env_assignment(const std::string& arg, std::string& name, std::string
     }
 
     parsed_name = trim_whitespace(parsed_name);
-    if (!is_valid_identifier(parsed_name) && !(config::is_zsh_mode() && parsed_name == "0")) {
+    if (!is_valid_identifier(parsed_name) && !(config::dialect_policy().typeset_attributes && parsed_name == "0")) {
         return false;
     }
 
@@ -748,7 +748,7 @@ AssignmentOperand parse_assignment_operand(const std::string& arg, const std::st
         operand.name = arg;
     }
 
-    if (config::is_zsh_mode() && (!is_valid_identifier(assignment_target_base_name(operand.name)) ||
+    if (config::dialect_policy().typeset_attributes && (!is_valid_identifier(assignment_target_base_name(operand.name)) ||
                                   operand.name.back() == '+')) {
         throw InterpreterError(builtin + ": invalid declaration name: " + operand.name,
                                InterpreterError::Kind::InputAbort);
@@ -828,7 +828,7 @@ bool is_assignment_lhs(const std::string& lhs) {
 
 bool declaration_utility(std::string_view name) {
     return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
-           name == "readonly" || (config::is_zsh_mode() && (name == "integer" || name == "float"));
+           name == "readonly" || (config::dialect_policy().typeset_attributes && (name == "integer" || name == "float"));
 }
 
 size_t declaration_operand_prefix(std::string_view text) {

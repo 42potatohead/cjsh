@@ -26,8 +26,8 @@
   SOFTWARE.
 */
 
-#ifndef CJSH_CORE_SRC_BASH_INTERACTIVE_READLINE_KEYS_H
-#define CJSH_CORE_SRC_BASH_INTERACTIVE_READLINE_KEYS_H
+#ifndef CJSH_CORE_SRC_DIALECT_INTERACTIVE_READLINE_KEYS_H
+#define CJSH_CORE_SRC_DIALECT_INTERACTIVE_READLINE_KEYS_H
 
 #include <array>
 #include <string>
@@ -40,9 +40,9 @@ extern "C" {
 
 class Shell;
 
-bool bash_handle_readline_key(ic_keycode_t key, Shell* shell);
+bool handle_readline_key(ic_keycode_t key, Shell* shell);
 
-namespace bash_readline {
+namespace readline_keys {
 
 inline constexpr std::array<const char*, 34> kReadlineFunctions = {
     "abort",
@@ -88,6 +88,6 @@ std::string strip_matching_quotes(std::string_view text);
 std::string decode_readline_macro_bytes(std::string_view raw_macro);
 std::vector<ic_keycode_t> decode_readline_keyseq(std::string_view raw_keyseq);
 
-}  // namespace bash_readline
+}  // namespace readline_keys
 
-#endif  // CJSH_CORE_SRC_BASH_INTERACTIVE_READLINE_KEYS_H
+#endif  // CJSH_CORE_SRC_DIALECT_INTERACTIVE_READLINE_KEYS_H

@@ -54,7 +54,7 @@
 #include <utility>
 #include <vector>
 
-#include "bash/interactive/programmable_completion.h"
+#include "dialect/interactive/programmable_completion.h"
 #include "builtin.h"
 #include "builtins_completions_handler.h"
 #include "cjsh_filesystem.h"
@@ -878,7 +878,7 @@ bool add_variable_completions(ic_completion_env_t* cenv, const std::string& pref
 
 // With the option hostcomplete, complete the host name after the last @ of the word.
 void add_host_completions(ic_completion_env_t* cenv, const std::string& prefix) {
-    if (!config::is_bash_mode() || !shell || !shell->get_shell_option(ShellOption::Hostcomplete)) {
+    if (!config::dialect_policy().complete_hostnames || !shell || !shell->get_shell_option(ShellOption::Hostcomplete)) {
         return;
     }
     const size_t space = completion_utils::find_last_unquoted_space(prefix);
@@ -2202,8 +2202,8 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
     const cjsh_filesystem::ScopedInteractivePathLookup path_lookup;
     const ScopedCompletionDocumentationLookup documentation_lookup;
     const TabDocumentationBudget documentation_fetches(ic_completion_is_hint(cenv));
-    if (config::is_zsh_mode() && shell && !ic_completion_is_hint(cenv) &&
-        shell->zsh.editor.publish_completions(cenv)) {
+    if (config::active_profile().editor && shell && !ic_completion_is_hint(cenv) &&
+        shell->dialect_editor().publish_completions(cenv)) {
         return;
     }
 
@@ -2241,7 +2241,7 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
         if (!ic_completion_is_hint(cenv) && shell != nullptr) {
             const size_t cursor_offset =
                 raw_cursor >= 0 ? static_cast<size_t>(raw_cursor) : std::strlen(full_input);
-            auto prog = bash_try_programmable_completion(shell.get(), full_input, cursor_offset,
+            auto prog = try_programmable_completion(shell.get(), full_input, cursor_offset,
                                                          true, false);
             if (apply_programmable_completions(cenv, prog, full_input)) {
                 return;
@@ -2267,7 +2267,7 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
             const std::string& command_raw_prefix = command_context.current_raw_prefix;
             const std::string& command_prefix = command_context.current_prefix;
             if (!ic_completion_is_hint(cenv) && shell != nullptr) {
-                auto prog = bash_try_programmable_completion(shell.get(), command_line,
+                auto prog = try_programmable_completion(shell.get(), command_line,
                                                              command_cursor, false, true);
                 if (apply_programmable_completions(cenv, prog, current_line_prefix)) {
                     break;
@@ -2365,7 +2365,7 @@ void cjsh_default_completer(ic_completion_env_t* cenv, const char* prefix) {
             bool ends_with_space = command_context.at_word_boundary;
 
             if (!ic_completion_is_hint(cenv) && !tokens.empty() && shell != nullptr) {
-                auto prog = bash_try_programmable_completion(shell.get(), command_line,
+                auto prog = try_programmable_completion(shell.get(), command_line,
                                                              command_cursor, false, false);
                 if (apply_programmable_completions(cenv, prog, current_line_prefix)) {
                     break;

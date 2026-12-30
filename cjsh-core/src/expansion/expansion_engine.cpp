@@ -27,6 +27,7 @@
 */
 
 #include "expansion_engine.h"
+#include "dialect_expansion.h"
 
 #include <dirent.h>
 #include <fnmatch.h>
@@ -600,7 +601,7 @@ std::optional<BraceRange> parse_brace_range(const std::string& text, const Shell
     const auto first = text.substr(0, dots);
     const auto last = text.substr(dots + 2, next - (dots + 2));
     const auto step = next == std::string::npos ? std::string{} : text.substr(next + 2);
-    const bool zsh = config::is_zsh_mode();
+    const bool zsh = config::dialect_policy().extended_brace_ranges;
 
     const auto number = [zsh](const std::string& value, long long& result) {
         if (value.empty() || std::isspace(static_cast<unsigned char>(value.front())) != 0 ||
@@ -758,7 +759,7 @@ std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& 
                                                   shell);
                         }
                         if (group.comma || candidate ||
-                            (pos > group.open + 1 && config::is_zsh_mode() && shell &&
+                            (pos > group.open + 1 && config::dialect_policy().extended_brace_ranges && shell &&
                              shell->get_shell_option(ShellOption::BraceCcl))) {
                             selected = group;
                             range = candidate;
@@ -917,7 +918,15 @@ std::vector<std::string> ExpansionEngine::expand_braces_impl(const std::string& 
 }
 
 // Compare digit runs by magnitude without converting them to a machine integer.
-bool ExpansionEngine::zsh_sort_less(std::string_view left, std::string_view right, bool numeric,
+std::string ExpansionEngine::apply_modifiers(std::string value, std::string_view modifiers,
+                                          ModifierSource source) {
+    if (const auto* expansion = config::active_profile().expansion) {
+        return expansion->modify(std::move(value), modifiers, source);
+    }
+    return value;
+}
+
+bool ExpansionEngine::glob_sort_less(std::string_view left, std::string_view right, bool numeric,
                                     bool ignore_case) {
     const auto number = [](std::string_view& value) {
         const auto digits = value.substr(0, value.find_first_not_of("0123456789"));
@@ -1157,7 +1166,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
             const auto modify = [&](std::string& path) {
                 if (!qualifiers.modifiers.empty()) {
                     path =
-                        zsh_modifiers(std::move(path), qualifiers.modifiers, ModifierSource::Glob);
+                        apply_modifiers(std::move(path), qualifiers.modifiers, ModifierSource::Glob);
                 }
             };
             if (qualifiers.order == 'm') {
@@ -1181,7 +1190,7 @@ std::vector<std::string> ExpansionEngine::expand_wildcards(const std::string& pa
                 if (qualifiers.order == 'n' && (numeric || !qualifiers.modifiers.empty())) {
                     std::sort(candidates.begin(), candidates.end(),
                               [&](const auto& a, const auto& b) {
-                                  return numeric ? zsh_sort_less(a, b, true, false)
+                                  return numeric ? glob_sort_less(a, b, true, false)
                                                  : std::strcoll(a.c_str(), b.c_str()) < 0;
                               });
                 }

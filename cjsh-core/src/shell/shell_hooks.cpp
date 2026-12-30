@@ -114,7 +114,7 @@ void Shell::clear_hooks(HookType hook_type) {
 }
 
 int Shell::execute_zsh_hooks(const std::string& event, const std::vector<std::string>& arguments) {
-    if (!config::is_zsh_mode() || !interpreter) {
+    if (!config::dialect_policy().hook_arrays || !interpreter) {
         return 0;
     }
     const pipeline_status_utils::ScopedStatus saved_status;
@@ -148,7 +148,7 @@ int Shell::execute_zsh_hooks(const std::string& event, const std::vector<std::st
 void Shell::execute_hooks(HookType hook_type, const std::vector<std::string>& arguments) {
     // a hook may add or remove hooks, so iterate over a copy.
     auto hook_list = hooks[to_index(hook_type)];
-    if (config::is_zsh_mode() && hook_type != HookType::Idle) {
+    if (config::dialect_policy().hook_arrays && hook_type != HookType::Idle) {
         (void)execute_zsh_hooks(kHookTypeDescriptors[to_index(hook_type)].name, arguments);
     }
     if (hook_list.empty()) {

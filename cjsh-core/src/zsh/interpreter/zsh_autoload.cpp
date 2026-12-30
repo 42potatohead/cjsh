@@ -44,12 +44,10 @@
 
 #include "cjsh_filesystem.h"
 #include "error_out.h"
-#include "grammar_rules.h"
-#include "parser.h"
-#include "syntax_parser.h"
-#include "syntax_tree.h"
+#include "function_evaluator.h"
+#include "pattern_matcher.h"
 #include "variable_manager.h"
-#include "zsh_modules.h"
+#include "zsh_dialect.h"
 
 namespace {
 
@@ -272,7 +270,7 @@ done
 )ZSH";
 
 std::optional<std::string_view> bundled_function(const std::filesystem::path& file) {
-    if (file.parent_path() == ZshModules::function_directory) {
+    if (file.parent_path() == config::zsh_functions_dir) {
         if (file.filename() == "add-zsh-hook") {
             return add_hook;
         }
@@ -302,75 +300,33 @@ int function_error(const std::string& command, const std::string& message) {
     return 1;
 }
 
-}  // namespace
-
-bool ShellScriptInterpreter::zsh_autoload_pending(const std::string& name) const {
-    const auto it = functions.find(name);
-    return it != functions.end() && !it->second->autoload_flags.empty();
-}
-
-bool ShellScriptInterpreter::load_zsh_function(const std::string& name,
-                                               const std::vector<std::string>& parameters) {
-    const auto pending = functions.at(name);
-    const auto& flags = pending->autoload_flags;
-    const auto path = pending->defined_source.empty() ? function_path(variable_manager, name)
-                                                      : pending->defined_source;
-    std::string source;
-    if (path.empty()) {
+std::optional<function_evaluator::FunctionSource> read_function_source(
+    const VariableManager& variables, const std::string& name, const std::string& path,
+    const std::string& flags) {
+    function_evaluator::FunctionSource result;
+    result.path = path.empty() ? function_path(variables, name) : path;
+    if (result.path.empty()) {
         function_error(name, "cannot find the function definition");
-        return false;
+        return std::nullopt;
     }
-    if (const auto bundled = bundled_function(path)) {
-        source = *bundled;
+    if (const auto bundled = bundled_function(result.path)) {
+        result.text = *bundled;
     } else {
-        auto content = cjsh_filesystem::read_file_content(path, true);
+        auto content = cjsh_filesystem::read_file_content(result.path, true);
         if (content.is_error()) {
             function_error(name, content.error());
-            return false;
+            return std::nullopt;
         }
-        source = std::move(content.value());
-        if (flags.find('U') == std::string::npos && parser) {
-            source = parser->expand_aliases(source);
-        }
+        result.text = std::move(content.value());
+        result.expand_aliases = flags.find('U') == std::string::npos;
     }
-    // A file with just a definition gives the function directly.
-    try {
-        const auto tree = syntax::parse_program(source, syntax::current_grammar_rules());
-        if (tree.items.size() == 1 && tree.items.front().and_or.pipelines.size() == 1 &&
-            tree.items.front().and_or.pipelines.front().commands.size() == 1) {
-            const auto& command = tree.items.front().and_or.pipelines.front().commands.front();
-            if (command.kind == syntax::CommandKind::Function && command.name == name) {
-                if (execute_compound(command, source, 0) != 0) {
-                    return false;
-                }
-                functions.at(name)->defined_source = path;
-                return true;
-            }
-        }
-    } catch (const syntax::SyntaxError& error) {
-        function_error(name, error.what());
-        return false;
-    }
-    if (!set_zsh_function(name, source)) {
-        return false;
-    }
-    const auto definition = functions.at(name);
-    definition->defined_source = path;
-    if (flags.find('k') != std::string::npos && !path.empty()) {
-        // With -k, the initializer must define the function before its first call.
-        (void)execute_function_call({name, definition}, parameters);
-        const auto loaded = functions.find(name);
-        if (loaded == functions.end() || loaded->second == definition ||
-            zsh_autoload_pending(name)) {
-            functions[name] = pending;
-            function_error(name, "the file did not define the function");
-            return false;
-        }
-    }
-    return true;
+    result.initialize = flags.find('k') != std::string::npos;
+    return result;
 }
 
-int ShellScriptInterpreter::zsh_functions_command(const std::vector<std::string>& args) {
+}  // namespace
+
+int zsh_functions_command(ShellScriptInterpreter& interpreter, const std::vector<std::string>& args) {
     const bool remove = args.front() == "unfunction";
     bool declare = args.front() == "autoload";
     bool names = false;
@@ -422,10 +378,10 @@ int ShellScriptInterpreter::zsh_functions_command(const std::vector<std::string>
     }
     std::vector<std::string> targets;
     if (match || list) {
-        for (const auto& name : get_function_names()) {
+        for (const auto& name : interpreter.get_function_names()) {
             if (list || std::any_of(args.begin() + static_cast<std::ptrdiff_t>(index), args.end(),
                                     [&](const std::string& pattern) {
-                                        return pattern_matcher.matches_pattern(name, pattern);
+                                        return PatternMatcher{}.matches_pattern(name, pattern);
                                     })) {
                 targets.push_back(name);
             }
@@ -439,16 +395,16 @@ int ShellScriptInterpreter::zsh_functions_command(const std::vector<std::string>
     int status = 0;
     for (const auto& operand : targets) {
         if (remove) {
-            if (!has_function(operand) || !unset_function(operand)) {
+            if (!interpreter.has_function(operand) || !interpreter.unset_function(operand)) {
                 status = function_error(args.front(), operand + ": no such function");
             }
             continue;
         }
         if (!declare || list || match) {
-            if (declare && !zsh_autoload_pending(operand)) {
+            if (declare && !interpreter.autoload_pending(operand)) {
                 continue;
             }
-            if (auto definition = get_function_definition_text(operand)) {
+            if (auto definition = interpreter.get_function_definition_text(operand)) {
                 std::cout << (names ? operand : *definition) << '\n';
             } else {
                 status = 1;
@@ -457,24 +413,19 @@ int ShellScriptInterpreter::zsh_functions_command(const std::vector<std::string>
         }
         const bool absolute = !operand.empty() && operand.front() == '/';
         const auto name = absolute ? std::filesystem::path(operand).filename().string() : operand;
-        if (has_function(name) && !zsh_autoload_pending(name)) {
+        if (interpreter.has_function(name) && !interpreter.autoload_pending(name)) {
             if (now) {
                 status = 1;
             }
             continue;
         }
         const auto path = absolute  ? operand
-                          : resolve ? function_path(variable_manager, name)
+                          : resolve ? function_path(interpreter.get_variable_manager(), name)
                                     : std::string{};
         if (require && path.empty()) {
             return function_error(name, "cannot find the function definition");
         }
-        if (!has_function(name) && !set_zsh_function(name, ":")) {
-            status = 1;
-            continue;
-        }
-        auto& pending = *functions.at(name);
-        auto& flags = pending.autoload_flags;
+        auto flags = interpreter.autoload_flags(name);
         char effective_style = style;
         if (effective_style == 0 && !flags.empty() &&
             (flags.back() == 'k' || flags.back() == 'z')) {
@@ -484,10 +435,8 @@ int ShellScriptInterpreter::zsh_functions_command(const std::vector<std::string>
         if (effective_style != 0) {
             flags.push_back(effective_style);
         }
-        if (!path.empty()) {
-            pending.defined_source = path;
-        }
-        if (now && !load_zsh_function(name, {})) {
+        if (!interpreter.register_autoload(name, std::move(flags), path, read_function_source) ||
+            (now && !interpreter.load_function(name, {}))) {
             status = 1;
         }
     }

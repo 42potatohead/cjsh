@@ -37,7 +37,7 @@
 #include "error_out.h"
 #include "parser_utils.h"
 
-namespace bash_completion {
+namespace programmable_completion {
 
 namespace {
 
@@ -287,4 +287,4 @@ bool parse_comp_args(const std::vector<std::string>& args, bool is_complete, con
     return true;
 }
 
-}  // namespace bash_completion
+}  // namespace programmable_completion

@@ -196,52 +196,30 @@ std::vector<std::string_view> ZshModules::math_features() {
     return names;
 }
 
-ArithmeticEvaluator::Value ArithmeticEvaluator::zsh_function(unsigned depth,
-                                                             std::string_view name) {
-    // rand48 takes the name of the parameter that holds its seed.
-    std::array<Value, 2> args;
-    size_t count = 0;
-    std::string seed;
-    if (name == "rand48") {
-        const auto close = text_.find(')', pos_);
-        if (close == std::string_view::npos) {
-            fail("missing ')'");
-        }
-        seed =
-            string_utils::trim_ascii_whitespace_copy(std::string(text_.substr(pos_, close - pos_)));
-        pos_ = close + 1;
-    } else {
-        while (!accept(Op::RParen)) {
-            const auto argument = assignment(depth + 1);
-            if (count < args.size()) {
-                args[count] = argument;
-            }
-            ++count;
-            if (accept(Op::RParen)) {
-                break;
-            }
-            if (!accept(Op::Comma)) {
-                fail("expected ',' or ')'");
-            }
-        }
-    }
-    if (skip_ != 0) {
-        return {};
-    }
+bool ZshModules::takes_parameter_name(std::string_view name) const {
+    return name == "rand48";
+}
+
+ArithmeticValue ZshModules::call_function(std::string_view name,
+                                          const std::vector<ArithmeticValue>& args,
+                                          std::string seed, VariableManager* variables) {
+    const auto count = args.size();
     const auto function = std::lower_bound(std::begin(functions), std::end(functions), name,
                                            [](const Function& entry, std::string_view target) {
                                                return entry.feature.substr(2) < target;
                                            });
-    auto* modules = floating_->modules;
-    if (!modules || function == std::end(functions) || function->feature.substr(2) != name ||
-        !modules->enabled("zsh/mathfunc", function->feature)) {
+    if (function == std::end(functions) || function->feature.substr(2) != name ||
+        !enabled("zsh/mathfunc", function->feature)) {
         throw ArithmeticError("unknown function: " + std::string(name));
     }
-    if (name == "rand48" && floating_->variables) {
-        return {0, {}, random_value(modules->math, *floating_->variables, std::move(seed))};
+    if (name == "rand48" && variables) {
+        return {0, {}, random_value(math, *variables, std::move(seed))};
     }
     if (name == "signgam" && count == 0) {
-        return {modules->math.gamma_sign, {}};
+        return {math.gamma_sign, {}};
+    }
+    if (count == 0) {
+        throw ArithmeticError("wrong number of arguments: " + std::string(name));
     }
     const double x = args[0].real.value_or(static_cast<double>(args[0].number));
     if (count == 2 && function->binary) {
@@ -262,7 +240,7 @@ ArithmeticEvaluator::Value ArithmeticEvaluator::zsh_function(unsigned depth,
         if (name == "lgamma") {
             // The macOS SDK declares lgamma_r in <math.h> when we define _REENTRANT.
             // NOLINTNEXTLINE(misc-include-cleaner)
-            return {0, {}, ::lgamma_r(x, &modules->math.gamma_sign)};
+            return {0, {}, ::lgamma_r(x, &math.gamma_sign)};
         }
         if (function->unary) {
             return {0, {}, function->unary(x)};

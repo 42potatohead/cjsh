@@ -77,7 +77,7 @@ std::string expand_log_path(const char* raw_path) {
 
 void append_zsh_message(std::ostream& out, const ErrorInfo& error, std::string_view source,
                         size_t line) {
-    const auto* frame = shell ? shell->zsh.active_frame() : nullptr;
+    const auto* frame = shell ? shell->dialect_state.active_frame() : nullptr;
     if (frame) {
         source = frame->name;
         if (frame->context == "shfunc" && line) {
@@ -112,7 +112,7 @@ void append_error_header(std::ostream& out, const ErrorInfo& error) {
     const std::string source = error.type != ErrorType::SYNTAX_ERROR && line > 0 && interpreter
                                    ? interpreter->get_error_source()
                                    : std::string{};
-    if (config::is_zsh_mode() && error.type == ErrorType::UNKNOWN_ERROR) {
+    if (config::dialect_policy().plain_errors && error.type == ErrorType::UNKNOWN_ERROR) {
         append_zsh_message(out, error, source, line);
         return;
     }

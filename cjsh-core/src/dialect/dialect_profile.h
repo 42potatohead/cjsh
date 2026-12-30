@@ -32,15 +32,38 @@
 #include <array>
 #include <cstddef>
 #include <initializer_list>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 
 #include "dialect.h"
 #include "grammar_rules.h"
 #include "shell_option.h"
 
+class BuiltinTable;
+struct DialectOptions;
+struct DialectJobs;
+struct DialectExpansion;
+class DialectEditor;
+class DialectHistory;
+class DialectModules;
+class DialectRedirections;
+struct Command;
+
 namespace config {
 
+struct CharacterWidth {
+    size_t length;
+    bool printable;
+};
+
+struct ParameterTie {
+    const char* scalar;
+    const char* array;
+};
+
 struct DialectPolicy {
-    DialectRuntime runtime = DialectRuntime::Common;
     bool posix_grammar = false;
     bool extended_assignments = false;
     bool assignment_failure_aborts_list = false;
@@ -64,6 +87,124 @@ struct DialectPolicy {
     bool scoped_eval_and_source = false;
     bool interactive_aliases_only = false;
     bool interactive_huponexit = false;
+    bool reject_extra_unalias_operands = false;
+    bool intercept_builtin_help = false;
+    bool recover_failed_exec = false;
+    bool show_errexit_severity = false;
+    bool expand_command_aliases = false;
+    bool preserve_substitution_quotes = false;
+    bool smart_cd = false;
+    bool reject_alias_paths = false;
+    bool allow_empty_builtin = false;
+    bool discard_special_assignments = false;
+    bool reject_dash_paths = false;
+    bool print_all_declarations = false;
+    bool local_option_snapshot = false;
+    bool report_invalid_regex = false;
+    bool print_export_declarations = false;
+    bool unset_functions_by_default = false;
+    bool numbered_history = false;
+    bool job_error_status_one = false;
+    bool signal_table = false;
+    bool extended_printf = false;
+    bool truncate_printf_nul = false;
+    bool option_error_status_two = false;
+    bool list_functions_with_set = false;
+    bool reject_errexit_severity = false;
+    bool quiet_shift = false;
+    bool inherit_substitution_traps = false;
+    bool prefix_signal_names = false;
+    bool list_installed_traps_only = false;
+    bool command_any_match = false;
+    bool multiple_limits = false;
+    bool reusable_symbolic_mask = false;
+    bool hash_order = false;
+    bool trace_array_source = false;
+    bool print_job_syntax = false;
+    bool eval_caller_line = false;
+    bool verbose_eval = false;
+    bool clear_substitution_errexit = false;
+    bool assignment_tilde = false;
+    bool expand_declaration_words = false;
+    bool split_positional_empty_ifs = false;
+    bool literal_tilde_separator = false;
+    bool expand_redirect_globs = false;
+    bool inherit_local_attributes = false;
+    bool local_nameref = false;
+    bool local_unset = false;
+    bool report_missing_subscript = false;
+    bool readonly_pipeline_lookup = false;
+    bool complete_hostnames = false;
+    bool pre_execution_prompt = false;
+    bool check_window_option = false;
+    bool suppress_first_boot = false;
+    bool check_hash_option = false;
+    bool skip_readonly_prefix = false;
+    bool fatal_assignment_errors = false;
+    bool readonly_ppid = false;
+    bool extended_aliases = false;
+    bool literal_builtin_operand = false;
+    bool optional_posix_builtins = false;
+    bool directory_stack_options = false;
+    bool typeset_attributes = false;
+    bool regex_match_arrays = false;
+    bool echo_escapes = false;
+    bool literal_eval_operands = false;
+    bool login_exec = false;
+    bool arithmetic_exit = false;
+    bool exit_hooks = false;
+    bool local_getopts = false;
+    bool top_level_local = false;
+    bool multibyte_printf = false;
+    bool extended_printf_formats = false;
+    bool extended_read = false;
+    bool fatal_option_errors = false;
+    bool arithmetic_shift = false;
+    bool function_arg_zero = false;
+    bool strict_test_operands = false;
+    bool scoped_traps = false;
+    bool whence_options = false;
+    bool compact_umask = false;
+    bool terminal_parameters = false;
+    bool detach_async_input = false;
+    bool validate_descriptors = false;
+    bool require_append_target = false;
+    bool explicit_path_errors = false;
+    bool argv0 = false;
+    bool trace_redirections = false;
+    bool hash_paths = false;
+    bool allow_clobber_empty = false;
+    bool plain_errors = false;
+    bool evaluation_stack = false;
+    bool try_blocks = false;
+    bool group_parameters = false;
+    bool short_machine_names = false;
+    bool nul_ifs = false;
+    bool stop_readonly_assignment = false;
+    bool hook_arrays = false;
+    bool extended_brace_ranges = false;
+    bool unset_status_zero = false;
+    bool extended_patterns = false;
+    bool multiline_functions = false;
+    bool source_error_context = false;
+    bool stop_failed_expansion = false;
+    bool function_relative_lines = false;
+    bool dense_arrays = false;
+    bool floating_arithmetic = false;
+    bool quote_function_names = false;
+    bool equals_expansion = false;
+    bool array_conditions = false;
+    bool loop_error_status_two = false;
+    bool pipeline_words_first = false;
+    bool tail_exec_groups = false;
+    bool implicit_redirect_command = false;
+    bool redirect_before_assignment = false;
+    bool scoped_prefixes = false;
+    bool parse_eval_as_unit = false;
+    bool retain_nul = false;
+    bool retain_empty_fields = false;
+    bool late_braces = false;
+    bool join_arrays_with_ifs = false;
     int invocation_error_status = 2;
     int syntax_error_status = 2;
     int sourced_syntax_error_status = 2;
@@ -76,6 +217,22 @@ struct DialectProfile {
     const char* label;
     const char* description;
     const char* alias = nullptr;
+    std::optional<std::string> (*prompt_callback)(const std::string&) = nullptr;
+    std::string (*decode_prompt)(std::string, bool) = nullptr;
+    const BuiltinTable* builtins = nullptr;
+    const DialectOptions* options = nullptr;
+    std::unique_ptr<DialectEditor> (*editor)() = nullptr;
+    std::unique_ptr<DialectHistory> (*history)() = nullptr;
+    std::unique_ptr<DialectModules> (*modules)() = nullptr;
+    bool (*readonly_parameter)(std::string_view) = nullptr;
+    const char* (*default_parameter)(std::string_view) = nullptr;
+    ParameterTie (*parameter_tie)(std::string_view) = nullptr;
+    std::string_view (*prompt_peer)(std::string_view) = nullptr;
+    void (*initialize_environment)(const char* user) = nullptr;
+    std::unique_ptr<DialectRedirections> (*redirections)(const Command&) = nullptr;
+    const DialectJobs* jobs = nullptr;
+    const DialectExpansion* expansion = nullptr;
+    CharacterWidth (*character_width)(std::string_view) = nullptr;
     DialectPolicy policy{};
     syntax::GrammarRules grammar{id};
     std::array<bool, static_cast<size_t>(DialectFeature::Count)> features{};
@@ -122,35 +279,6 @@ struct DialectProfile {
         grammar.control_escape_takes_quote = false;
     }
 };
-
-constexpr DialectProfile cjsh_profile(DialectProfile profile) {
-    profile.enable_extensions();
-    profile.policy.runtime = DialectRuntime::Native;
-    profile.enable({DialectFeature::BashBuiltins});
-    profile.policy.bash_dynamic_vars = true;
-    profile.policy.reports_bad_subscripts = true;
-    profile.policy.home_from_passwd = true;
-    profile.policy.scoped_eval_and_source = true;
-    profile.policy.interactive_huponexit = true;
-    profile.policy.invocation_error_status = 1;
-    profile.grammar.reject_in_loop_variable = true;
-    profile.grammar.auto_background = true;
-    profile.grammar.compact_function_body = true;
-    profile.grammar.relaxed_compound_lists = true;
-    profile.enable({ShellOption::Autocd, ShellOption::InteractiveComments});
-    return profile;
-}
-
-constexpr DialectProfile posix_profile(DialectProfile profile) {
-    // POSIX checks for an external command before it rejects a restricted builtin.
-    profile.enable({DialectFeature::BashBuiltins});
-    profile.policy.posix_grammar = true;
-    profile.policy.posix_job_notices = true;
-    profile.policy.posix_signal_defaults = true;
-    profile.policy.interactive_huponexit = true;
-    profile.enable({ShellOption::InteractiveComments});
-    return profile;
-}
 
 }  // namespace config
 

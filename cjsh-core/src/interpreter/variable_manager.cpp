@@ -913,7 +913,7 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         shell->dialect_modules().hide_parameter(parsed.name);
         return true;
     }
-    if (!local_scope && parsed.name == "dirstack" && is_dynamic_array(parsed.name) &&
+    if (!local_scope && config::active_profile().modules && parsed.name == "dirstack" && is_dynamic_array(parsed.name) &&
         !parsed.has_index) {
         shell->dialect_modules().hide_parameter(parsed.name);
         return true;
@@ -1182,11 +1182,11 @@ VariableManager::ScalarLookupView VariableManager::find_plain_scalar_ptr(
     const std::string& name) const {
     if (is_line_number(name) || is_dynamic_bash_scalar(name) || is_dynamic_array(name) ||
         has_any_nameref() ||
+        (config::active_profile().editor && shell && shell->dialect_editor().has_parameter(name)) ||
         (config::dialect_policy().typeset_attributes &&
          (is_indexed_array(name) || is_associative_array(name) ||
           (get_variable_attributes(name) &
-           (AttrLowercase | AttrUppercase | AttrInteger | AttrJustify)) != 0 ||
-          (shell && shell->dialect_editor().has_parameter(name))))) {
+           (AttrLowercase | AttrUppercase | AttrInteger | AttrJustify)) != 0))) {
         return {};
     }
     for (size_t depth = local_variable_stack.size(); depth > 0; --depth) {

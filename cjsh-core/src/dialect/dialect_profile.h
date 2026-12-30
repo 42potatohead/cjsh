@@ -63,6 +63,13 @@ struct ParameterTie {
     const char* array;
 };
 
+struct DialectHooks {
+    const char* array_suffix = nullptr;
+    const char* exit = nullptr;
+    const char* add_history = nullptr;
+    bool preexec_command_forms = false;
+};
+
 struct DialectPolicy {
     bool posix_grammar = false;
     bool extended_assignments = false;
@@ -152,7 +159,6 @@ struct DialectPolicy {
     bool literal_eval_operands = false;
     bool login_exec = false;
     bool arithmetic_exit = false;
-    bool exit_hooks = false;
     bool local_getopts = false;
     bool top_level_local = false;
     bool multibyte_printf = false;
@@ -181,7 +187,6 @@ struct DialectPolicy {
     bool short_machine_names = false;
     bool nul_ifs = false;
     bool stop_readonly_assignment = false;
-    bool hook_arrays = false;
     bool extended_brace_ranges = false;
     bool unset_status_zero = false;
     bool extended_patterns = false;
@@ -233,6 +238,7 @@ struct DialectProfile {
     const DialectJobs* jobs = nullptr;
     const DialectExpansion* expansion = nullptr;
     CharacterWidth (*character_width)(std::string_view) = nullptr;
+    DialectHooks hooks{};
     DialectPolicy policy{};
     syntax::GrammarRules grammar{id};
     std::array<bool, static_cast<size_t>(DialectFeature::Count)> features{};

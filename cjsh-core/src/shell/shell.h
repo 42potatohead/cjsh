@@ -151,7 +151,7 @@ class Shell {
     std::vector<std::string> get_hooks(HookType hook_type) const;
     void clear_hooks(HookType hook_type);
     void execute_hooks(HookType hook_type, const std::vector<std::string>& arguments = {});
-    int execute_zsh_hooks(const std::string& event, const std::vector<std::string>& arguments = {});
+    int execute_dialect_hooks(const std::string& event, const std::vector<std::string>& arguments = {});
 
     struct OptionSnapshot {
         std::array<bool, static_cast<size_t>(ShellOption::Count)> values{};

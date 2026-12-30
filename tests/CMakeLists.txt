@@ -428,6 +428,9 @@ if(Python3_Interpreter_FOUND)
                          shell_isolation_tests oils_runner_tests
                          PROPERTIES LABELS "tooling")
 
+    cjsh_add_test(NAME dialect.recorded
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
+                $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/mixed_cases.txt")
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"
                 $<TARGET_FILE:cjsh>)

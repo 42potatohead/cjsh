@@ -1064,7 +1064,7 @@ int read_command(const std::vector<std::string>& args, Shell* shell) {
     }
 
     if (options.from_stack) {
-        auto line = shell->dialect_editor().pop_line();
+        auto line = config::active_profile().editor ? shell->dialect_editor().pop_line() : std::nullopt;
         const bool nonempty = line && !line->empty();
         const bool assigned = assign_read_fields(names, start_index, var_count,
                                                  std::move(line).value_or(""), options, shell);

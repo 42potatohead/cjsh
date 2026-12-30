@@ -226,9 +226,10 @@ bool ignore_history_command(std::string_view submitted, const std::string& expan
 }
 
 CommandProcessResult process_command_line(const std::string& command) {
-    const bool zsh = (config::active_profile().history != nullptr);
-    const int history_status =
-        zsh ? shell->execute_zsh_hooks("zshaddhistory", {command + "\n"}) : 0;
+    const auto& profile = config::active_profile();
+    auto* history = profile.history ? &shell->dialect_history() : nullptr;
+    const auto* event = profile.hooks.add_history;
+    const int history_status = event ? shell->execute_dialect_hooks(event, {command + "\n"}) : 0;
     if (command.empty()) {
         return {cjsh_env::exit_requested(), 0};
     }
@@ -309,7 +310,7 @@ CommandProcessResult process_command_line(const std::string& command) {
             }
         }
     }
-    if (zsh && has_command) {
+    if (profile.hooks.preexec_command_forms && has_command) {
         const auto text = parser ? parser->expand_aliases(expanded_command) : expanded_command;
         try {
             const auto tree = syntax::parse_program(text, syntax::current_grammar_rules());
@@ -319,13 +320,12 @@ CommandProcessResult process_command_line(const std::string& command) {
         } catch (const syntax::SyntaxError&) {
             // The interpreter reports the syntax error when it evaluates the command.
         }
-    } else if (!zsh && !config::is_posix_mode()) {
+    } else if (!profile.hooks.preexec_command_forms && !config::is_posix_mode()) {
         shell->execute_hooks(HookType::Preexec, {expanded_command});
     }
 
-    auto* history = zsh ? &shell->dialect_history() : nullptr;
     const bool temporary_history = history && history->temporary();
-    if (zsh && !expanded_command.empty() && (history_status == 0 || history_status == 2)) {
+    if (history && !expanded_command.empty() && (history_status == 0 || history_status == 2)) {
         history->start_command(expanded_command, history_status == 2);
     }
 

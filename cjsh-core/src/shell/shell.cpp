@@ -271,9 +271,11 @@ bool Shell::has_active_exit_handlers() const {
     if (trap_manager_has_active_exit_trap_for_current_pid()) {
         return true;
     }
-    if (config::dialect_policy().exit_hooks && interpreter &&
-        (interpreter->has_function("zshexit") ||
-         interpreter->get_variable_manager().is_indexed_array("zshexit_functions"))) {
+    const auto& events = config::active_profile().hooks;
+    if (events.exit && interpreter &&
+        (interpreter->has_function(events.exit) ||
+         (events.array_suffix && interpreter->get_variable_manager().is_indexed_array(
+             std::string(events.exit) + events.array_suffix)))) {
         return true;
     }
     return config::login_mode;
@@ -319,10 +321,10 @@ void Shell::run_exit_handlers(int status) {
 void Shell::execute_exit_trap_and_hooks(int status, bool allow_hooks) {
     const bool explicit_exit = std::exchange(dialect_state.explicit_exit, false);
     trap_manager_execute_exit_trap();
-    if (!allow_hooks || !config::dialect_policy().exit_hooks) {
+    if (!allow_hooks || !config::active_profile().hooks.exit) {
         return;
     }
-    // A child runs zshexit only for an explicit exit, including one in its EXIT trap.
+    // A child runs exit hooks only for an explicit exit, including one in its EXIT trap.
     const bool trap_exit = std::exchange(dialect_state.explicit_exit, false);
     if (getpid() != shell_pid && !explicit_exit && !trap_exit) {
         return;
@@ -331,7 +333,7 @@ void Shell::execute_exit_trap_and_hooks(int status, bool allow_hooks) {
     cjsh_env::clear_exit_request();
     pipeline_status_utils::set_last_status_env(explicit_exit ? status
                                                              : override_status.value_or(status));
-    (void)execute_zsh_hooks("zshexit");
+    (void)execute_dialect_hooks(config::active_profile().hooks.exit);
     if (override_status && !cjsh_env::exit_requested()) {
         cjsh_env::set_exit_code(*override_status);
     }

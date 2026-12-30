@@ -470,17 +470,20 @@ int ShellScriptInterpreter::execute_function_call(
         sticky_dialect_scope.emplace(function_definition->sticky_dialect, true);
     }
     std::optional<DialectState::TraceScope> trace;
-    std::optional<Shell::EmulationScope> zsh_options;
-    std::optional<LocalTrapScope> zsh_traps;
-    if (config::dialect_policy().scoped_traps) {
+    std::optional<Shell::EmulationScope> emulation;
+    std::optional<LocalTrapScope> traps;
+    const auto& profile = config::active_profile();
+    if (profile.policy.trace_redirections) {
         trace.emplace(shell->dialect_state.trace, DialectState::Trace{});
-        if (config::active_profile().options) {
-            zsh_options.emplace(*shell, function_definition->emulation);
-        }
-        if (function_definition->traced) {
-            shell->set_shell_option(ShellOption::Xtrace, true);
-        }
-        zsh_traps.emplace();
+    }
+    if (profile.options) {
+        emulation.emplace(*shell, function_definition->emulation);
+    }
+    if (function_definition->traced) {
+        shell->set_shell_option(ShellOption::Xtrace, true);
+    }
+    if (profile.policy.scoped_traps) {
+        traps.emplace();
     }
     const auto saved_tail_exec = std::exchange(tail_context_, TailContext::None);
     // A loop of the caller does not enclose the body.
@@ -922,7 +925,7 @@ long long ShellScriptInterpreter::evaluate_arithmetic_expression(std::string_vie
         return evaluator.evaluate(expr);
     }
     ArithmeticEvaluator::FloatingPoint floating;
-    if (shell) {
+    if (shell && config::active_profile().modules) {
         floating.modules = &shell->dialect_modules();
         floating.variables = &variable_manager;
     }

@@ -70,6 +70,7 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     profile.editor = make_zsh_editor;
     profile.redirections = make_zsh_redirections;
     profile.history = make_zsh_history;
+    profile.hooks = {"_functions", "zshexit", "zshaddhistory", true};
     profile.modules = make_zsh_modules;
     profile.readonly_parameter = is_readonly_zsh_module_parameter;
     profile.default_parameter = zsh_default_parameter;
@@ -91,7 +92,6 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     policy.literal_eval_operands = true;
     policy.login_exec = true;
     policy.arithmetic_exit = true;
-    policy.exit_hooks = true;
     policy.local_getopts = true;
     policy.top_level_local = true;
     policy.multibyte_printf = true;
@@ -120,7 +120,6 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     policy.short_machine_names = true;
     policy.nul_ifs = true;
     policy.stop_readonly_assignment = true;
-    policy.hook_arrays = true;
     policy.extended_brace_ranges = true;
     policy.unset_status_zero = true;
     policy.extended_patterns = true;

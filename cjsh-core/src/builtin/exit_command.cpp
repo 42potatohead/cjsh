@@ -237,7 +237,7 @@ int exit_command(const std::vector<std::string>& args) {
         g_last_exit_warning_command = 0;
     }
 
-    if (shell && config::dialect_policy().exit_hooks) {
+    if (shell && config::active_profile().hooks.exit) {
         shell->dialect_state.explicit_exit = true;
     }
     cjsh_env::request_exit();

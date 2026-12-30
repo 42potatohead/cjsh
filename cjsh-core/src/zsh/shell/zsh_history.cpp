@@ -667,7 +667,7 @@ std::optional<int> ZshHistory::command(const std::vector<std::string>& args, She
         return 0;
     }
     if (config::interactive_mode) {
-        const int status = owner.execute_zsh_hooks("zshaddhistory", {commands});
+        const int status = owner.execute_dialect_hooks("zshaddhistory", {commands});
         if (status == 0 || status == 2) {
             add(commands.substr(0, commands.size() - 1));
             current.events.back().skip_write = status == 2;

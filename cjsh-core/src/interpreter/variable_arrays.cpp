@@ -502,7 +502,7 @@ std::vector<std::pair<std::string, std::string>> VariableManager::get_array_entr
     std::string resolved = resolve_nameref_reference(name);
     const std::string& array_name = resolved.empty() ? name : resolved;
 
-    if (array_name == "history" && module_association(array_name)) {
+    if (array_name == "history" && config::active_profile().history && module_association(array_name)) {
         const auto& history = shell->dialect_history();
         std::vector<std::pair<std::string, std::string>> entries;
         const auto& list = history.events();

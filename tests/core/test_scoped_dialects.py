@@ -269,29 +269,55 @@ def check_operands_and_errors(check):
           "rc=2\ncjsh\n", error="POSIX001")
 
 
-def check_array_writers(check):
+def check_builtin_overrides(check, enabled):
+    if "zsh" not in enabled:
+        return
+    check("select the module handler for alias and unalias",
+          'alias -g foo=foo1; alias -s bar=bar2; alias plain="hello world"; '
+          'alias -L; alias -Ls; unalias -m "f*"; alias +; alias +s',
+          "alias -g foo=foo1\nalias plain='hello world'\nalias -s bar=bar2\nplain\nbar\n", "zsh")
+    if "cjsh" not in enabled:
+        return
+    check("restore ordinary alias commands after a scoped override",
+          "alias plain=before; cjshopt dialect eval zsh 'alias -s suffix=value; alias -Ls'; "
+          "alias -p; unalias plain; alias -p",
+          "alias -s suffix=value\nalias plain='before'\n")
+
+
+def check_array_writers(check, enabled):
     for session in ("bash", "cjsh"):
+        if session not in enabled:
+            continue
         check("update a stack entry and an ordinary array",
               'pushd -n alpha >/dev/null; DIRSTACK[1]=beta; DIRSTACK[0]=ignored; '
               'echo "${DIRSTACK[1]}:${#DIRSTACK[@]}"; dirstack=(same rest); '
               'echo "${dirstack[0]}:${dirstack[1]}"', "beta:2\nsame:rest\n", session)
+    if "zsh" not in enabled:
+        return
     check("replace, append, and remove a stack without intercepting an ordinary array",
           'dirstack=(a b); dirstack+=(c); print -r -- "$dirstack[1]:$dirstack[3]"; '
           'DIRSTACK=(one two); print -r -- "$DIRSTACK[1]:$DIRSTACK[2]"; '
           'unset dirstack; print "$+dirstack"', "a:c\none:two\n0\n", "zsh")
 
 
-def check_process_exports(check):
+def check_function_exports(check, enabled):
     exported = "printenv 'BASH_FUNC_probe%%' >/dev/null && echo exported || echo absent"
     for session in PROBES:
+        if session not in enabled:
+            continue
         check("use the profile rule for function exports",
               f"set -a; probe() {{ :; }}; set +a; {exported}; unset -f probe; {exported}",
               ("absent" if session == "posix" else "exported") + "\nabsent\n", session)
     for session in ("bash", "cjsh"):
+        if session not in enabled or "zsh" not in enabled:
+            continue
         check("remove an exported function from a different dialect",
               f"probe() {{ :; }}; declare -fx probe; {exported}; "
               f"cjshopt dialect eval zsh 'unset -f probe'; {exported}",
               "exported\nabsent\n", session)
+
+
+def check_process_exports(check):
     observe = 'echo "shell=<${probe-absent}>"; printenv probe || echo absent'
     for session, target in product(PROBES, repeat=2):
         body = (f'scoped() {{ local probe="in scope"; export probe; {STATUS}; {observe}; '
@@ -838,13 +864,15 @@ def main(binary, enabled):
 
     enabled = enabled or list(PROBES)
     check_registry(binary, enabled, check)
+    check_builtin_overrides(check, enabled)
+    check_array_writers(check, enabled)
+    check_function_exports(check, enabled)
     if set(PROBES).issubset(enabled):
         check_control_flow(check)
         check_builtin_forms(check)
         check_operand_order(check)
         check_pipeline_output(check)
         check_operands_and_errors(check)
-        check_array_writers(check)
         check_process_exports(check)
         check_posixly_correct(check)
         check_pipestatus(check)

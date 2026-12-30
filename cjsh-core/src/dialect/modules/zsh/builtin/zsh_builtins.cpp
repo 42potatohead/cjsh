@@ -27,8 +27,10 @@
 */
 
 #include <unistd.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <iostream>
 #include <string_view>
 #include <utility>
 
@@ -38,6 +40,8 @@
 #include "cjsh_filesystem.h"
 #include "error_out.h"
 #include "numeric_utils.h"
+#include "parser_utils.h"
+#include "pattern_matcher.h"
 #include "shell_dialect.h"
 
 #include "builtin.h"
@@ -55,6 +59,181 @@
 #include "zsh_options.h"
 
 namespace {
+
+void print_alias(const std::string& key, const std::string& value) {
+    std::cout << cjsh_env::quote_reusable_value(key) << '=';
+    if (!value.empty() &&
+        value.find_first_of(" \t\n\"#$&'()*;<=>?[\\]^`{|}~") == std::string::npos) {
+        std::cout << value;
+    } else {
+        auto text = cjsh_env::quote_shell_value(value);
+        if (!value.empty() && value.front() == '\'') {
+            text.erase(0, 2);
+        }
+        if (!value.empty() && value.back() == '\'') {
+            text.resize(text.size() - 2);
+        }
+        std::cout << text;
+    }
+    std::cout << '\n';
+}
+
+int zsh_alias(Built_ins& state, const std::vector<std::string>& args) {
+    const bool remove = args.front() == "unalias";
+    if (remove
+            ? builtin_handle_help(
+                  args,
+                  {"Usage: unalias [-ams] [NAME ...]", "Remove aliases. Use -m to match patterns.",
+                   "Use -s for suffix aliases. Use -a to remove the entire group."})
+            : builtin_handle_help(
+                  args,
+                  {"Usage: alias [-Lmgrs] [NAME[=VALUE] ...]",
+                   "List or define aliases. Use -m to match patterns.",
+                   "Use -g for global aliases, -r for regular aliases, or -s for suffix aliases.",
+                   "Use -L to print reusable definitions. Use + to print only names."})) {
+        return 0;
+    }
+    auto& owner = *state.owner_shell();
+    bool suffix = false;
+    bool global = false;
+    bool regular = false;
+    bool reusable = false;
+    bool names_only = false;
+    bool patterns = false;
+    bool all = false;
+    size_t first = 1;
+    const auto fail = [&](const std::string& message) {
+        print_error({ErrorType::INVALID_ARGUMENT, args[0], message, {}});
+        return 1;
+    };
+    for (; first < args.size(); ++first) {
+        const auto& token = args[first];
+        if (token == "--") {
+            ++first;
+            break;
+        }
+        if (token.empty() || (token[0] != '-' && (remove || token[0] != '+'))) {
+            break;
+        }
+        names_only = names_only || token[0] == '+';
+        if (token.size() == 1) {
+            ++first;
+            break;
+        }
+        for (const char flag : std::string_view(token).substr(1)) {
+            if (flag == 's') {
+                suffix = true;
+            } else if (flag == 'm') {
+                patterns = true;
+            } else if (remove && flag == 'a') {
+                all = true;
+            } else if (!remove && flag == 'g') {
+                global = true;
+            } else if (!remove && flag == 'r') {
+                regular = true;
+            } else if (!remove && flag == 'L') {
+                reusable = true;
+            } else {
+                return fail(std::string("invalid option: ") + flag);
+            }
+        }
+    }
+    if (suffix + global + regular > 1) {
+        return fail("incompatible alias options");
+    }
+    auto& ordinary = owner.get_aliases();
+    auto& globals = owner.dialect_state.global_aliases;
+    auto& suffixes = owner.dialect_state.suffix_aliases;
+    if (all) {
+        if (first != args.size()) {
+            return fail("unalias -a does not accept additional operands");
+        }
+        if (suffix) {
+            suffixes.clear();
+        } else {
+            ordinary.clear();
+            globals.clear();
+        }
+        return 0;
+    }
+    if (remove && first == args.size()) {
+        return fail("expected an alias name");
+    }
+    const auto visit = [&](const std::string& key) {
+        const bool is_global = !suffix && globals.count(key) != 0;
+        auto& table = suffix ? suffixes : is_global ? globals : ordinary;
+        const auto entry = table.find(key);
+        if (entry == table.end()) {
+            if (remove && !patterns) {
+                print_error({ErrorType::UNKNOWN_ERROR, args[0], key + ": not found", {}});
+            }
+            return false;
+        }
+        if (remove) {
+            table.erase(entry);
+        } else if ((!regular || !is_global) && (!global || is_global)) {
+            if (names_only && !reusable) {
+                std::cout << key << '\n';
+            } else {
+                if (reusable) {
+                    std::cout << (suffix ? "alias -s " : is_global ? "alias -g " : "alias ");
+                    if (!key.empty() && (key.front() == '-' || key.front() == '+')) {
+                        std::cout << "-- ";
+                    }
+                }
+                print_alias(key, entry->second);
+            }
+        }
+        return true;
+    };
+    if (patterns || first == args.size()) {
+        std::vector<std::string> keys;
+        const auto collect = [&](const auto& table) {
+            for (const auto& entry : table) {
+                keys.push_back(entry.first);
+            }
+        };
+        if (suffix) {
+            collect(suffixes);
+        } else {
+            collect(ordinary);
+            collect(globals);
+        }
+        std::sort(keys.begin(), keys.end());
+        const PatternMatcher matcher;
+        bool matched = false;
+        if (first == args.size()) {
+            for (const auto& key : keys) {
+                visit(key);
+            }
+            return 0;
+        }
+        // Visit each pattern in order. The same name can match several patterns.
+        for (size_t i = first; i < args.size(); ++i) {
+            for (const auto& key : keys) {
+                if (matcher.matches_pattern(key, args[i])) {
+                    matched = visit(key) || matched;
+                }
+            }
+        }
+        return remove && !matched ? 1 : 0;
+    }
+    bool success = true;
+    for (size_t i = first; i < args.size(); ++i) {
+        std::string name;
+        std::string value;
+        const bool assignment = !remove && parse_assignment(args[i], name, value);
+        if (assignment && !reusable) {
+            if (!suffix) {
+                (void)(global ? ordinary : globals).erase(name);
+            }
+            (suffix ? suffixes : global ? globals : ordinary)[name] = std::move(value);
+        } else {
+            success = visit(assignment ? name : args[i]) && success;
+        }
+    }
+    return success ? 0 : 1;
+}
 
 int zsh_functions(Built_ins& state, const std::vector<std::string>& args) {
     if ((args.front() == "autoload" &&
@@ -192,7 +371,8 @@ int zsh_print(Built_ins& state, const std::vector<std::string>& args) {
     return output(out);
 }
 
-constexpr std::array<BuiltinEntry, 16> kBuiltins = {{
+constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
+    {"alias", &zsh_alias, kFlagNone},
     {"autoload", &zsh_functions, kFlagNone},
     {"bindkey",
      [](Built_ins& s, const std::vector<std::string>& a) {
@@ -255,6 +435,7 @@ constexpr std::array<BuiltinEntry, 16> kBuiltins = {{
      },
      kFlagNone, config::DialectFeature::Shared,
      [] { return shell && zsh_modules(*shell).enabled("zsh/datetime", "b:strftime"); }},
+    {"unalias", &zsh_alias, kFlagNone},
     {"unfunction", &zsh_functions, kFlagNone},
     {"unsetopt",
      [](Built_ins& s, const std::vector<std::string>& a) {

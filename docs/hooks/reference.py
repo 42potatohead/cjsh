@@ -45,7 +45,8 @@ def builtin_help(builtins):
     quoted = r'"(?:[^"\\]|\\.)*"'
     array = re.compile(r'\{\s*("Usage: (?:[^"\\]|\\.)*"(?:[\s,]*' + quoted + r')+,?)\s*\}')
     help_text = {}
-    for path in SOURCE.rglob("builtin/*.cpp"):
+    # Keep the shared help when a module overrides a command.
+    for path in sorted(SOURCE.rglob("builtin/*.cpp")):
         source = path.read_text()
         for key, value in re.findall(r'const char\* (k\w+)\s*=\s*((?:"[^"]*"\s*)+);', source):
             source = re.sub(r'\b' + key + r'\b', lambda _: value, source)

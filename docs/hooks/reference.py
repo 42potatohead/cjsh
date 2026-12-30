@@ -8,7 +8,8 @@ import yaml
 from markdown.extensions.toc import slugify
 
 ROOT = Path(__file__).resolve().parents[2]
-BUILTINS = ROOT / "cjsh-core/src/builtin"
+SOURCE = ROOT / "cjsh-core/src"
+BUILTINS = SOURCE / "builtin"
 METRICS = ROOT / "docs/src/metrics/report.txt"
 
 
@@ -44,9 +45,7 @@ def builtin_help(builtins):
     quoted = r'"(?:[^"\\]|\\.)*"'
     array = re.compile(r'\{\s*("Usage: (?:[^"\\]|\\.)*"(?:[\s,]*' + quoted + r')+,?)\s*\}')
     help_text = {}
-    for path in BUILTINS.rglob("*.cpp"):
-        if path.parent.name == "cjshopt":
-            continue
+    for path in SOURCE.rglob("builtin/*.cpp"):
         source = path.read_text()
         for key, value in re.findall(r'const char\* (k\w+)\s*=\s*((?:"[^"]*"\s*)+);', source):
             source = re.sub(r'\b' + key + r'\b', lambda _: value, source)

@@ -489,6 +489,13 @@ bool ic_set_cursor_pos(size_t pos);
 
 bool ic_request_submit(void);
 
+/// Interrupt the current edit after the callback returns.
+bool ic_request_interrupt(void);
+
+/// Read keys into the active buffer until the user submits or cancels the edit.
+/// This call preserves the outer editor and its history entry.
+ic_readline_disposition_t ic_recursive_edit(void);
+
 /// Preserve the current prompt and input as terminal output, then continue the
 /// active readline operation on a fresh copy of the same prompt.
 /// @param new_buffer Buffer for the fresh prompt. Pass NULL for an empty buffer.

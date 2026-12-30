@@ -948,6 +948,9 @@ static bool test_editline_buffer_api_without_editor(void) {
 
     EXPECT_FALSE(ic_set_cursor_pos(1), "cursor set should fail without editor");
     EXPECT_FALSE(ic_request_submit(), "submit request should fail without editor");
+    EXPECT_FALSE(ic_request_interrupt(), "interrupt needs an active editor");
+    EXPECT_TRUE(ic_recursive_edit() == IC_READLINE_DISPOSITION_ERROR,
+                "recursive input needs an editor");
     EXPECT_FALSE(ic_execute_key_action(IC_KEY_ACTION_CURSOR_UP),
                  "editor action should fail without editor");
     EXPECT_FALSE(ic_current_loop_refresh_status(), "status refresh should fail without editor");
@@ -2475,6 +2478,7 @@ struct tty_s {
     long esc_timeout;
     stringbuf_t* key_bytes;
     bool reading_key;
+    bool key_from_queue;
 };
 
 static bool test_tty_escape_delay_setting(void) {

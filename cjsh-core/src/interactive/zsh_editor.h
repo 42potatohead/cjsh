@@ -118,6 +118,7 @@ class ZshEditor {
     size_t mark = 0;
     size_t depth = 0;
     size_t macro_depth = 0;
+    size_t recursive_depth = 0;
     bool refresh_prompt = false;
     bool refresh_line = false;
     bool editing = false;

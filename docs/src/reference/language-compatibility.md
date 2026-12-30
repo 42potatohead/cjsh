@@ -751,6 +751,10 @@ Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
 - Use `zle accept-line` to submit the line after the widget returns.
   Use `zle push-line` to save the current line for the next prompt or `zle get-line` to retrieve it now.
   Use `zle up-line` to move the cursor to the previous row.
+- Use `zle recursive-edit` to read more input in the same buffer.
+  `ZLE_RECURSIVE` gives the number of nested edits.
+  Use `zle accept-line` to return to the calling widget.
+  Use `zle send-break` to cancel the current edit.
 - Use `zle -I` to invalidate the display and `zle -R` or `zle redisplay` to refresh it.
   Use `zle -M text` to display a message.
   Use `zle reset-prompt` to expand the prompts again.

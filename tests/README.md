@@ -435,7 +435,9 @@ CTest reports a skip for each missing prerequisite.
 
 The `shell_dialect_tests` suite checks invocation names, runtime switches, and script behavior.
 It checks recorded results from Zsh 5.9 across five input methods.
-Set the reference path to check the recordings with Zsh during the same run.
+Use `/bin/zsh` 5.9 on macOS to verify the recordings.
+Upstream Zsh 5.9 on Linux can differ on unmatched redirections, removal of `argv` elements, and function exports.
+Set the reference path to compare the recordings with the installed Zsh during the same run.
 
 ```sh
 CJSH_ZSH_REFERENCE=/bin/zsh \

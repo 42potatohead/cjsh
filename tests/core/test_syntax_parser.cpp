@@ -34,14 +34,19 @@
 #include <string_view>
 #include <vector>
 
+#include "bash_dialect.h"
+#include "dialect.h"
+#include "dialect_profile.h"
 #include "grammar_rules.h"
 #include "shell.h"
 #include "shell_dialect.h"
+#include "shell_option.h"
 #include "syntax_parser.h"
 #include "syntax_printer.h"
 #include "syntax_tree.h"
 #include "test_support.h"
 #include "word_scanner.h"
+#include "zsh_dialect.h"
 
 std::unique_ptr<Shell> shell;
 
@@ -490,6 +495,49 @@ void test_errors() {
            "[[ ]] rejects an unclosed '('");
     expect(error_of("[[ x =~ ^(a|x)$ ]] && [[ ( a == a ) && ( b ) ]]", native()).empty(),
            "[[ ]] accepts balanced parentheses");
+}
+
+void test_derived_profiles() {
+    const config::DialectProfile base{config::shell_dialect(), "example", "Example",
+                                      "Use Example semantics", "example-sh"};
+    auto bash = config::bash_profile(base);
+    auto zsh = config::zsh_profile(base);
+    for (const auto* profile : {&bash, &zsh}) {
+        expect(profile->id == base.id && profile->grammar.dialect == base.id &&
+                   std::string_view(profile->name) == "example" &&
+                   std::string_view(profile->invocation()) == "example-sh",
+               "A derived profile keeps its own identity and invocation name");
+    }
+
+    bash.grammar.here_string = false;
+    bash.enable({ShellOption::Autocd});
+    expect(bash.policy.runtime == config::DialectRuntime::Bash &&
+               bash.option_default(ShellOption::Progcomp) &&
+               bash.option_default(ShellOption::Autocd),
+           "A Bash derivative can add an option to the inherited defaults");
+    expect(!error_of("cat <<< x", bash.grammar).empty() &&
+               error_of("[[ x == x ]]", bash.grammar).empty() &&
+               error_of("cat <<< x", zsh.grammar).empty(),
+           "A grammar override affects only the selected feature and profile");
+
+    constexpr std::string_view loop = "repeat 2 do print x; done";
+    expect(zsh.policy.one_based_arrays && zsh.option_default(ShellOption::ShortLoops) &&
+               error_of(loop, zsh.grammar).empty() && !error_of(loop, bash.grammar).empty(),
+           "A Zsh derivative inherits its array policy and repeat syntax");
+    zsh.grammar.zsh_loops = false;
+    expect(!error_of(loop, syntax::with_runtime_extensions(zsh.grammar)).empty(),
+           "Execution respects a disabled Zsh loop rule");
+
+    const auto cjsh = config::cjsh_profile(base);
+    const auto sh = config::posix_profile(base);
+    expect(cjsh.policy.scoped_eval_and_source && cjsh.option_default(ShellOption::Autocd) &&
+               error_of("cat <<< x", cjsh.grammar).empty() && sh.policy.posix_grammar &&
+               !sh.option_default(ShellOption::Autocd) &&
+               !error_of("cat <<< x", sh.grammar).empty(),
+           "Native and POSIX derivatives select different defaults and redirections");
+    expect(!base.option_default(ShellOption::Autocd) && !base.grammar.here_string &&
+               !config::parse_shell_dialect(base.name),
+           "Building a derivative leaves its input and the registry unchanged");
 }
 
 void test_dialect_rules() {
@@ -1100,6 +1148,7 @@ int main() {
     test_here_documents();
     test_brief_rows();
     test_errors();
+    test_derived_profiles();
     test_dialect_rules();
     test_nested_arithmetic_retries();
     test_line_continuations();

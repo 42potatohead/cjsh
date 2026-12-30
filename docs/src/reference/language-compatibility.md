@@ -719,6 +719,25 @@ Zsh mode sets `ZSH_VERSION` to `5.9` at startup.
   Use `zle -C widget builtin function` to register a completion widget.
   Use `zle -A widget alias` to copy a widget or `zle -D widget` to remove one.
   List user widgets with `zle -l`. Add `-a` to include built-in widgets.
+- Load `compinit` with `autoload -Uz compinit`. Run `compinit -D` to enable completion functions.
+  Register a function with `compdef function command`. Use `compdef -d command` to remove the registration.
+  The function can read `words`, `CURRENT`, `PREFIX`, `SUFFIX`, and `compstate` during completion.
+  Use `compadd -- word ...` to supply matches. Add `-S` to select the suffix or `-Q` to suppress quoting.
+  Use `compadd -a` for array values. Use `compadd -k` for keys.
+  Use `compadd -F patterns` to exclude words that match a pattern in the array.
+  Use `compadd -O result` to collect matching words without inserting them.
+  Use `compadd -A result` to collect the quoted matches.
+  Use `compadd -D labels` to keep the labels for matching words.
+  These three array operations return 1 because they add no matches to the editor.
+- Use `compdef -n` to preserve an existing registration.
+  Use `compdef -p` for patterns that run before the command function.
+  Use `compdef -P` for fallback patterns. A command function normally skips them.
+  Set `_compskip=all` in a pattern function to stop further completion functions.
+  Use `compdef -N` to resume command registration.
+  Use `compdef -k function complete-word key` to bind a completion function to a key.
+- Set `COMPLETE_IN_WORD` to match both the prefix and the suffix at the cursor.
+  Set `MENU_COMPLETE` to select a match on the first Tab.
+  Use `AUTO_MENU` to cycle through matches after an ambiguous completion.
 - Use `bindkey -M emacs '^R' search` to bind Ctrl+R to the `search` widget.
   Use `bindkey -M emacs` to list the bindings or `bindkey -M emacs -r '^R'` to remove one.
   Use `bindkey -p '^X'` to list longer sequences that start with Ctrl+X.
@@ -1176,7 +1195,7 @@ that declared the variable. Without a local variable, `readonly` marks the globa
 - The `shopt` registry supports a broad subset of Bash options. Unknown options fail.
 - CJSH bridges `bind -x`, `complete`, and `compgen` to the cjsh editor and completion engine alongside native `cjshopt` and `cjsh-widget`.
 - Native `printf -v NAME` assigns formatted text to a scalar or array element. Native `read -a NAME` assigns fields to an indexed array.
-- Zsh mode provides built-in modules. It does not load external module libraries or implement the Zsh completion language.
+- Zsh mode provides built-in modules. It does not load external module libraries.
 - Scoped dialects share one variable table and one set of global hooks (`PS1`, `DEBUG` trap).
   Two tools that overwrite the same hook still conflict unless composed.
   Passing an array directly between a 0-based (`cjsh` or `bash`) function and a 1-based (`zsh`) function shifts element indexes by one.

@@ -173,10 +173,6 @@ int action(const std::string& name) {
         {"clear-screen", IC_KEY_ACTION_CLEAR_SCREEN},
         {"undo", IC_KEY_ACTION_UNDO},
         {"redo", IC_KEY_ACTION_REDO},
-        {"expand-or-complete", IC_KEY_ACTION_COMPLETE},
-        {"complete-word", IC_KEY_ACTION_COMPLETE},
-        {"menu-complete", IC_KEY_ACTION_COMPLETE},
-        {"list-choices", IC_KEY_ACTION_COMPLETE},
     };
     const auto it = actions.find(name);
     return it != actions.end() && ic_execute_key_action(it->second) ? 0 : 1;
@@ -376,6 +372,7 @@ void ZshEditor::begin(Shell& owner) {
     }
     (void)widgets();
     editing = true;
+    menu = {};
     keymap = "main";
     mark = 0;
     if (vi_recording) {
@@ -590,6 +587,8 @@ int ZshEditor::invoke(const std::string& name, Shell& owner,
     try {
         if (widget.builtin) {
             result = run_builtin(widget.function, owner);
+        } else if (!widget.completion.empty()) {
+            result = complete(widget, owner);
         } else if (owner.get_interpreter()->has_function(widget.function)) {
             std::vector<std::string> args{widget.function};
             args.insert(args.end(), arguments.begin(), arguments.end());
@@ -700,6 +699,11 @@ int ZshEditor::run_builtin(const std::string& name, Shell& owner) {
         return move_line(count, name == "up-line", column);
     }
     column.reset();
+    if (name == "expand-or-complete" || name == "complete-word" || name == "menu-complete" ||
+        name == "list-choices" || name == "expand-or-complete-prefix" ||
+        name == "menu-expand-or-complete" || name == "reverse-menu-complete") {
+        return native_completion();
+    }
     if (name == "recursive-edit") {
         // A key in the inner editor starts its own widget invocation.
         auto* outer = std::exchange(active, nullptr);

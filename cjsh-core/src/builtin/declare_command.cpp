@@ -48,6 +48,7 @@
 #include "dialect_services.h"
 #include "error_out.h"
 #include "expansion_engine.h"
+#include "function_export.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
@@ -462,9 +463,11 @@ int handle_function_mode(const std::vector<std::string>& args, size_t operand_st
                     continue;  // -x without a name lists only the exported functions
                 }
             } else {
-                exported_function_manager_set(
-                    function_name, interpreter->get_function_definition_text(function_name)
-                                       .value_or(function_name));
+                if (!exported_function_manager_set(
+                        function_name, interpreter->get_function_definition_text(function_name)
+                                           .value_or(function_name))) {
+                    success = false;
+                }
             }
         } else if (opts.export_action == AttributeAction::Clear) {
             if (operand_start >= args.size()) {

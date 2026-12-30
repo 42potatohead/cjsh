@@ -109,6 +109,15 @@ bool VariableManager::is_dynamic_array(std::string_view name) const {
     return params && params->has_array(*this, name);
 }
 
+const DialectArrayWriter* VariableManager::dynamic_array_writer(std::string_view name) const {
+    const auto* params = config::active_profile().parameters;
+    if (!params || !params->array_writer) {
+        return nullptr;
+    }
+    const auto* writer = params->array_writer(name);
+    return writer && is_dynamic_array(name) ? writer : nullptr;
+}
+
 std::optional<std::string> VariableManager::read_dynamic_scalar(std::string_view name) const {
     if (!is_dynamic_scalar(name)) {
         return std::nullopt;

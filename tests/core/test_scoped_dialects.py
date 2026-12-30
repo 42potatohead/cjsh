@@ -269,7 +269,29 @@ def check_operands_and_errors(check):
           "rc=2\ncjsh\n", error="POSIX001")
 
 
+def check_array_writers(check):
+    for session in ("bash", "cjsh"):
+        check("update a stack entry and an ordinary array",
+              'pushd -n alpha >/dev/null; DIRSTACK[1]=beta; DIRSTACK[0]=ignored; '
+              'echo "${DIRSTACK[1]}:${#DIRSTACK[@]}"; dirstack=(same rest); '
+              'echo "${dirstack[0]}:${dirstack[1]}"', "beta:2\nsame:rest\n", session)
+    check("replace, append, and remove a stack without intercepting an ordinary array",
+          'dirstack=(a b); dirstack+=(c); print -r -- "$dirstack[1]:$dirstack[3]"; '
+          'DIRSTACK=(one two); print -r -- "$DIRSTACK[1]:$DIRSTACK[2]"; '
+          'unset dirstack; print "$+dirstack"', "a:c\none:two\n0\n", "zsh")
+
+
 def check_process_exports(check):
+    exported = "printenv 'BASH_FUNC_probe%%' >/dev/null && echo exported || echo absent"
+    for session in PROBES:
+        check("use the profile rule for function exports",
+              f"set -a; probe() {{ :; }}; set +a; {exported}; unset -f probe; {exported}",
+              ("absent" if session == "posix" else "exported") + "\nabsent\n", session)
+    for session in ("bash", "cjsh"):
+        check("remove an exported function from a different dialect",
+              f"probe() {{ :; }}; declare -fx probe; {exported}; "
+              f"cjshopt dialect eval zsh 'unset -f probe'; {exported}",
+              "exported\nabsent\n", session)
     observe = 'echo "shell=<${probe-absent}>"; printenv probe || echo absent'
     for session, target in product(PROBES, repeat=2):
         body = (f'scoped() {{ local probe="in scope"; export probe; {STATUS}; {observe}; '
@@ -822,6 +844,7 @@ def main(binary, enabled):
         check_operand_order(check)
         check_pipeline_output(check)
         check_operands_and_errors(check)
+        check_array_writers(check)
         check_process_exports(check)
         check_posixly_correct(check)
         check_pipestatus(check)

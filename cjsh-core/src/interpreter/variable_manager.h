@@ -46,6 +46,8 @@
 #include "associative_array.h"
 #include "shell_dialect.h"
 
+struct DialectArrayWriter;
+
 class VariableManager {
    public:
     using VariableMap = std::unordered_map<std::string, std::optional<std::string>>;
@@ -499,6 +501,7 @@ class VariableManager {
     bool is_line_number(std::string_view name) const;
     std::uint32_t next_random() const;
     bool is_dynamic_array(std::string_view name) const;
+    const DialectArrayWriter* dynamic_array_writer(std::string_view name) const;
     std::optional<std::string> read_dynamic_scalar(std::string_view name) const;
     std::vector<std::string> read_dynamic_array(std::string_view name) const;
     bool assign_scalar_in_frame(const std::string& name, const std::string& value, bool append,

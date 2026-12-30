@@ -41,7 +41,6 @@
 
 #include "grammar_rules.h"
 #include "parser_utils.h"
-#include "shell_dialect.h"
 #include "syntax_parser_internal.h"
 #include "syntax_tree.h"
 

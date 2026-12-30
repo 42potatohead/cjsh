@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "arithmetic_evaluator.h"
+#include "dialect_array_writer.h"
 #include "error_out.h"
 #include "expansion_engine.h"
 #include "interpreter.h"
@@ -168,18 +169,9 @@ bool VariableManager::assign_array_literal(const std::string& name,
                                InterpreterError::Kind::Parameter);
     }
     set_unassigned_attribute(name, frame, false);
-    if (!local_scope && name == "dirstack" && is_dynamic_array(name)) {
-        auto& stack = shell->get_directory_stack();
-        if (!append) {
-            stack.clear();
-        }
-        std::vector<std::string> added;
-        added.reserve(elements.size());
-        for (auto it = elements.rbegin(); it != elements.rend(); ++it) {
-            added.push_back(it->value);
-        }
-        stack.insert(stack.begin(), added.begin(), added.end());
-        return true;
+    if (const auto* writer = local_scope ? nullptr : dynamic_array_writer(name);
+        writer && writer->literal) {
+        return writer->literal(name, elements, append);
     }
     const bool special = !local_scope && module_association(name);
     AssociativeArray changes;
@@ -1167,15 +1159,10 @@ bool VariableManager::assign_array_element_value(const std::string& name,
         }
         return write_module_table(name, key, value, append);
     }
-    if (name == "DIRSTACK" && is_dynamic_array(name)) {
-        // An assignment changes an existing entry. Only cd changes entry 0.
+    if (const auto* writer = dynamic_array_writer(name); writer && writer->element) {
         const auto entries = read_dynamic_array(name);
         const auto index = evaluate_array_index_expression(index_expr);
-        if (index && *index > 0 && *index < static_cast<long long>(entries.size())) {
-            auto& stack = shell->get_directory_stack();
-            stack[stack.size() - static_cast<size_t>(*index)] = value;
-        }
-        return true;
+        return writer->element(name, entries, index, value, append);
     }
     const size_t frame = local_scope ? find_local_frame(name) : local_variable_stack.size();
 

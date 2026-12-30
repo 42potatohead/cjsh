@@ -41,6 +41,7 @@
 
 #include "dialect.h"
 #include "dialect_policy.h"  // IWYU pragma: export
+#include "function_export.h"
 #include "grammar_rules.h"
 #include "shell_option.h"
 
@@ -48,6 +49,7 @@ class BuiltinTable;
 struct DialectOptions;
 struct DialectJobs;
 struct DialectExpansion;
+struct DialectArrayWriter;
 class DialectEditor;
 class DialectHistory;
 class DialectModules;
@@ -84,6 +86,7 @@ struct DialectParameters {
     const char* command = nullptr;
     const char* writable_subshell = nullptr;
     std::initializer_list<const char*> listed;
+    const DialectArrayWriter* (*array_writer)(std::string_view) = nullptr;
 };
 
 extern const DialectParameters shell_parameters;
@@ -116,6 +119,8 @@ struct DialectProfile {
     std::optional<std::string> (*prompt_callback)(const std::string&) = nullptr;
     std::string (*decode_prompt)(std::string, bool) = nullptr;
     void (*complete_word)(ic_completion_env_s*, const std::string&) = nullptr;
+    FunctionExport (*encode_function)(const std::string&,
+                                      const std::string&) = encode_shell_function;
     const BuiltinTable* builtins = nullptr;
     const DialectOptions* options = nullptr;
     std::unique_ptr<DialectEditor> (*editor)() = nullptr;
@@ -177,6 +182,7 @@ struct DialectProfile {
     }
 
     constexpr void enable_extensions() {
+        policy.execution.allexport_functions = true;
         policy.variables.extended_assignments = true;
         policy.expansion.brace_expansion = true;
         policy.variables.extended_dynamic_vars = true;

@@ -49,6 +49,7 @@
 #include "error_out.h"
 #include "flags.h"
 #include "function_evaluator.h"
+#include "function_export.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
 #include "interpreter_error.h"
@@ -921,10 +922,10 @@ int ShellScriptInterpreter::execute_compound(const syntax::Command& command,
             }
             for (const auto& name : names) {
                 functions[name] = definition;
-                // As in Bash, allexport also exports each function that the shell defines.
                 if (exported_function_manager_is(name) ||
-                    (!config::is_posix_mode() && shell->get_shell_option(ShellOption::Allexport))) {
-                    exported_function_manager_set(
+                    (config::dialect_policy().execution.allexport_functions &&
+                     shell->get_shell_option(ShellOption::Allexport))) {
+                    (void)exported_function_manager_set(
                         name, get_function_definition_text(name).value_or(name));
                 }
             }

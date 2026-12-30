@@ -143,6 +143,7 @@ struct DialectPolicy {
     } expansion;
 
     struct Execution {
+        bool allexport_functions = false;
         bool allow_clobber_empty = false;
         bool argv0 = false;
         bool assignment_failure_aborts_list = false;

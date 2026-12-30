@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -39,6 +40,7 @@
 #include <vector>
 
 #include "builtin.h"
+#include "dialect_array_writer.h"
 #include "dialect_profile.h"
 #include "interpreter.h"
 #include "shell.h"
@@ -175,6 +177,21 @@ std::vector<std::string> read_array(const VariableManager& variables, std::strin
     return {};
 }
 
+bool assign_directory(std::string_view, const std::vector<std::string>& entries,
+                      std::optional<long long> index, const std::string& value, bool) {
+    // Only cd changes entry zero.
+    if (index && *index > 0 && *index < static_cast<long long>(entries.size())) {
+        auto& stack = shell->get_directory_stack();
+        stack[stack.size() - static_cast<size_t>(*index)] = value;
+    }
+    return true;
+}
+
+const DialectArrayWriter* array_writer(std::string_view name) {
+    static constexpr DialectArrayWriter writer{nullptr, assign_directory};
+    return name == "DIRSTACK" ? &writer : nullptr;
+}
+
 }  // namespace
 
 bool config::readonly_shell_parameter(std::string_view name) {
@@ -183,4 +200,4 @@ bool config::readonly_shell_parameter(std::string_view name) {
 
 constexpr config::DialectParameters config::shell_parameters{
     dynamic,           has_scalar, read_scalar,    has_array,       read_array, assignable,
-    requires_elements, nullptr,    "BASH_COMMAND", "BASH_SUBSHELL", {}};
+    requires_elements, nullptr,    "BASH_COMMAND", "BASH_SUBSHELL", {},         array_writer};

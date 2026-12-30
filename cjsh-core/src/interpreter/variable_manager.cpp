@@ -45,6 +45,7 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
+#include "dialect_array_writer.h"
 #include "dialect_services.h"
 #include "error_out.h"
 #include "flags.h"
@@ -923,10 +924,10 @@ bool VariableManager::unset_variable(const std::string& target, bool* invalid_su
         shell->dialect_modules().hide_parameter(parsed.name);
         return true;
     }
-    if (!local_scope && config::active_profile().modules && parsed.name == "dirstack" &&
-        is_dynamic_array(parsed.name) && !parsed.has_index) {
-        shell->dialect_modules().hide_parameter(parsed.name);
-        return true;
+    if (!local_scope && !parsed.has_index) {
+        if (const auto* writer = dynamic_array_writer(parsed.name); writer && writer->unset) {
+            return writer->unset(parsed.name);
+        }
     }
     if (parsed.has_index) {
         const bool declared_unset = is_declared_unset(parsed.name, false);

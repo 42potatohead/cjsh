@@ -36,6 +36,7 @@
 #include "dialect/modules/zsh/zsh_dialect.h"
 
 #include "builtin.h"
+#include "dialect_array_writer.h"
 #include "dialect_profile.h"
 #include "exec.h"
 #include "flags.h"
@@ -180,6 +181,31 @@ std::string read_scalar(const VariableManager& variables, std::string_view name)
     return std::string(output);
 }
 
+bool assign_directories(std::string_view,
+                        const std::vector<VariableManager::ArrayElement>& elements, bool append) {
+    auto& stack = shell->get_directory_stack();
+    if (!append) {
+        stack.clear();
+    }
+    std::vector<std::string> added;
+    added.reserve(elements.size());
+    for (auto it = elements.rbegin(); it != elements.rend(); ++it) {
+        added.push_back(it->value);
+    }
+    stack.insert(stack.begin(), added.begin(), added.end());
+    return true;
+}
+
+bool unset_directories(std::string_view name) {
+    shell->dialect_modules().hide_parameter(name);
+    return true;
+}
+
+const DialectArrayWriter* array_writer(std::string_view name) {
+    static constexpr DialectArrayWriter writer{assign_directories, nullptr, unset_directories};
+    return name == "dirstack" ? &writer : nullptr;
+}
+
 }  // namespace
 
 bool config::readonly_zsh_parameter(std::string_view name) {
@@ -200,4 +226,5 @@ constexpr config::DialectParameters config::zsh_parameters{
     omit_declaration,
     nullptr,
     nullptr,
-    {"argv", "ARGC", "status", "zsh_eval_context", "ZSH_EVAL_CONTEXT", "ZSH_VERSION"}};
+    {"argv", "ARGC", "status", "zsh_eval_context", "ZSH_EVAL_CONTEXT", "ZSH_VERSION"},
+    array_writer};

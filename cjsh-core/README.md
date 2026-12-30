@@ -124,6 +124,8 @@ An executable named `example-sh` selects the profile without a flag.
 - Use `DialectFeature` to select command groups. Use `ShellOption` to set defaults. Explicit script options take precedence.
 - Register a sorted [`BuiltinTable`](src/dialect/dialect_builtins.h) to add or replace commands. An override applies only to that profile.
 - Use [syntax providers](src/dialect/dialect_syntax.h) for parameter syntax, glob patterns, and validation. The lexer uses the grammar of the current block.
+- A parameter provider can supply an [array writer](src/dialect/dialect_array_writer.h). Omit individual operations to keep ordinary array behavior.
+- Set `profile.encode_function` to choose the [environment representation](src/dialect/function_export.h) of an exported function.
 - Put provider implementations in `.cpp` files in the same module. Assign callbacks or service factories in the profile.
 - Include a header in another module subdirectory by its path from `src/`. CMake keeps those directories off the shared include path.
 - Use [`ScopedDialect`](src/dialect/shell_dialect.h) for temporary selection. The shell restores the caller’s options and preserves the dialect of sticky definitions.

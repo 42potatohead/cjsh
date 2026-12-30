@@ -62,6 +62,7 @@
 #include "exec_internal.h"
 #include "flags.h"
 #include "function_evaluator.h"
+#include "function_export.h"
 #include "function_ref.h"
 #include "grammar_rules.h"
 #include "interpreter_error.h"

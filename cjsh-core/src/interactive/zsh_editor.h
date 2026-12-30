@@ -39,6 +39,7 @@
 #include <vector>
 
 class Shell;
+struct ic_completion_env_s;
 
 class ZshEditor {
    public:
@@ -53,6 +54,12 @@ class ZshEditor {
     std::vector<std::string> keymap_names() const;
     int zle(const std::vector<std::string>& args, Shell& owner);
     int bindkey(const std::vector<std::string>& args, Shell& owner);
+
+    int compadd(const std::vector<std::string>& args, Shell& owner);
+    bool publish_completions(ic_completion_env_s* env) const;
+    bool completing() const {
+        return completion != nullptr;
+    }
 
     void begin(Shell& owner);
     bool handle_key(std::uint32_t key, Shell& owner);
@@ -96,6 +103,16 @@ class ZshEditor {
     };
     std::optional<SavedLine> take_line();
     std::vector<SavedLine> lines;
+    struct CompletionMenu {
+        std::vector<std::string> choices;
+        size_t index = 0;
+        bool pending = false;
+    };
+    CompletionMenu menu;
+    struct Completion;
+    Completion* completion = nullptr;
+    int complete(const Widget& widget, Shell& owner);
+    int native_completion();
     Frame* active = nullptr;
     std::string keymap = "main";
     std::string last_widget;

@@ -552,12 +552,18 @@ exec {shlex.quote(real_compiler)} "$@"
         else:
             self.assertEqual(definitions["CJSH_CXX_STANDARD"], "17")
 
+    def available_dialects(self) -> set[str]:
+        modules = self.source_dir / "cjsh-core/src/dialect/modules"
+        return {path.parent.name for path in modules.glob("*/*_dialect.h")}
+
+    def has_mixed_fixtures(self) -> bool:
+        return {"cjsh", "posix", "bash", "zsh"} <= self.available_dialects()
+
     def test_dialect_modules_are_independent(self) -> None:
         source = self.source_dir / "cjsh-core/src"
         modules = source / "dialect/modules"
-        headers = list(modules.glob("*/*_dialect.h"))
-        self.assertTrue(headers)
-        providers = {header.parent.name for header in headers}
+        providers = self.available_dialects()
+        self.assertTrue(providers)
         for path in source.rglob("*"):
             if path.suffix not in {".cpp", ".h"} or path.is_relative_to(modules):
                 continue
@@ -584,6 +590,27 @@ exec {shlex.quote(real_compiler)} "$@"
                         self.assertTrue(path.is_relative_to(source / name), str(path))
                 for arg in load_cpp_compile_arguments(build_dir):
                     self.assertFalse(Path(arg.removeprefix("-I")).is_relative_to(source), arg)
+
+    def test_dialect_exclusions_follow_reconfiguration(self) -> None:
+        modules = self.source_dir / "cjsh-core/src/dialect/modules"
+        selected = min(self.available_dialects())
+        build = self.configure_project(
+            [*generator_args(), "-DCJSH_BUILD_TESTS=ON", f"-DCJSH_DIALECTS={selected}"]
+        )
+        manifest = build / "dialect_exclusions.txt"
+        excluded = set(map(Path, manifest.read_text(encoding="utf-8").splitlines()))
+        expected = {path for path in modules.rglob("*") if path.suffix in {".cpp", ".h"}
+                    and not path.is_relative_to(modules / selected)}
+        self.assertEqual({path for path in excluded if path.is_relative_to(modules)}, expected)
+        self.assertTrue(all(path.is_relative_to(self.source_dir / "tests") for path in excluded - expected))
+        self.assertIn(self.source_dir / "tests/core/test_syntax_parser.cpp", excluded)
+        self.assertNotIn(self.source_dir / "tests/runner/run_test.c", excluded)
+
+        subprocess.run(["cmake", "-S", str(self.source_dir), "-B", str(build), "-DCJSH_DIALECTS=all"],
+                       check=True, capture_output=True, timeout=60)
+        restored = set(map(Path, manifest.read_text(encoding="utf-8").splitlines()))
+        self.assertFalse(restored & expected)
+        self.assertEqual(restored, set() if self.has_mixed_fixtures() else excluded - expected)
 
     def test_discover_and_remove_dialect(self) -> None:
         with tempfile.TemporaryDirectory(prefix="cjsh-dialect-example-") as directory:
@@ -662,8 +689,10 @@ exec {shlex.quote(real_compiler)} "$@"
         other_sources = (
             "cjsh-core/src/builtin/builtin.cpp",
             "cjsh-isocline/src/core/isocline.c",
-            "tests/completions/test_completions.cpp",
+            "tests/fuzz/parser_fuzzer.cpp",
         )
+        if self.has_mixed_fixtures():
+            other_sources += ("tests/completions/test_completions.cpp",)
         for source_suffix in other_sources:
             definitions = extract_definitions(
                 load_compile_arguments_for_source_suffix(build_dir, source_suffix)
@@ -754,14 +783,17 @@ exec {shlex.quote(real_compiler)} "$@"
         build_dir = self.configure_project(
             ["--preset", "release", "-DCJSH_OILS_SPEC_DIR=", "-DCJSH_YASH_SRC_DIR="]
         )
+        command = ["ctest", "--test-dir", str(build_dir), "-j", "2", "--output-on-failure",
+                   "-R", r"^conformance\.(oils|yash|corpus)"]
+        if not self.has_mixed_fixtures():
+            result = subprocess.run([*command, "-N"], check=True, capture_output=True, text=True)
+            self.assertIn("Total Tests: 0", result.stdout)
+            return
         subprocess.run(
-            ["cmake", "--build", str(build_dir), "--target", "cjsh_test_runner"], check=True
+            ["cmake", "--build", str(build_dir), "--target", "cjsh_test_runner", "--parallel", "2"],
+            check=True,
         )
-        result = subprocess.run(
-            ["ctest", "--test-dir", str(build_dir), "--output-on-failure",
-             "-R", r"^conformance\.(oils|yash|corpus)"],
-            capture_output=True, text=True,
-        )
+        result = subprocess.run(command, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("6 tests failed out of 6", result.stdout)
         self.assertIn("conformance.oils.bash", result.stdout)

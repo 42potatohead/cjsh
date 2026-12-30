@@ -150,8 +150,10 @@ python3 tests/lint.py
 The script checks formatting and analyzes every compilation unit, its project
 headers, and standalone headers, treating lint warnings as failures. Included isocline
 C implementation fragments are analyzed through their owning compilation units.
-Sources missing from the compilation database are errors, not silent skips; configure
-with `CJSH_BUILD_TESTS=ON` and `CJSH_GENERATE_COMPILE_COMMANDS=ON` (the `release` defaults).
+Configure with `CJSH_BUILD_TESTS=ON` and `CJSH_GENERATE_COMPILE_COMMANDS=ON` (the `release` defaults).
+For a [subset of dialects](cjsh-core/README.md#selecting-or-removing-dialects), CMake lists the disabled modules and mixed tests in `dialect_exclusions.txt`.
+The script checks formatting for all files. Static analysis skips only the files that CMake excludes.
+The script reports any other source missing from the compilation database as an error.
 The script does not modify sources or the build's compilation database.
 It also rejects deferral markers (`todo:`, `fixme:`, `shortcut:`, `ponytail:`, `TODO`, `FIXME`) in those files.
 Implement the complete behavior and do not record a known limit in a comment.

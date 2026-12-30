@@ -255,12 +255,76 @@ if(Python3_Interpreter_FOUND)
     )
 endif()
 
-# The remaining fixtures switch among the four built-in profiles.
+if(UNIX)
+    add_library(startup_policy_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/startup_policy_injector.c")
+    target_link_libraries(startup_policy_injector PRIVATE ${CMAKE_DL_LIBS})
+    set_target_properties(startup_policy_injector PROPERTIES PREFIX "")
+    add_executable(lifecycle_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/lifecycle_probe.c")
+    add_library(
+        fg_terminal_race_injector
+        SHARED
+        "${CMAKE_CURRENT_SOURCE_DIR}/core/fg_terminal_race_injector.c"
+    )
+    set_target_properties(fg_terminal_race_injector PROPERTIES PREFIX "")
+    # Only the macOS test uses this injector. The libraries of Linux use other names for some of the
+    # functions that it replaces. Linux builds it for the linter.
+    add_library(syscall_fault_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/syscall_fault_injector.c")
+    set_target_properties(syscall_fault_injector PROPERTIES PREFIX "")
+endif()
+
+# These fixtures switch among the four built-in profiles.
+set(mixed_dialects TRUE)
 foreach(required IN ITEMS cjsh posix bash zsh)
     if(NOT required IN_LIST CJSH_ENABLED_DIALECTS)
-        return()
+        set(mixed_dialects FALSE)
     endif()
 endforeach()
+
+function(cjsh_add_mixed_fixture name)
+    cmake_parse_arguments(PARSE_ARGV 1 fixture "PROBE" "" "")
+    if(NOT mixed_dialects)
+        foreach(source IN LISTS fixture_UNPARSED_ARGUMENTS)
+            set_property(GLOBAL APPEND PROPERTY CJSH_DIALECT_EXCLUSIONS "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
+        endforeach()
+        return()
+    endif()
+    add_executable(${name} ${fixture_UNPARSED_ARGUMENTS})
+    target_link_libraries(${name} PRIVATE cjsh_core)
+    if(NOT fixture_PROBE)
+        cjsh_add_test(NAME "${name}" COMMAND "${name}")
+        set_tests_properties("${name}" PROPERTIES LABELS "unit")
+    endif()
+endfunction()
+
+cjsh_add_mixed_fixture(
+    completion_tests
+    completions/test_completions.cpp
+    completions/test_completion_globals.cpp
+)
+cjsh_add_mixed_fixture(syntax_highlighting_tests highlighter/test_syntax_highlighting.cpp)
+cjsh_add_mixed_fixture(history_expansion_tests test_history_expansion.cpp)
+cjsh_add_mixed_fixture(agent_mode_tests core/test_agent_mode.cpp)
+cjsh_add_mixed_fixture(function_syntax_tests core/test_function_syntax.cpp)
+cjsh_add_mixed_fixture(loop_syntax_tests core/test_loop_syntax.cpp)
+cjsh_add_mixed_fixture(system_paths_tests core/test_system_paths.cpp)
+cjsh_add_mixed_fixture(file_snapshot_tests core/test_file_snapshot.cpp)
+cjsh_add_mixed_fixture(command_lookup_tests core/test_command_lookup.cpp)
+cjsh_add_mixed_fixture(variable_lookup_tests core/test_variable_lookup.cpp)
+cjsh_add_mixed_fixture(validation_token_tests core/test_validation_tokens.cpp)
+cjsh_add_mixed_fixture(pattern_endpoint_tests core/test_pattern_endpoints.cpp)
+cjsh_add_mixed_fixture(syntax_parser_tests core/test_syntax_parser.cpp)
+cjsh_add_mixed_fixture(arithmetic_expansion_tests core/test_arithmetic_expansion.cpp)
+cjsh_add_mixed_fixture(builtin_option_tests core/test_builtin_options.cpp)
+cjsh_add_mixed_fixture(executor_tests core/test_executor.cpp)
+cjsh_add_mixed_fixture(parameter_expansion_tests core/test_parameter_expansion.cpp)
+cjsh_add_mixed_fixture(utility_function_tests core/test_utility_functions.cpp)
+cjsh_add_mixed_fixture(syntax_validation_probe PROBE core/syntax_validation_probe.cpp)
+if(Python3_Interpreter_FOUND)
+    cjsh_add_mixed_fixture(parser_shadow_probe PROBE rebuild/parser_shadow_probe.cpp)
+endif()
+if(NOT mixed_dialects)
+    return()
+endif()
 
 # Register shell files individually so CTest can schedule them with --parallel.
 file(GLOB CJSH_SHELL_TEST_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shell/test_*.sh")
@@ -308,113 +372,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
 endif()
 
-if(UNIX)
-    add_library(startup_policy_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/startup_policy_injector.c")
-    target_link_libraries(startup_policy_injector PRIVATE ${CMAKE_DL_LIBS})
-    set_target_properties(startup_policy_injector PROPERTIES PREFIX "")
-    add_executable(lifecycle_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/lifecycle_probe.c")
-    add_library(
-        fg_terminal_race_injector
-        SHARED
-        "${CMAKE_CURRENT_SOURCE_DIR}/core/fg_terminal_race_injector.c"
-    )
-    set_target_properties(fg_terminal_race_injector PROPERTIES PREFIX "")
-    # Only the macOS test uses this injector. The libraries of Linux use other names for some of the
-    # functions that it replaces. Linux builds it for the linter.
-    add_library(syscall_fault_injector SHARED "${CMAKE_CURRENT_SOURCE_DIR}/core/syscall_fault_injector.c")
-    set_target_properties(syscall_fault_injector PROPERTIES PREFIX "")
-endif()
-
-add_executable(
-    completion_tests
-    "${CMAKE_CURRENT_SOURCE_DIR}/completions/test_completions.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/completions/test_completion_globals.cpp"
-)
-target_link_libraries(completion_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(
-    syntax_highlighting_tests
-    "${CMAKE_CURRENT_SOURCE_DIR}/highlighter/test_syntax_highlighting.cpp"
-)
-target_link_libraries(syntax_highlighting_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(
-    history_expansion_tests
-    "${CMAKE_CURRENT_SOURCE_DIR}/test_history_expansion.cpp"
-)
-target_link_libraries(history_expansion_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(agent_mode_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_agent_mode.cpp")
-target_link_libraries(agent_mode_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(function_syntax_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_function_syntax.cpp")
-target_link_libraries(function_syntax_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(loop_syntax_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_loop_syntax.cpp")
-target_link_libraries(loop_syntax_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(system_paths_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_system_paths.cpp")
-target_link_libraries(system_paths_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(file_snapshot_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_file_snapshot.cpp")
-target_link_libraries(file_snapshot_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(command_lookup_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_command_lookup.cpp")
-target_link_libraries(command_lookup_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(variable_lookup_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_variable_lookup.cpp")
-target_link_libraries(variable_lookup_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(validation_token_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_validation_tokens.cpp")
-target_link_libraries(validation_token_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(pattern_endpoint_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_pattern_endpoints.cpp")
-target_link_libraries(pattern_endpoint_tests PRIVATE cjsh_core cjsh_isocline)
-
-add_executable(syntax_parser_tests "${CMAKE_CURRENT_SOURCE_DIR}/core/test_syntax_parser.cpp")
-target_link_libraries(syntax_parser_tests PRIVATE cjsh_core)
-
-add_executable(arithmetic_expansion_tests core/test_arithmetic_expansion.cpp)
-target_link_libraries(arithmetic_expansion_tests PRIVATE cjsh_core)
-
-add_executable(builtin_option_tests core/test_builtin_options.cpp)
-target_link_libraries(builtin_option_tests PRIVATE cjsh_core)
-
-add_executable(executor_tests core/test_executor.cpp)
-target_link_libraries(executor_tests PRIVATE cjsh_core)
-
-add_executable(parameter_expansion_tests core/test_parameter_expansion.cpp)
-target_link_libraries(parameter_expansion_tests PRIVATE cjsh_core)
-
-add_executable(utility_function_tests core/test_utility_functions.cpp)
-target_link_libraries(utility_function_tests PRIVATE cjsh_core)
-
-add_executable(syntax_validation_probe "${CMAKE_CURRENT_SOURCE_DIR}/core/syntax_validation_probe.cpp")
-target_link_libraries(syntax_validation_probe PRIVATE cjsh_core cjsh_isocline)
-
-foreach(suite IN ITEMS
-        completion_tests
-        syntax_highlighting_tests
-        history_expansion_tests
-        agent_mode_tests
-        function_syntax_tests
-        loop_syntax_tests
-        system_paths_tests
-        file_snapshot_tests
-        command_lookup_tests
-        variable_lookup_tests
-        validation_token_tests
-        syntax_parser_tests
-        pattern_endpoint_tests
-        arithmetic_expansion_tests
-        builtin_option_tests
-        executor_tests
-        parameter_expansion_tests
-        utility_function_tests)
-    cjsh_add_test(NAME "${suite}" COMMAND "${suite}")
-    set_tests_properties("${suite}" PROPERTIES LABELS "unit")
-endforeach()
-
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_property(
         TEST executor_tests shell.test_printf_comprehensive APPEND PROPERTY ENVIRONMENT
@@ -450,8 +407,6 @@ cjsh_add_test(
 set_tests_properties(parser_multiline_parse_tests PROPERTIES TIMEOUT 30)
 
 if(Python3_Interpreter_FOUND)
-    add_executable(parser_shadow_probe "${CMAKE_CURRENT_SOURCE_DIR}/rebuild/parser_shadow_probe.cpp")
-    target_link_libraries(parser_shadow_probe PRIVATE cjsh_core)
     target_include_directories(parser_shadow_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/core")
     cjsh_add_test(
         NAME syntax_tree_input_tests

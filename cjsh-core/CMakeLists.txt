@@ -38,7 +38,10 @@ file(
 
 set(CJSH_DIALECTS "all" CACHE STRING "Build all dialects or a semicolon-separated list of dialect names")
 include("${PROJECT_SOURCE_DIR}/cmake/CJSHDialects.cmake")
+set(dialect_inputs ${CJSH_ALL_CPP} ${CJSH_ALL_HEADERS})
 cjsh_select_dialects()
+list(REMOVE_ITEM dialect_inputs ${CJSH_ALL_CPP} ${CJSH_ALL_HEADERS})
+set_property(GLOBAL PROPERTY CJSH_DIALECT_EXCLUSIONS "${dialect_inputs}")
 set(CJSH_ENABLED_DIALECTS "${CJSH_ENABLED_DIALECTS}" PARENT_SCOPE)
 
 set(CJSH_MAIN_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/cjsh.cpp")

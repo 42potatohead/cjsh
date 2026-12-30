@@ -109,6 +109,14 @@ def discover_files(root: Path) -> list[Path]:
     )
 
 
+def analysis_files(build_dir: Path, files: list[Path]) -> list[Path]:
+    manifest = build_dir / "dialect_exclusions.txt"
+    if not manifest.is_file():
+        return files
+    excluded = {Path(line).resolve() for line in manifest.read_text(encoding="utf-8").splitlines()}
+    return [path for path in files if path not in excluded]
+
+
 def load_database(build_dir: Path, files: list[Path]) -> dict[Path, dict]:
     database = build_dir / "compile_commands.json"
     if not database.is_file():
@@ -603,11 +611,12 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError(f"Cannot find {executable}; install LLVM or use --clang-{name}.")
         commands = {}
         if "tidy" in tools:
-            commands = load_database(build_dir, files)
-            verify_source_coverage(ROOT, files, commands)
+            selected = analysis_files(build_dir, files)
+            commands = load_database(build_dir, selected)
+            verify_source_coverage(ROOT, selected, commands)
             headers = {
                 header: header_command(header, commands, ROOT)
-                for header in files if header.suffix in HEADER_SUFFIXES
+                for header in selected if header.suffix in HEADER_SUFFIXES
             }
             commands.update(headers)
             add_macos_sdk(commands)

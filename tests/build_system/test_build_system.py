@@ -625,7 +625,8 @@ exec {shlex.quote(real_compiler)} "$@"
             name = module.name
             selector = "ShellDialect::" + name.capitalize()
             profile = name + "_dialect"
-            (module / f"{profile}.h").write_text(
+            header = module / f"{profile}.h"
+            header.write_text(
                 '#pragma once\n#include "dialect_profile.h"\nnamespace config {\n'
                 f'inline constexpr DialectProfile {profile}{{\n'
                 f'    {selector}, "{name}", "Probe", "Use the test dialect", "{name}-sh"}};\n}}\n',
@@ -646,6 +647,12 @@ exec {shlex.quote(real_compiler)} "$@"
             # Compile only the probe with the same flags as the rest of the shell.
             command = commands[0]
             subprocess.run(parse_compile_arguments(command), cwd=command["directory"], check=True, timeout=90)
+            # Check the primary selector before the runner or the documentation uses it.
+            valid = header.read_text(encoding="utf-8")
+            header.write_text(valid.replace(f'"{name}"', '"different"'), encoding="utf-8")
+            invalid = subprocess.run(parse_compile_arguments(command), cwd=command["directory"],
+                                     capture_output=True, timeout=90)
+            self.assertNotEqual(invalid.returncode, 0)
             shutil.rmtree(module)
             subprocess.run(["cmake", "-S", str(source), "-B", str(build)],
                            check=True, capture_output=True, timeout=60)

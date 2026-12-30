@@ -48,9 +48,9 @@
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
-#include "command_command.h"
 #include "control_flow.h"
 #include "dialect_builtins.h"
+#include "dialect_prefixes.h"
 #include "dialect_syntax.h"
 #include "error_out.h"
 #include "exec.h"
@@ -917,8 +917,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
         }
         pending_assignment_exit_status.reset();
         try {
-            prepared.zsh_simple_command = config::dialect_policy().execution.trace_redirections &&
-                                          stage.kind == syntax::CommandKind::Simple;
+            prepared.trace_simple_command = config::dialect_policy().execution.trace_redirections &&
+                                            stage.kind == syntax::CommandKind::Simple;
             const bool words_first =
                 config::dialect_policy().execution.pipeline_words_first && stage_count > 1;
             if (!words_first) {
@@ -927,8 +927,9 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
             std::optional<TreeNode> deferred_node;
             bool redirections_first = false;
             using Prefix = VariableManager::ParameterScope;
-            std::optional<Prefix::Mode> zsh_prefix_mode;
-            bool zsh_declaration = false;
+            const auto* prefixes = config::active_profile().prefixes;
+            std::optional<Prefix::Mode> prefix_mode;
+            bool scoped_declaration = false;
             if (stage.kind == syntax::CommandKind::Subshell) {
                 prepared.original_text =
                     source.substr(stage.span.begin, stage.span.end - stage.span.begin);
@@ -1001,57 +1002,56 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                                       const auto name = text.substr(0, text.find_first_of("+="));
                                       return readonly_manager_is_declared(std::string(name));
                                   })));
-                const bool zsh_prefix = config::dialect_policy().execution.scoped_prefixes &&
-                                        !stage.assignments.empty();
-                if (zsh_prefix) {
+                const bool scoped_prefix = prefixes && !stage.assignments.empty();
+                if (scoped_prefix) {
                     const auto span = stage.words.front().span;
                     const auto utility = source.substr(span.begin, span.end - span.begin);
-                    zsh_declaration =
+                    scoped_declaration =
                         declaration_utility(utility) && !resolves_to_function(std::string(utility));
-                    if (zsh_declaration) {
+                    if (scoped_declaration) {
                         // Zsh expands declaration operands in the prefix scope.
                         prepared.args.emplace_back(utility);
                     }
                 }
-                if (!zsh_declaration) {
+                if (!scoped_declaration) {
                     expand_arguments(stage, source, prepared,
-                                     redirections_first || zsh_prefix ? ArgumentPhase::Words
-                                                                      : ArgumentPhase::All);
+                                     redirections_first || scoped_prefix ? ArgumentPhase::Words
+                                                                         : ArgumentPhase::All);
                 }
-                const bool modifier =
-                    prepared.zsh_simple_command && !prepared.args.empty() &&
-                    (prepared.args.front() == "command" || prepared.args.front() == "builtin");
-                if (zsh_prefix || modifier) {
+                const bool modifier = prefixes && !prepared.args.empty() &&
+                                      builtin_has_flag(prepared.args.front(),
+                                                       kFlagCommandPrefix | kFlagBuiltinPrefix);
+                if (scoped_prefix || modifier) {
                     size_t program = 0;
-                    const auto scope = zsh_prefix_scope(*shell, prepared.args, 0, &program);
-                    if (scope == ZshPrefixScope::MissingBuiltin) {
+                    const auto scope = prefixes->scope(*shell, prepared.args, 0, &program);
+                    if (scope == PrefixScope::MissingBuiltin) {
                         // A missing builtin skips assignments and redirections.
                         prepared.traced = true;
                         pending_assignment_exit_status.reset();
                         return 0;
                     }
-                    if (scope == ZshPrefixScope::Empty || scope == ZshPrefixScope::Assignment) {
+                    if (scope == PrefixScope::Empty || scope == PrefixScope::Assignment) {
                         if (redirections_first ||
-                            (zsh_prefix && scope == ZshPrefixScope::Assignment)) {
+                            (scoped_prefix && scope == PrefixScope::Assignment)) {
                             prepared.args.clear();
                             deferred_node = TreeNode{&stage, source, stage_line, stage_count, 0};
                         } else {
                             prepared.traced = true;
                         }
-                    } else if (!zsh_prefix) {
+                    } else if (!scoped_prefix) {
                         if (program != 0 && traces()) {
                             if (!prepared.command_trace) {
                                 prepared.command_trace = std::make_shared<Command::ZshTrace>();
                             }
                             prepared.command_trace->program = program;
                         }
-                    } else if (scope == ZshPrefixScope::Command) {
-                        zsh_prefix_mode = Prefix::Mode::External;
+                    } else if (scope == PrefixScope::Command) {
+                        prefix_mode = Prefix::Mode::External;
                     } else if (prepared.args.empty() ||
                                builtin_retains_assignments(prepared.args)) {
-                        zsh_prefix_mode = Prefix::Mode::Persistent;
+                        prefix_mode = Prefix::Mode::Persistent;
                     } else {
-                        zsh_prefix_mode = Prefix::Mode::Temporary;
+                        prefix_mode = Prefix::Mode::Temporary;
                     }
                     redirections_first = false;
                 }
@@ -1216,13 +1216,13 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                 prepared.add_redirection(CommandRedirectionType::Duplicate, "", STDERR_FILENO,
                                          STDOUT_FILENO);
             }
-            if (zsh_prefix_mode) {
+            if (prefix_mode) {
                 // Keep the command inside the redirection scope. An output substitution
                 // cannot finish while the command still holds the write end of its pipe.
                 prepared.original_text =
                     source.substr(stage.span.begin, stage.span.end - stage.span.begin);
-                prepared.tree_action = [this, &stage, source, mode = *zsh_prefix_mode,
-                                        zsh_declaration](Command& redirected) {
+                prepared.tree_action = [this, &stage, source, mode = *prefix_mode, prefixes,
+                                        scoped_declaration](Command& redirected) {
                     Command command;
                     command.args = std::move(redirected.args);
                     command.login_name = redirected.login_name;
@@ -1245,7 +1245,7 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         (!command.args.empty() && resolves_to_function(command.args.front()))) {
                         bindings.export_parameters();
                     }
-                    if (zsh_declaration) {
+                    if (scoped_declaration) {
                         command.args.clear();
                         expand_arguments(stage, source, command, ArgumentPhase::Words);
                     }
@@ -1254,8 +1254,8 @@ int ShellScriptInterpreter::execute_expanded_pipeline(const syntax::Pipeline& pi
                         if (!external && !command.args.empty()) {
                             command.command_trace->prefix += prompt::render_trace_prompt();
                         }
-                        (void)zsh_prefix_scope(*shell, command.args, 0,
-                                               &command.command_trace->program);
+                        (void)prefixes->scope(*shell, command.args, 0,
+                                              &command.command_trace->program);
                     }
                     command.empty_command_status =
                         std::exchange(pending_assignment_exit_status, std::nullopt)

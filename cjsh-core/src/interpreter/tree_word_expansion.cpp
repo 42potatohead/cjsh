@@ -44,8 +44,9 @@
 #include <vector>
 
 #include "builtin.h"
-#include "command_command.h"
 #include "declare_command.h"
+#include "dialect_builtins.h"
+#include "dialect_prefixes.h"
 #include "dialect_syntax.h"
 #include "error_out.h"
 #include "expansion_engine.h"
@@ -608,11 +609,11 @@ bool mixed_brace_within_limits(const syntax::Word& word, std::string_view source
 }
 
 bool command_wrapper(std::string_view name) {
-    return name == "command" || name == "builtin" || name == "exec";
+    return builtin_has_flag(name, kFlagCommandPrefix | kFlagBuiltinPrefix | kFlagExec);
 }
 
 bool is_text_assignment_utility(std::string_view name) {
-    return name == "eval" || name == "let" || name == "alias";
+    return builtin_has_flag(name, kFlagTextAssignment);
 }
 
 // Return the length of an unquoted scalar assignment prefix.
@@ -1778,14 +1779,15 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             // Zsh expands filenames in the child when it runs an external command.
             if (config::dialect_policy().expansion.qualified_globs &&
                 error.kind == InterpreterError::Kind::GlobNoMatch && !needs_name &&
-                zsh_prefix_failure_is_local(zsh_prefix_scope(*shell, prepared.args, first))) {
+                prefix_failure_is_local(*shell, prepared.args, first)) {
                 error.kind = InterpreterError::Kind::Command;
             }
             throw;
         }
         if (config::dialect_policy().variables.typeset_attributes && !utility_known) {
             auto at = first;
-            if (at < prepared.args.size() && prepared.args[at] == "builtin") {
+            if (at < prepared.args.size() &&
+                builtin_has_flag(prepared.args[at], kFlagBuiltinPrefix)) {
                 ++at;
             }
             while (at < prepared.args.size()) {
@@ -1809,7 +1811,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             }
         }
         const auto text = source.substr(word.span.begin, word.span.end - word.span.begin);
-        if (!needs_name && prepared.args[first] == "unset" &&
+        if (!needs_name && builtin_has_flag(prepared.args[first], kFlagUnset) &&
             text.find('[') != std::string_view::npos &&
             std::any_of(word.parts.begin(), word.parts.end(), word_part_has_expansion)) {
             for (size_t i = operand_index; i < prepared.args.size(); ++i) {
@@ -1818,8 +1820,9 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             }
         }
         if (needs_name && prepared.args.size() > first) {
-            literal_utility = literal_utility || (&word == &command.words.front() &&
-                                                  (declaration_utility(text) || text == "alias"));
+            literal_utility =
+                literal_utility || (&word == &command.words.front() &&
+                                    builtin_has_flag(text, kFlagDeclaration | kFlagAlias));
         }
         if (!utility_known) {
             // command, builtin, and exec run the utility that follows their options. Only a
@@ -1835,7 +1838,7 @@ void ShellScriptInterpreter::expand_arguments(const syntax::Command& command,
             }
             if (name < prepared.args.size()) {
                 utility_known = true;
-                alias_operands = prepared.args[name] == "alias";
+                alias_operands = builtin_has_flag(prepared.args[name], kFlagAlias);
                 scalar_operands =
                     (alias_operands || declaration_utility(prepared.args[name])) &&
                     (!config::dialect_policy().variables.typeset_attributes || literal_utility);

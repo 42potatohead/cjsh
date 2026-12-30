@@ -25,11 +25,11 @@ def dialect_choices(root):
     entries = []
     for name in sorted(modules, key=lambda key: (key != "cjsh", key != "posix", key)):
         declaration = re.search(
-            rf'\b{name}_dialect\b\s*(?:=\s*\w+\s*\()?\s*'
+            rf'\b{name}_dialect\b\s*(?:=\s*(?:\w+\s*\()?)?\s*'
             r'\{\s*ShellDialect::\w+,\s*"([^"]+)",\s*"[^"]+",\s*"([^"]+)"(?:,\s*"([^"]+)")?\s*\}',
             modules[name].read_text(),
         )
-        if not declaration:
+        if not declaration or declaration[1] != name:
             raise ValueError(f"Check the dialect declaration in {modules[name]}.")
         entries.append(declaration.groups())
     if not entries:

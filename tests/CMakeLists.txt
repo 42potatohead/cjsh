@@ -93,7 +93,7 @@ if(Python3_Interpreter_FOUND)
                 $<TARGET_FILE:cjsh> ${CJSH_ENABLED_DIALECTS})
     if("cjsh" IN_LIST CJSH_ENABLED_DIALECTS)
         cjsh_add_test(NAME native.recorded
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_recorded_cases.py"
                     $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/cjsh_cases.txt")
     endif()
     if("posix" IN_LIST CJSH_ENABLED_DIALECTS)
@@ -114,7 +114,7 @@ if(Python3_Interpreter_FOUND)
                     $<TARGET_FILE:cjsh>)
         set_tests_properties(bash.differential PROPERTIES SKIP_RETURN_CODE 77 LABELS "bash")
         cjsh_add_test(NAME bash.recorded
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_recorded_cases.py"
                     $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/bash_cases.txt" --dialect bash)
         set_tests_properties(bash.recorded PROPERTIES LABELS "bash")
         foreach(plugin hooks starship oh-my-posh zoxide starship+zoxide oh-my-posh+zoxide)
@@ -452,7 +452,7 @@ if(Python3_Interpreter_FOUND)
                          PROPERTIES LABELS "tooling")
 
     cjsh_add_test(NAME dialect.recorded
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bash/test_recorded_cases.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_recorded_cases.py"
                 $<TARGET_FILE:cjsh> "${CMAKE_CURRENT_SOURCE_DIR}/bash/mixed_cases.txt")
     cjsh_add_test(NAME shell_dialect_tests
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/test_shell_dialect.py"

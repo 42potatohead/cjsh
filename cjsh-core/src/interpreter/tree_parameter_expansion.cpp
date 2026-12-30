@@ -587,28 +587,6 @@ void check_parameter_set(std::string_view name) {
 
 }  // namespace cjsh::tree_detail
 
-std::optional<long long> ShellScriptInterpreter::zsh_write_index(std::string_view name,
-                                                                 std::string_view key,
-                                                                 long long size) const {
-    const auto flags = search_flags(key);
-    if (flags.empty()) {
-        return std::nullopt;
-    }
-    std::optional<size_t> position;
-    (void)search_values(variable_manager, pattern_matcher,
-                        {std::string(name), false, false, {}, false}, key, &position);
-    if (position) {
-        return static_cast<long long>(*position);
-    }
-    if (flags.front() == 'R') {
-        throw InterpreterError("invalid subscript range", InterpreterError::Kind::InputAbort);
-    }
-    if (flags.front() == 'I') {
-        return 0;
-    }
-    return size + (config::uses_one_based_arrays() ? 1 : 0);
-}
-
 std::string ShellScriptInterpreter::expand_tree_parameter(
     const syntax::WordPart& part, std::string_view source, bool quoted,
     const std::function<void(const syntax::Word&, const std::optional<std::string>&)>& emit_default,
@@ -1501,7 +1479,7 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
         } else if (!chained && array.parameter_type) {
             const auto type = variable_manager.parameter_type(array.name);
             const auto size = static_cast<long long>(type.size());
-            const auto [begin, end] = zsh_subscript(key, size, {}, type);
+            const auto [begin, end] = subscript_range(key, size, {}, type).bounds;
             const auto first = std::max(0LL, begin);
             const auto last = std::min(end, size - 1);
             if (first <= last) {
@@ -1519,7 +1497,7 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
                 auto& value = values.front();
                 const auto offsets = string_utils::character_offsets(value);
                 const auto size = static_cast<long long>(offsets.size() - 1);
-                const auto [begin, end] = zsh_subscript(key, size, {}, value);
+                const auto [begin, end] = subscript_range(key, size, {}, value).bounds;
                 const auto first = std::max(0LL, begin);
                 const auto last = std::min(end, size - 1);
                 if (first <= last) {
@@ -1540,16 +1518,15 @@ std::optional<syntax::Span> ShellScriptInterpreter::apply_array_operation(
             if (size > static_cast<size_t>(std::numeric_limits<long long>::max())) {
                 throw SubscriptError(array.name + ": array index overflow");
             }
-            bool present = false;
-            const auto [first, end] =
-                zsh_subscript(key, static_cast<long long>(size), {}, {}, nullptr, &present);
+            const auto selection = subscript_range(key, static_cast<long long>(size));
+            const auto [first, end] = selection.bounds;
             const auto last = std::min(end, static_cast<long long>(size) - 1);
             const auto count = first < 0 || first > last ? 0LL : last - first + 1;
             // A range beyond the array can select one empty element.
             const bool empty_element =
                 range ? (first < 0 && first <= end) ||
                             (first >= static_cast<long long>(size) && end > first)
-                      : quoted && present && count == 0;
+                      : quoted && selection.present && count == 0;
             if (nested_array) {
                 if (count == 0) {
                     values.clear();

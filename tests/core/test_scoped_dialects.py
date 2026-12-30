@@ -35,9 +35,11 @@ from shlex import quote
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_recorded_cases import read_cases
 from test_shell_dialect import run
 
 
+MODULES = Path(__file__).resolve().parents[2] / "cjsh-core/src/dialect/modules"
 PROBES = {
     "cjsh": ('false | true; printf "<%s>\\n" "$PIPESTATUS"', "<1 0>"),
     "posix": ('printf "posix=%s\\n" "$POSIXLY_CORRECT"', "posix=1"),
@@ -270,13 +272,7 @@ def check_operands_and_errors(check):
 
 
 def check_builtin_overrides(check, enabled):
-    if "zsh" not in enabled:
-        return
-    check("select the module handler for alias and unalias",
-          'alias -g foo=foo1; alias -s bar=bar2; alias plain="hello world"; '
-          'alias -L; alias -Ls; unalias -m "f*"; alias +; alias +s',
-          "alias -g foo=foo1\nalias plain='hello world'\nalias -s bar=bar2\nplain\nbar\n", "zsh")
-    if "cjsh" not in enabled:
+    if not {"cjsh", "zsh"}.issubset(enabled):
         return
     check("restore ordinary alias commands after a scoped override",
           "alias plain=before; cjshopt dialect eval zsh 'alias -s suffix=value; alias -Ls'; "
@@ -292,12 +288,6 @@ def check_array_writers(check, enabled):
               'pushd -n alpha >/dev/null; DIRSTACK[1]=beta; DIRSTACK[0]=ignored; '
               'echo "${DIRSTACK[1]}:${#DIRSTACK[@]}"; dirstack=(same rest); '
               'echo "${dirstack[0]}:${dirstack[1]}"', "beta:2\nsame:rest\n", session)
-    if "zsh" not in enabled:
-        return
-    check("replace, append, and remove a stack without intercepting an ordinary array",
-          'dirstack=(a b); dirstack+=(c); print -r -- "$dirstack[1]:$dirstack[3]"; '
-          'DIRSTACK=(one two); print -r -- "$DIRSTACK[1]:$DIRSTACK[2]"; '
-          'unset dirstack; print "$+dirstack"', "a:c\none:two\n0\n", "zsh")
 
 
 def check_function_exports(check, enabled):
@@ -815,6 +805,10 @@ def check_registry(binary, enabled, check):
         if name not in selectors:
             raise AssertionError(f"missing selector {name} in {selectors!r}")
         check("select a configured dialect", STATUS, name + "\n", name)
+        cases = MODULES / name / "cases.txt"
+        if cases.is_file():
+            for label, script, status, output in read_cases(cases):
+                check(label, script, output, name, status=status)
         if name not in PROBES:
             check("restore the caller after a new dialect block",
                   f"cjshopt dialect {name} {{ {STATUS}; }}; {STATUS}", f"{name}\n{default}\n", default)

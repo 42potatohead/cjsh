@@ -57,6 +57,7 @@ void store_zsh_match(VariableManager& variables, const std::vector<std::string>&
                      const std::string& text, size_t begin, size_t end);
 extern const BuiltinTable zsh_builtins;
 extern const DialectOptions zsh_option_set;
+extern const DialectPrefixes zsh_prefixes;
 extern const DialectJobs zsh_jobs;
 extern const DialectExpansion zsh_expansion;
 extern const syntax::ParameterSyntax zsh_parameter_syntax;
@@ -71,6 +72,7 @@ inline bool is_command_trace_array(std::string_view name) {
 }
 
 extern const DialectParameters zsh_parameters;
+SubscriptHandler zsh_subscript;
 bool readonly_zsh_parameter(std::string_view name);
 bool is_readonly_zsh_module_parameter(std::string_view name);
 const char* zsh_default_parameter(std::string_view name);
@@ -84,6 +86,7 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     profile.enable_extensions();
     profile.builtins = &zsh_builtins;
     profile.options = &zsh_option_set;
+    profile.prefixes = &zsh_prefixes;
     profile.jobs = &zsh_jobs;
     profile.expansion = &zsh_expansion;
     profile.editor = make_zsh_editor;
@@ -92,6 +95,7 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     profile.hooks = {"_functions", "zshexit", "zshaddhistory", true};
     profile.modules = make_zsh_modules;
     profile.parameters = &zsh_parameters;
+    profile.subscript = zsh_subscript;
     profile.readonly_parameter = readonly_zsh_parameter;
     profile.default_parameter = zsh_default_parameter;
     profile.parameter_tie = zsh_parameter_tie;
@@ -140,7 +144,6 @@ constexpr DialectProfile zsh_profile(DialectProfile profile) {
     policy.execution.quote_function_names = true;
     policy.execution.redirect_before_assignment = true;
     policy.execution.require_append_target = true;
-    policy.execution.scoped_prefixes = true;
     policy.execution.scoped_traps = true;
     policy.execution.stop_failed_expansion = true;
     policy.execution.stop_readonly_assignment = true;

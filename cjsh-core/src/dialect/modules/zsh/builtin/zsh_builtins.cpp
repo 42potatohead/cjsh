@@ -372,7 +372,7 @@ int zsh_print(Built_ins& state, const std::vector<std::string>& args) {
 }
 
 constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
-    {"alias", &zsh_alias, kFlagNone},
+    {"alias", &zsh_alias, kFlagAlias | kFlagTextAssignment},
     {"autoload", &zsh_functions, kFlagNone},
     {"bindkey",
      [](Built_ins& s, const std::vector<std::string>& a) {
@@ -411,7 +411,7 @@ constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::declare_command(a, s.owner_shell());
      },
-     kFlagNone},
+     kFlagDeclaration},
     {"functions", &zsh_functions, kFlagNone},
     {"getln",
      [](Built_ins& s, const std::vector<std::string>& a) {
@@ -422,7 +422,7 @@ constexpr std::array<BuiltinEntry, 18> kBuiltins = {{
      [](Built_ins& s, const std::vector<std::string>& a) {
          return ::declare_command(a, s.owner_shell());
      },
-     kFlagNone},
+     kFlagDeclaration},
     {"print", &zsh_print, kFlagNone},
     {"setopt",
      [](Built_ins& s, const std::vector<std::string>& a) {

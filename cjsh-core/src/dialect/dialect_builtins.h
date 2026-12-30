@@ -52,6 +52,11 @@ constexpr unsigned kFlagLeaf = 1U << 7U;
 constexpr unsigned kFlagCommandPrefix = 1U << 8U;
 constexpr unsigned kFlagExec = 1U << 9U;
 constexpr unsigned kFlagTrap = 1U << 10U;
+constexpr unsigned kFlagBuiltinPrefix = 1U << 11U;
+constexpr unsigned kFlagDeclaration = 1U << 12U;
+constexpr unsigned kFlagAlias = 1U << 13U;
+constexpr unsigned kFlagTextAssignment = 1U << 14U;
+constexpr unsigned kFlagUnset = 1U << 15U;
 
 bool builtin_has_flag(std::string_view name, unsigned flag);
 

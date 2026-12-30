@@ -27,6 +27,7 @@
 */
 
 #include "parser_utils.h"
+#include "dialect_builtins.h"
 #include "interpreter_error.h"
 #include "quote_state.h"
 #include "shell_dialect.h"
@@ -829,10 +830,7 @@ bool is_assignment_lhs(const std::string& lhs) {
 }  // namespace
 
 bool declaration_utility(std::string_view name) {
-    return name == "export" || name == "local" || name == "declare" || name == "typeset" ||
-           name == "readonly" ||
-           (config::dialect_policy().variables.typeset_attributes &&
-            (name == "integer" || name == "float"));
+    return builtin_has_flag(name, kFlagDeclaration);
 }
 
 size_t declaration_operand_prefix(std::string_view text) {

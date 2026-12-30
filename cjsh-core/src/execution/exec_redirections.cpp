@@ -783,7 +783,7 @@ int append_flags(CommandRedirectionType type) {
 
 void apply_child_redirections(const Command& command) {
     // The child keeps the caller's trace descriptor until it exits or executes a program.
-    if (command.zsh_simple_command && shell && shell->get_shell_option(ShellOption::Xtrace) &&
+    if (command.trace_simple_command && shell && shell->get_shell_option(ShellOption::Xtrace) &&
         shell->dialect_state.trace.output == STDERR_FILENO && command.redirects_fd(STDERR_FILENO)) {
         const int minimum = first_backup_fd(command);
         const int copy = minimum < 0 ? -1 : cjsh_filesystem::dup_cloexec(STDERR_FILENO, minimum);
@@ -1013,7 +1013,8 @@ int Exec::run_with_command_redirections(Command& cmd, const std::function<int()>
         proc_resources.pass_argument_descriptors();
 
         std::optional<DialectState::TraceScope> trace;
-        if (cmd.zsh_simple_command && shell && shell->dialect_state.trace.output == STDERR_FILENO) {
+        if (cmd.trace_simple_command && shell &&
+            shell->dialect_state.trace.output == STDERR_FILENO) {
             for (const auto& saved : saved_descriptors) {
                 if (saved.fd == STDERR_FILENO) {
                     trace.emplace(shell->dialect_state.trace, DialectState::Trace{saved.backup});

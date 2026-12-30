@@ -39,6 +39,14 @@
 
 namespace config {
 
+constexpr const DialectProfile& module_profile(const DialectProfile& profile,
+                                               std::string_view name) {
+    if (!profile.name || name != profile.name) {
+        throw "Use the dialect directory name as the primary selector.";
+    }
+    return profile;
+}
+
 inline constexpr std::array dialects = {
 #include "dialect_profiles.inc"
 };

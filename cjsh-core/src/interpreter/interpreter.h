@@ -194,10 +194,9 @@ class ShellScriptInterpreter {
     // Evaluate the subscript of an indexed array. Errors throw SubscriptError.
     long long evaluate_subscript(std::string_view expr);
     long long evaluate_value_subscript(std::string_view expr);
-    std::pair<long long, long long> zsh_subscript(
-        std::string_view expr, long long size, std::string_view target = {},
-        std::optional<std::string_view> scalar = std::nullopt, long long* raw_start = nullptr,
-        bool* present = nullptr);
+    config::SubscriptRange subscript_range(std::string_view expr, long long size,
+                                           std::string_view target = {},
+                                           std::optional<std::string_view> scalar = std::nullopt);
     // Report an error of a command and return its status.
     int handle_runtime_exception(const std::runtime_error& error);
 
@@ -355,8 +354,6 @@ class ShellScriptInterpreter {
         Words,
         Assignments
     };
-    std::optional<long long> zsh_write_index(std::string_view name, std::string_view key,
-                                             long long size) const;
     void expand_arguments(const syntax::Command& command, std::string_view source,
                           Command& prepared, ArgumentPhase phase = ArgumentPhase::All);
     ProcessSubstitution prepare_process_substitution(const syntax::WordPart& part,

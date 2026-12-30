@@ -116,6 +116,7 @@ inline constexpr auto example_dialect =
 }  // namespace config
 ```
 
+Use the directory name as the primary selector. The compiler checks that these names match.
 The optional fifth argument adds an alias and sets the executable name.
 The example accepts both `--dialect example` and `--dialect example-sh`.
 An executable named `example-sh` selects the profile without a flag.
@@ -123,8 +124,11 @@ An executable named `example-sh` selects the profile without a flag.
 - Select syntax with `profile.grammar`. Use [`profile.policy`](src/dialect/dialect_policy.h) for execution and expansion rules.
 - Use `DialectFeature` to select command groups. Use `ShellOption` to set defaults. Explicit script options take precedence.
 - Register a sorted [`BuiltinTable`](src/dialect/dialect_builtins.h) to add or replace commands. An override applies only to that profile.
+- Mark handlers with `kFlagDeclaration` to expand assignment operands as declarations. Replacement commands select their own flags.
+- Use [prefix handlers](src/dialect/dialect_prefixes.h) to parse command options and select the assignment scope.
 - Use [syntax providers](src/dialect/dialect_syntax.h) for parameter syntax, glob patterns, and validation. The lexer uses the grammar of the current block.
 - A parameter provider can supply an [array writer](src/dialect/dialect_array_writer.h). Omit individual operations to keep ordinary array behavior.
+- Set `profile.subscript` to resolve scalar and array ranges. Return zero-based bounds that include both endpoints.
 - Set `profile.encode_function` to choose the [environment representation](src/dialect/function_export.h) of an exported function.
 - Put provider implementations in `.cpp` files in the same module. Assign callbacks or service factories in the profile.
 - Include a header in another module subdirectory by its path from `src/`. CMake keeps those directories off the shared include path.
@@ -146,7 +150,16 @@ ctest --preset release -j 2 -R '^scoped_dialect\.core$' --output-on-failure
 
 Add a regression for each new behavior. Check syntax with `-n` and execute the same script.
 The [scope tests](../tests/core/test_scoped_dialects.py) check selection for each installed module.
-Add a probe to `PROBES` for dialect-specific results across nested scopes.
+Put regression cases in `cases.txt` beside the profile. The runner reads each enabled module’s cases.
+Each case specifies a name, a script, its exit status, and its exact standard output.
+The runner expects no diagnostic output.
+
+```text
+=== Select the example dialect
+cjshopt dialect status
+--- 0
+example
+```
 
 ## Selecting or removing dialects
 

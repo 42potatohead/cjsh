@@ -625,11 +625,11 @@ bool VariableManager::assign_parameter_range(const std::string& name, std::strin
                                    InterpreterError::Kind::InputAbort);
         }
     }
-    long long raw_start = 0;
-    const auto [start, last] = numeric ? std::pair{number - 1LL, number - 1LL}
-                                       : shell->get_interpreter()->zsh_subscript(
-                                             subscript, size, name, std::nullopt, &raw_start);
-    if (unset && (raw_start < -1 || (raw_start > size && !positional))) {
+    const auto selection = numeric
+                               ? config::SubscriptRange{{number - 1LL, number - 1LL}}
+                               : shell->get_interpreter()->subscript_range(subscript, size, name);
+    const auto [start, last] = selection.bounds;
+    if (unset && (selection.raw_start < -1 || (selection.raw_start > size && !positional))) {
         return true;
     }
     if (!append && last >= 0 && elements.size() == 1 && !elements.front().key &&
@@ -1190,7 +1190,7 @@ bool VariableManager::assign_array_element_value(const std::string& name,
             const auto offsets = string_utils::character_offsets(scalar);
             const auto size = static_cast<long long>(offsets.size() - 1);
             const auto [first, last] =
-                shell->get_interpreter()->zsh_subscript(index_expr, size, name, scalar);
+                shell->get_interpreter()->subscript_range(index_expr, size, name, scalar).bounds;
             const auto end = offsets[static_cast<size_t>(std::clamp(last, -1LL, size - 1) + 1)];
             const auto pos =
                 append ? end : offsets[static_cast<size_t>(std::clamp(first, 0LL, size))];

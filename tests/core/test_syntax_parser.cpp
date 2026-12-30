@@ -544,6 +544,7 @@ void test_derived_profiles() {
            "A different parameter provider invalidates the saved grammar");
     expect(zsh.builtins && zsh.editor && zsh.history && zsh.modules && zsh.jobs &&
                zsh.redirections && zsh.expansion && zsh.options && zsh.parameters &&
+               zsh.subscript && !bash.subscript && zsh.prefixes && !bash.prefixes &&
                zsh.regex.store_match && !zsh.regex.literal_quotes && bash.regex.literal_quotes &&
                bash.complete_word && bash.parameters && !bash.builtins,
            "Each derivative inherits the selected providers and matching rules");

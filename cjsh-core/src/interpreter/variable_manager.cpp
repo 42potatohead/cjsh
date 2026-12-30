@@ -1529,14 +1529,13 @@ VariableManager::VariableLookup VariableManager::lookup_variable(const std::stri
         if (scalar_slice && shell && shell->get_interpreter()) {
             const auto offsets = string_utils::character_offsets(result.value);
             const auto size = static_cast<long long>(offsets.size() - 1);
-            bool present = false;
-            const auto [begin, end] = shell->get_interpreter()->zsh_subscript(
-                parsed_index, size, {}, result.value, nullptr, &present);
+            const auto selection =
+                shell->get_interpreter()->subscript_range(parsed_index, size, {}, result.value);
+            const auto [begin, end] = selection.bounds;
             const auto first = std::max(0LL, begin);
             const auto last = std::min(end, size - 1);
             if (first > last) {
-                // Zsh keeps an empty scalar element set unless the subscript is zero.
-                return {{}, present};
+                return {{}, selection.present};
             }
             const auto pos = offsets[static_cast<size_t>(first)];
             return {include_value

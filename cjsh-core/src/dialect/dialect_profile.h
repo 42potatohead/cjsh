@@ -37,6 +37,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "dialect.h"
@@ -47,6 +48,7 @@
 
 class BuiltinTable;
 struct DialectOptions;
+struct DialectPrefixes;
 struct DialectJobs;
 struct DialectExpansion;
 struct DialectArrayWriter;
@@ -57,6 +59,8 @@ class DialectRedirections;
 struct Command;
 struct ic_completion_env_s;
 struct ErrorInfo;
+class PatternMatcher;
+class ShellScriptInterpreter;
 class VariableManager;
 
 namespace config {
@@ -70,6 +74,18 @@ struct ParameterTie {
     const char* scalar;
     const char* array;
 };
+
+struct SubscriptRange {
+    // Both bounds use zero-based offsets. The range includes the last offset.
+    std::pair<long long, long long> bounds;
+    long long raw_start = 0;
+    bool present = true;
+};
+
+using SubscriptHandler = SubscriptRange(ShellScriptInterpreter&, const PatternMatcher&,
+                                        std::string_view expression, long long size,
+                                        std::string_view target,
+                                        std::optional<std::string_view> scalar);
 
 struct DialectParameters {
     using Predicate = bool (*)(std::string_view);
@@ -123,10 +139,12 @@ struct DialectProfile {
                                       const std::string&) = encode_shell_function;
     const BuiltinTable* builtins = nullptr;
     const DialectOptions* options = nullptr;
+    const DialectPrefixes* prefixes = nullptr;
     std::unique_ptr<DialectEditor> (*editor)() = nullptr;
     std::unique_ptr<DialectHistory> (*history)() = nullptr;
     std::unique_ptr<DialectModules> (*modules)() = nullptr;
     const DialectParameters* parameters = nullptr;
+    SubscriptHandler* subscript = nullptr;
     bool (*readonly_parameter)(std::string_view) = nullptr;
     const char* (*default_parameter)(std::string_view) = nullptr;
     ParameterTie (*parameter_tie)(std::string_view) = nullptr;

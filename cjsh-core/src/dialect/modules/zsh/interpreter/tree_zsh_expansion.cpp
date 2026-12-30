@@ -46,6 +46,7 @@
 #include "dialect_syntax.h"
 #include "expansion_engine.h"
 #include "grammar_rules.h"
+#include "interpreter.h"
 #include "interpreter_error.h"
 #include "parser_utils.h"
 #include "pattern_matcher.h"
@@ -520,6 +521,154 @@ static bool is_modifier(std::string_view operation) {
 }
 
 }  // namespace cjsh::tree_detail
+
+namespace {
+
+// Consume the word flags of one endpoint. A plain parenthesized expression is arithmetic.
+std::optional<std::string> zsh_word_separator(std::string_view& expr) {
+    if (expr.empty() || expr.front() != '(') {
+        return std::nullopt;
+    }
+    std::string separator;
+    bool words = false;
+    bool escapes = false;
+    size_t pos = 1;
+    while (pos < expr.size() && expr[pos] != ')') {
+        const char flag = expr[pos++];
+        if (flag == 'w') {
+            words = true;
+        } else if (flag == 'p') {
+            escapes = !escapes;
+        } else if (flag == 'f') {
+            words = true;
+            separator = "\n";
+        } else if (flag == 's' && pos < expr.size()) {
+            const auto end = expr.find(expr[pos], pos + 1);
+            if (end == std::string_view::npos) {
+                return std::nullopt;
+            }
+            const auto arg = expr.substr(pos + 1, end - pos - 1);
+            separator = escapes ? decode_ansi_c_escapes(arg, false) : std::string(arg);
+            pos = end + 1;
+        } else {
+            return std::nullopt;
+        }
+    }
+    if (pos + 1 >= expr.size()) {
+        return std::nullopt;
+    }
+    expr.remove_prefix(pos + 1);
+    return words ? std::optional<std::string>(std::move(separator)) : std::nullopt;
+}
+
+std::pair<long long, long long> zsh_word_range(std::string_view value, const std::string& separator,
+                                               long long index) {
+    const auto ifs = cjsh_env::get_ifs_delimiters();
+    std::vector<std::string_view> words;
+    size_t pos = 0;
+    while (pos < value.size()) {
+        const auto end =
+            separator.empty() ? value.find_first_of(ifs, pos) : value.find(separator, pos);
+        if (pos != end) {
+            words.push_back(value.substr(pos, end - pos));
+        }
+        if (end == std::string_view::npos) {
+            break;
+        }
+        pos = end + (separator.empty() ? 1 : separator.size());
+    }
+    if (!separator.empty() && pos == value.size()) {
+        words.push_back(value.substr(pos));
+    }
+    if (words.empty()) {
+        return {0, -1};
+    }
+    const auto count = static_cast<long long>(words.size());
+    const auto offset =
+        index < 0 ? std::max(count + index, 0LL) : std::clamp(index, 1LL, count) - 1;
+    const auto word = words[static_cast<size_t>(offset)];
+    const auto start = static_cast<long long>(string_utils::character_count(
+        value.substr(0, static_cast<size_t>(word.data() - value.data()))));
+    return {start, start + static_cast<long long>(string_utils::character_count(word)) - 1};
+}
+
+std::optional<long long> write_index(const VariableManager& variables,
+                                     const PatternMatcher& matcher, std::string_view name,
+                                     std::string_view key, long long size) {
+    const auto flags = cjsh::tree_detail::search_flags(key);
+    if (flags.empty()) {
+        return std::nullopt;
+    }
+    std::optional<size_t> position;
+    (void)cjsh::tree_detail::search_values(variables, matcher,
+                                           {std::string(name), false, false, {}, false}, key,
+                                           &position, nullptr, false);
+    if (position) {
+        return static_cast<long long>(*position);
+    }
+    if (flags.front() == 'R') {
+        throw InterpreterError("invalid subscript range", InterpreterError::Kind::InputAbort);
+    }
+    if (flags.front() == 'I') {
+        return 0;
+    }
+    return size + (config::uses_one_based_arrays() ? 1 : 0);
+}
+
+}  // namespace
+
+config::SubscriptRange config::zsh_subscript(ShellScriptInterpreter& interpreter,
+                                             const PatternMatcher& matcher, std::string_view expr,
+                                             long long size, std::string_view target,
+                                             std::optional<std::string_view> scalar) {
+    const bool assignment = !target.empty();
+    if (assignment && (expr == "@" || expr == "*")) {
+        return {{0, size - 1}};
+    }
+    const auto evaluate = [&](std::string_view part) {
+        if (!assignment) {
+            return interpreter.evaluate_subscript(part);
+        }
+        if (const auto match =
+                write_index(interpreter.get_variable_manager(), matcher, target, part, size)) {
+            return *match;
+        }
+        return interpreter.evaluate_value_subscript(part);
+    };
+    const auto first_separator = scalar ? zsh_word_separator(expr) : std::nullopt;
+    const auto comma = expr.find(',');
+    const auto start = evaluate(expr.substr(0, comma));
+    auto last_part = comma == std::string_view::npos ? std::string_view{} : expr.substr(comma + 1);
+    const auto last_separator = scalar ? zsh_word_separator(last_part) : std::nullopt;
+    const auto end = comma == std::string_view::npos ? start : evaluate(last_part);
+    const bool zero_based = shell->get_shell_option(ShellOption::KshArrays);
+    const bool present = zero_based || first_separator || start != 0 || end != 0;
+    if (!zero_based && start == 0 && end == 0) {
+        if (assignment && expr.substr(0, 2) == "(I") {
+            return {{scalar ? size - 1 : -1, -1}, start, present};
+        }
+        if (shell->get_shell_option(ShellOption::KshZeroSubscript)) {
+            return {{0, 0}, start, present};
+        }
+        if (assignment) {
+            throw InterpreterError("invalid subscript range", InterpreterError::Kind::InputAbort);
+        }
+    }
+    const auto index = [&](long long n) { return n < 0 ? size + n : n - (zero_based ? 0 : 1); };
+    const bool zero_start =
+        start == 0 && (end != 0 || (!scalar && comma != std::string_view::npos && size > 0));
+    auto first = zero_start ? 0 : index(start);
+    if (first_separator) {
+        const auto word = zsh_word_range(*scalar, *first_separator, start);
+        if (comma == std::string_view::npos) {
+            return {word, start, !first_separator->empty() || word.second >= word.first};
+        }
+        first = word.first;
+    }
+    const auto last =
+        last_separator ? zsh_word_range(*scalar, *last_separator, end).second : index(end);
+    return {{first, last}, start, present};
+}
 
 std::vector<std::string> ZshHistory::words() const {
     std::vector<std::string> words;

@@ -987,135 +987,19 @@ long long ShellScriptInterpreter::evaluate_value_subscript(std::string_view expr
                                   : expand_subscript(expr, true));
 }
 
-namespace {
-
-// Consume the word flags of one endpoint. A plain parenthesized expression is arithmetic.
-std::optional<std::string> zsh_word_separator(std::string_view& expr) {
-    if (expr.empty() || expr.front() != '(') {
-        return std::nullopt;
-    }
-    std::string separator;
-    bool words = false;
-    bool escapes = false;
-    size_t pos = 1;
-    while (pos < expr.size() && expr[pos] != ')') {
-        const char flag = expr[pos++];
-        if (flag == 'w') {
-            words = true;
-        } else if (flag == 'p') {
-            escapes = !escapes;
-        } else if (flag == 'f') {
-            words = true;
-            separator = "\n";
-        } else if (flag == 's' && pos < expr.size()) {
-            const auto end = expr.find(expr[pos], pos + 1);
-            if (end == std::string_view::npos) {
-                return std::nullopt;
-            }
-            const auto arg = expr.substr(pos + 1, end - pos - 1);
-            separator = escapes ? decode_ansi_c_escapes(arg, false) : std::string(arg);
-            pos = end + 1;
-        } else {
-            return std::nullopt;
-        }
-    }
-    if (pos + 1 >= expr.size()) {
-        return std::nullopt;
-    }
-    expr.remove_prefix(pos + 1);
-    return words ? std::optional<std::string>(std::move(separator)) : std::nullopt;
-}
-
-std::pair<long long, long long> zsh_word_range(std::string_view value, const std::string& separator,
-                                               long long index) {
-    const auto ifs = cjsh_env::get_ifs_delimiters();
-    std::vector<std::string_view> words;
-    size_t pos = 0;
-    while (pos < value.size()) {
-        const auto end =
-            separator.empty() ? value.find_first_of(ifs, pos) : value.find(separator, pos);
-        if (pos != end) {
-            words.push_back(value.substr(pos, end - pos));
-        }
-        if (end == std::string_view::npos) {
-            break;
-        }
-        pos = end + (separator.empty() ? 1 : separator.size());
-    }
-    if (!separator.empty() && pos == value.size()) {
-        words.push_back(value.substr(pos));
-    }
-    if (words.empty()) {
-        return {0, -1};
-    }
-    const auto count = static_cast<long long>(words.size());
-    const auto offset =
-        index < 0 ? std::max(count + index, 0LL) : std::clamp(index, 1LL, count) - 1;
-    const auto word = words[static_cast<size_t>(offset)];
-    const auto start = static_cast<long long>(string_utils::character_count(
-        value.substr(0, static_cast<size_t>(word.data() - value.data()))));
-    return {start, start + static_cast<long long>(string_utils::character_count(word)) - 1};
-}
-
-}  // namespace
-
-// Return zero-based, inclusive endpoints. A single subscript evaluates only once.
-std::pair<long long, long long> ShellScriptInterpreter::zsh_subscript(
+config::SubscriptRange ShellScriptInterpreter::subscript_range(
     std::string_view expr, long long size, std::string_view target,
-    std::optional<std::string_view> scalar, long long* raw_start, bool* present) {
-    const bool assignment = !target.empty();
-    if (assignment && (expr == "@" || expr == "*")) {
-        return {0, size - 1};
+    std::optional<std::string_view> scalar) {
+    if (const auto resolve = config::active_profile().subscript) {
+        return resolve(*this, pattern_matcher, expr, size, target, scalar);
     }
-    const auto evaluate = [&](std::string_view part) {
-        if (!assignment) {
-            return evaluate_subscript(part);
-        }
-        if (const auto match = zsh_write_index(target, part, size)) {
-            return *match;
-        }
-        return evaluate_value_subscript(part);
-    };
-    const auto first_separator = scalar ? zsh_word_separator(expr) : std::nullopt;
-    const auto comma = expr.find(',');
-    const auto start = evaluate(expr.substr(0, comma));
-    if (raw_start) {
-        *raw_start = start;
+    if (!target.empty() && (expr == "@" || expr == "*")) {
+        return {{0, size - 1}};
     }
-    auto last_part = comma == std::string_view::npos ? std::string_view{} : expr.substr(comma + 1);
-    const auto last_separator = scalar ? zsh_word_separator(last_part) : std::nullopt;
-    const auto end = comma == std::string_view::npos ? start : evaluate(last_part);
-    const bool zero_based = shell->get_shell_option(ShellOption::KshArrays);
-    if (present != nullptr) {
-        *present = zero_based || first_separator || start != 0 || end != 0;
-    }
-    if (!zero_based && start == 0 && end == 0) {
-        if (assignment && expr.substr(0, 2) == "(I") {
-            return {scalar ? size - 1 : -1, -1};
-        }
-        if (shell->get_shell_option(ShellOption::KshZeroSubscript)) {
-            return {0, 0};
-        }
-        if (assignment) {
-            throw InterpreterError("invalid subscript range", InterpreterError::Kind::InputAbort);
-        }
-    }
-    const auto index = [&](long long n) { return n < 0 ? size + n : n - (zero_based ? 0 : 1); };
-    const bool zero_start =
-        start == 0 && (end != 0 || (!scalar && comma != std::string_view::npos && size > 0));
-    auto first = zero_start ? 0 : index(start);
-    if (first_separator) {
-        const auto word = zsh_word_range(*scalar, *first_separator, start);
-        if (comma == std::string_view::npos) {
-            if (present && first_separator->empty() && word.second < word.first) {
-                *present = false;
-            }
-            return word;
-        }
-        first = word.first;
-    }
-    return {first,
-            last_separator ? zsh_word_range(*scalar, *last_separator, end).second : index(end)};
+    const auto start = target.empty() ? evaluate_subscript(expr) : evaluate_value_subscript(expr);
+    const bool one_based = config::uses_one_based_arrays();
+    const auto index = start < 0 ? size + start : start - (one_based ? 1 : 0);
+    return {{index, index}, start, !one_based || start != 0};
 }
 
 bool ShellScriptInterpreter::match_pattern(const std::string& text, const std::string& pattern,

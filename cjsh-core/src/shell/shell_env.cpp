@@ -72,7 +72,7 @@ extern "C" char** environ;
 
 #include "builtin.h"
 #include "cjsh_filesystem.h"
-#include "command_command.h"
+#include "dialect_prefixes.h"
 #include "error_out.h"
 #include "grammar_rules.h"
 #include "interpreter.h"
@@ -1732,7 +1732,7 @@ int readonly_assignment_exit(const std::vector<std::string>& args, size_t first)
     if (!interpreter) {
         return script_error_exit(1);
     }
-    if (zsh_prefix_failure_is_local(zsh_prefix_scope(*shell, args, first))) {
+    if (prefix_failure_is_local(*shell, args, first)) {
         return 1;
     }
     return interpreter->stop_failed_expansion();

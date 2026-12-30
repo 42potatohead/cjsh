@@ -674,8 +674,7 @@ bool Exec::can_execute_in_process(const Command& cmd) const {
 // The index of the name that a sequence of "command" words runs.
 static size_t command_name_index(const std::vector<std::string>& args) {
     size_t i = 0;
-    while (i < args.size() && args[i] == "command" &&
-           builtin_has_flag(args[i], kFlagCommandPrefix)) {
+    while (i < args.size() && builtin_has_flag(args[i], kFlagCommandPrefix)) {
         ++i;
         // Only -p can precede a command that changes the shell descriptors.
         while (i < args.size() && args[i].size() > 1 && args[i].front() == '-' &&
@@ -691,7 +690,7 @@ static size_t command_name_index(const std::vector<std::string>& args) {
 
 static bool exec_keeps_redirections(const std::vector<std::string>& args) {
     const size_t i = command_name_index(args);
-    if (i >= args.size() || args[i] != "exec" || !builtin_has_flag(args[i], kFlagExec)) {
+    if (i >= args.size() || !builtin_has_flag(args[i], kFlagExec)) {
         return false;
     }
     if (i + 1 == args.size()) {
@@ -1636,10 +1635,9 @@ int Exec::execute_pipeline(const std::vector<Command>& input_commands) {
                     if (config::is_posix_mode() && !cmd.tree_action &&
                         !cmd.redirection_order.empty()) {
                         const size_t name = command_name_index(cmd.args);
-                        if (name < cmd.args.size() && cmd.args[name] == "trap" &&
-                            builtin_has_flag(cmd.args[name], kFlagTrap) &&
+                        if (name < cmd.args.size() && builtin_has_flag(cmd.args[name], kFlagTrap) &&
                             (name > 0 ||
-                             !(interpreter && interpreter->resolves_to_function("trap")))) {
+                             !(interpreter && interpreter->resolves_to_function(cmd.args[name])))) {
                             SignalHandler::enter_subshell();
                             trap_manager_enter_subshell(TrapSubshell::Pipeline);
                             finish_shell_child(execute_builtin_with_redirections(std::move(cmd)));

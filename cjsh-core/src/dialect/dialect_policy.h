@@ -170,7 +170,6 @@ struct DialectPolicy {
         bool quote_function_names = false;
         bool redirect_before_assignment = false;
         bool require_append_target = false;
-        bool scoped_prefixes = false;
         bool scoped_traps = false;
         bool skip_readonly_prefix = false;
         bool stop_failed_expansion = false;

@@ -55,13 +55,17 @@ TOOLS = ("awk", "cat", "chmod", "cut", "diff", "echo", "env", "false", "grep", "
          "tail", "tee", "touch", "tr", "true", "wc")
 
 
-def read_cases(path: Path) -> list[tuple[str, str, int, str]]:
+def read_cases(path: Path, *, record: bool = False) -> list[tuple[str, str, int, str]]:
     cases = []
-    for block in path.read_text().split("=== ")[1:]:
+    for block in path.read_text(encoding="utf-8").split("=== ")[1:]:
         name, _, rest = block.partition("\n")
         script, _, expected = rest.partition("\n--- ")
         status, _, output = expected.partition("\n")
+        if not name or not script or (not record and not status):
+            raise ValueError(f"Check the case name, script, and status in {path} near {name!r}.")
         cases.append((name, script, int(status or 0), output))
+    if not cases:
+        raise ValueError(f"Add at least one case to {path}.")
     return cases
 
 
@@ -95,7 +99,7 @@ def main() -> int:
         argv = [sys.argv[2], "--noprofile", "--norc"]
     else:
         argv = [os.path.abspath(sys.argv[1]), *sys.argv[3:]]
-    cases = read_cases(path)
+    cases = read_cases(path, record=record)
     with tempfile.TemporaryDirectory(prefix="cjsh-recorded-") as tmp:
         # Linux does not start a script that a process has open for writing. A process that a
         # thread starts holds each open file of this process until it calls exec. Thus this

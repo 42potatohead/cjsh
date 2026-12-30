@@ -669,6 +669,13 @@ void JobControlJob::record_wait_status(pid_t pid, int wait_status) {
     }
 
     if (remaining_pids.empty()) {
+        if (pipefail) {
+            for (int stage_status : pipeline_statuses) {
+                if (stage_status > 0) {
+                    exit_status = stage_status;
+                }
+            }
+        }
         state.store(termination_signal == 0 ? JobState::DONE : JobState::TERMINATED,
                     std::memory_order_relaxed);
     } else if (stopped_pids.size() >= remaining_pids.size()) {
